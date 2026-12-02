@@ -244,6 +244,7 @@ python manage.py startapp books apps/books
 ```
 
 Sau đó chỉnh `apps/books/apps.py` để `name = "apps.books"` và thêm `"apps.books.apps.BooksConfig"` vào `INSTALLED_APPS` trong `config/settings.py`.
+
 - URL từng app có thể được khai báo trong `apps/<app_name>/urls.py`, sau đó include từ `config/urls.py`.
 - Khi thay đổi model: chạy `python manage.py makemigrations`, xem lại migration, commit migration cùng code; thành viên khác chạy `python manage.py migrate`.
 - Không commit `.env`, `.venv/`, `db.sqlite3`, mật khẩu hoặc secret.
@@ -270,3 +271,99 @@ python manage.py migrate
 ## 10. Phạm vi của bộ khung này
 
 Bộ khung cung cấp project Django chạy được, cấu hình cơ bản, trang chủ mẫu, health-check, static CSS, SQLite và quy trình làm việc nhóm. Nó **chưa triển khai** các nghiệp vụ quản lý tài khoản, sách, kho, khách hàng, bán hàng, hóa đơn hoặc phân quyền theo yêu cầu nghiệp vụ. Những phần đó sẽ được phát triển trong các Django app tiếp theo.
+
+## 11. Backend and Database Initialization (S5-T05)
+
+### Django Apps
+
+| App       | Responsibility                              |
+| --------- | ------------------------------------------- |
+| common    | Shared functionality                        |
+| accounts  | Account, employee and permission management |
+| books     | Book and catalog management                 |
+| inventory | Inventory and import management             |
+| customers | Customer and loyalty management             |
+| sales     | Sales and return management                 |
+| reports   | Reports and system configuration            |
+
+### Database Configuration
+
+The project uses SQLite for local development.
+
+Database settings are configured through environment variables in `.env`:
+
+```env
+DB_ENGINE=django.db.backends.sqlite3
+DB_NAME=db.sqlite3
+```
+
+### Database Models
+
+The books application contains six database tables:
+
+- `sach`
+- `tac_gia`
+- `the_loai`
+- `nha_xuat_ban`
+- `sach_tac_gia`
+- `sach_the_loai`
+
+### Initialize Database
+
+```bash
+python manage.py migrate
+```
+
+### Generate Sample Data
+
+```bash
+python manage.py seed_data
+```
+
+The command can be executed multiple times without duplicating the original sample records.
+
+### Create Administrator
+
+```bash
+python manage.py createsuperuser
+```
+
+### Run Development Server
+
+```bash
+python manage.py runserver
+```
+
+Django Admin: http://127.0.0.1:8000/admin/
+
+### Run Automated Tests
+
+```bash
+python manage.py test apps.books
+```
+
+Run all project tests:
+
+```bash
+python manage.py test
+```
+
+### Verify Database Migrations
+
+```bash
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py showmigrations
+```
+
+### Current Scope
+
+- Django application initialization.
+- Environment-based SQLite configuration.
+- Book and catalog database models.
+- Database migrations.
+- Django Admin registration.
+- Sample data initialization.
+- Automated database and ORM tests.
+
+Other
