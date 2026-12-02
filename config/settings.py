@@ -22,6 +22,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "apps.common.apps.CommonConfig",
+    "apps.books.apps.BooksConfig",
 ]
 
 MIDDLEWARE = [
@@ -57,8 +58,14 @@ ASGI_APPLICATION = "config.asgi.application"
 
 DATABASES = {
     "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        "ENGINE": os.getenv(
+            "DB_ENGINE",
+            "django.db.backends.sqlite3"
+        ),
+        "NAME": BASE_DIR / os.getenv(
+            "DB_NAME",
+            "db.sqlite3"
+        ),
     }
 }
 
