@@ -4,6 +4,7 @@ import re
 import unicodedata
 
 from django import forms
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.template.loader import render_to_string
@@ -323,6 +324,48 @@ class RoleBasedNavigationTests(TestCase):
 
         self.assertIn("data-sidebar-close", html)
         self.assertIn("data-sidebar-overlay hidden", html)
+
+    def test_header_long_username_has_title_attribute_and_truncation_css(self):
+        long_username = "nhan.vien.ban.hang.rat.dai@bookstore.example.com"
+        user = _create_user_with_roles(long_username, roles=(SALES,))
+        self.client.force_login(user)
+        response = self.client.get(reverse("dashboard"))
+        self.assertContains(
+            response,
+            f'<span class="user-summary__name" title="{long_username}">{long_username}</span>',
+            html=True,
+        )
+
+        css = (settings.BASE_DIR / "static" / "css" / "style.css").read_text(encoding="utf-8")
+        name_rule = re.search(r"\.user-summary__name\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(name_rule)
+        self.assertIn("text-overflow: ellipsis", name_rule.group(1))
+        self.assertIn("overflow: hidden", name_rule.group(1))
+
+        right_rule = re.search(r"\.app-header__right\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(right_rule)
+        self.assertIn("min-width: 0", right_rule.group(1))
+        self.assertNotIn("flex-shrink: 0", right_rule.group(1))
+
+    def test_css_transition_declarations_do_not_use_shorthand_var_as_delay(self):
+        css = (settings.BASE_DIR / "static" / "css" / "style.css").read_text(encoding="utf-8")
+
+        dur_match = re.search(r"--transition-base-duration\s*:\s*([^;]+);", css)
+        self.assertIsNotNone(dur_match)
+        self.assertRegex(dur_match.group(1).strip(), r"^\d+(?:\.\d+)?m?s$")
+        self.assertIn("visibility 0s linear var(--transition-base-duration)", css)
+
+        time_token_re = re.compile(r"\b\d+(?:\.\d+)?m?s\b")
+        shorthand_delay_re = re.compile(r"var\(--transition-(?:base|fast)\)")
+        for match in re.finditer(r"transition\s*:\s*([^;]+);", css):
+            for layer in match.group(1).split(","):
+                time_match = time_token_re.search(layer)
+                if time_match:
+                    remainder = layer[time_match.end():]
+                    self.assertIsNone(
+                        shorthand_delay_re.search(remainder),
+                        f"Invalid shorthand transition var used as delay: {layer.strip()}",
+                    )
 
     def test_dashboard_queries_group_membership_only_once(self):
         user = _create_user_with_roles("perf_user", roles=(SALES,))

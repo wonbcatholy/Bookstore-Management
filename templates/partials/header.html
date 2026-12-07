@@ -29,7 +29,7 @@
     {% if user.is_authenticated %}
         <div class="app-header__right">
             <div class="user-summary">
-                <span class="user-summary__name">{{ user_display_name }}</span>
+                <span class="user-summary__name" title="{{ user_display_name }}">{{ user_display_name }}</span>
                 <div class="user-summary__roles">
                     {% for role_label in user_role_labels %}
                         <span class="badge badge--role">{{ role_label }}</span>

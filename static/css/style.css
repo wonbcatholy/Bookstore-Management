@@ -86,7 +86,8 @@
     --sidebar-width: 260px;
     --content-max-width: 1200px;
     --transition-fast: 150ms ease;
-    --transition-base: 220ms ease;
+    --transition-base-duration: 220ms;
+    --transition-base: var(--transition-base-duration) ease;
 }
 
 /* Base reset */
@@ -187,19 +188,23 @@ code {
     align-items: center;
     gap: var(--space-3);
     min-width: 0;
+    flex-shrink: 0;
 }
 
 .app-header__right {
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    flex-shrink: 0;
+    min-width: 0;
+    flex: 0 1 auto;
+    max-width: 100%;
 }
 
 .app-brand {
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
+    min-width: 0;
     color: var(--color-primary);
     text-decoration: none;
     font-weight: 700;
@@ -229,6 +234,7 @@ code {
     display: none;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
     width: 38px;
     height: 38px;
     padding: 0;
@@ -250,10 +256,17 @@ code {
     flex-direction: column;
     align-items: flex-end;
     gap: 2px;
+    min-width: 0;
+    flex: 0 1 auto;
+    max-width: 100%;
     line-height: 1.25;
 }
 
 .user-summary__name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: var(--text-sm);
     font-weight: 600;
     color: var(--color-text);
@@ -268,6 +281,7 @@ code {
 
 .logout-form {
     margin: 0;
+    flex-shrink: 0;
 }
 
 /* ==========================================================================
@@ -1222,7 +1236,9 @@ code {
         height: 100vh;
         visibility: hidden;
         transform: translateX(-100%);
-        transition: transform var(--transition-base), visibility 0s linear var(--transition-base);
+        transition:
+            transform var(--transition-base),
+            visibility 0s linear var(--transition-base-duration);
         box-shadow: var(--shadow-lg);
     }
 
@@ -1247,7 +1263,20 @@ code {
 
 @media (max-width: 639.98px) {
     .app-header {
+        flex-wrap: wrap;
+        gap: var(--space-2) var(--space-3);
         padding: var(--space-2) var(--space-3);
+    }
+
+    .app-header__left {
+        gap: var(--space-2);
+        flex-shrink: 1;
+        max-width: 100%;
+    }
+
+    .app-header__right {
+        gap: var(--space-2);
+        margin-left: auto;
     }
 
     .app-brand__text {
