@@ -192,3 +192,67 @@ class SeedDemoUsersCommandTests(TestCase):
         call_command("seed_demo_users", stdout=StringIO())
         for role_name in ALL_ROLES:
             self.assertTrue(Group.objects.filter(name=role_name).exists())
+
+    @override_settings(DEBUG=True)
+    def test_refuses_existing_superuser_demo_account_without_partial_changes(self):
+        priv_user = User.objects.create_superuser(
+            username="admin_demo",
+            email="priv@example.com",
+            password="PrivSuper@Password1",
+        )
+
+        for reset_flag in (True, False):
+            with self.subTest(reset_password=reset_flag):
+                with self.assertRaises(CommandError) as ctx:
+                    call_command(
+                        "seed_demo_users",
+                        password="DemoChanged@999",
+                        reset_password=reset_flag,
+                        stdout=StringIO(),
+                    )
+                self.assertIn("admin_demo", str(ctx.exception))
+
+                priv_user.refresh_from_db()
+                self.assertTrue(priv_user.check_password("PrivSuper@Password1"))
+                self.assertEqual(priv_user.groups.count(), 0)
+                self.assertTrue(priv_user.is_superuser)
+                self.assertEqual(User.objects.count(), 1)
+                self.assertFalse(User.objects.filter(username="sales_demo").exists())
+                self.assertFalse(User.objects.filter(username="inventory_demo").exists())
+
+    @override_settings(DEBUG=True)
+    def test_refuses_existing_staff_demo_account_without_partial_changes(self):
+        existing_regular = User.objects.create_user(
+            username="admin_demo",
+            password="KeepRegular@Password1",
+            is_staff=False,
+            is_superuser=False,
+        )
+        staff_user = User.objects.create_user(
+            username="sales_demo",
+            password="StaffSecret@Password1",
+            is_staff=True,
+            is_superuser=False,
+        )
+
+        with self.assertRaises(CommandError) as ctx:
+            call_command(
+                "seed_demo_users",
+                password="DemoChanged@999",
+                reset_password=True,
+                stdout=StringIO(),
+            )
+        self.assertIn("sales_demo", str(ctx.exception))
+
+        staff_user.refresh_from_db()
+        self.assertTrue(staff_user.check_password("StaffSecret@Password1"))
+        self.assertEqual(staff_user.groups.count(), 0)
+        self.assertTrue(staff_user.is_staff)
+        self.assertFalse(staff_user.is_superuser)
+
+        existing_regular.refresh_from_db()
+        self.assertTrue(existing_regular.check_password("KeepRegular@Password1"))
+        self.assertEqual(existing_regular.groups.count(), 0)
+
+        self.assertEqual(User.objects.count(), 2)
+        self.assertFalse(User.objects.filter(username="inventory_demo").exists())

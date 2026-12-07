@@ -4,6 +4,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 
 from apps.accounts.roles import ADMIN, ALL_ROLES, INVENTORY, SALES
 
@@ -43,48 +44,73 @@ class Command(BaseCommand):
             raise CommandError("Password must not be empty.")
         reset_password = options["reset_password"]
 
-        groups = {}
-        for role_name in ALL_ROLES:
-            group, _ = Group.objects.get_or_create(name=role_name)
-            groups[role_name] = group
-
         User = get_user_model()
-        created_users: list[str] = []
-        existing_users: list[str] = []
+        demo_usernames = [username for username, *_ in DEMO_ACCOUNTS]
 
-        for username, role_name, first_name, last_name in DEMO_ACCOUNTS:
-            group = groups[role_name]
-            user = User.objects.filter(username=username).first()
-
-            if user is None:
-                user = User.objects.create_user(
-                    username=username,
-                    password=password,
-                    first_name=first_name,
-                    last_name=last_name,
-                    is_staff=False,
-                    is_superuser=False,
+        with transaction.atomic():
+            existing_by_username = {
+                user.username: user
+                for user in User.objects.filter(username__in=demo_usernames)
+            }
+            privileged_usernames = [
+                username
+                for username in demo_usernames
+                if username in existing_by_username
+                and (
+                    existing_by_username[username].is_staff
+                    or existing_by_username[username].is_superuser
                 )
-                user.groups.add(group)
-                created_users.append(username)
-                self.stdout.write(
-                    self.style.SUCCESS(f"Created demo user '{username}' (group: {role_name}).")
+            ]
+            if privileged_usernames:
+                names = ", ".join(privileged_usernames)
+                raise CommandError(
+                    f"Refusing to modify privileged (staff/superuser) account(s): {names}. "
+                    "seed_demo_users only manages non-privileged demo accounts."
                 )
-                continue
 
-            notes: list[str] = []
-            if not user.groups.filter(pk=group.pk).exists():
-                user.groups.add(group)
-                notes.append(f"added group {role_name}")
+            groups = {}
+            for role_name in ALL_ROLES:
+                group, _ = Group.objects.get_or_create(name=role_name)
+                groups[role_name] = group
 
-            if reset_password:
-                user.set_password(password)
-                user.save(update_fields=["password"])
-                notes.append("password reset")
+            created_users: list[str] = []
+            existing_users: list[str] = []
 
-            existing_users.append(username)
-            suffix = f" ({', '.join(notes)})" if notes else ""
-            self.stdout.write(f"Demo user '{username}' already exists{suffix}.")
+            for username, role_name, first_name, last_name in DEMO_ACCOUNTS:
+                group = groups[role_name]
+                user = existing_by_username.get(username)
+
+                if user is None:
+                    user = User.objects.create_user(
+                        username=username,
+                        password=password,
+                        first_name=first_name,
+                        last_name=last_name,
+                        is_staff=False,
+                        is_superuser=False,
+                    )
+                    user.groups.add(group)
+                    created_users.append(username)
+                    self.stdout.write(
+                        self.style.SUCCESS(
+                            f"Created demo user '{username}' (group: {role_name})."
+                        )
+                    )
+                    continue
+
+                notes: list[str] = []
+                if not user.groups.filter(pk=group.pk).exists():
+                    user.groups.add(group)
+                    notes.append(f"added group {role_name}")
+
+                if reset_password:
+                    user.set_password(password)
+                    user.save(update_fields=["password"])
+                    notes.append("password reset")
+
+                existing_users.append(username)
+                suffix = f" ({', '.join(notes)})" if notes else ""
+                self.stdout.write(f"Demo user '{username}' already exists{suffix}.")
 
         self.stdout.write(
             f"Summary: {len(created_users)} created, {len(existing_users)} already existed."
