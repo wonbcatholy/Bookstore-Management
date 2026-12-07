@@ -1220,13 +1220,16 @@ code {
         z-index: 200;
         width: min(var(--sidebar-width), 84vw);
         height: 100vh;
+        visibility: hidden;
         transform: translateX(-100%);
-        transition: transform var(--transition-base);
+        transition: transform var(--transition-base), visibility 0s linear var(--transition-base);
         box-shadow: var(--shadow-lg);
     }
 
     .app-sidebar.is-open {
+        visibility: visible;
         transform: translateX(0);
+        transition: transform var(--transition-base), visibility 0s linear 0s;
     }
 
     .app-sidebar__mobile-head {
