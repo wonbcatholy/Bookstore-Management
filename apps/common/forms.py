@@ -1,15 +1,14 @@
 """Shared forms for authentication and the UI-kit demonstration page."""
 
 from django import forms
-from django.contrib.auth.forms import AuthenticationForm
+from django.contrib.auth.forms import AuthenticationForm, UsernameField
 
 
 class LoginForm(AuthenticationForm):
     """Django AuthenticationForm with explicit Vietnamese labels and messages."""
 
-    username = forms.CharField(
+    username = UsernameField(
         label="Tên đăng nhập",
-        max_length=150,
         widget=forms.TextInput(
             attrs={
                 "autofocus": True,

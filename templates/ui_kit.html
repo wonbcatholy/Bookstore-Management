@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 
-{% block title %}UI Kit | Quản lý Nhà sách{% endblock %}
+{% block title %}Thư viện thành phần | Quản lý Nhà sách{% endblock %}
 
-{% block page_title %}Thư viện thành phần (UI Kit){% endblock %}
+{% block page_title %}Thư viện thành phần giao diện{% endblock %}
 
 {% block page_subtitle %}
     <p class="page-head__subtitle">Trang minh họa các thành phần giao diện dùng chung trong <code>templates/components/</code>.</p>
@@ -13,21 +13,21 @@
         <h2 id="uikit-buttons" class="uikit-section__title">1. Nút bấm (<code>components/button.html</code>)</h2>
 
         <div class="uikit-group">
-            <h3 class="uikit-group__label">Biến thể (variant)</h3>
+            <h3 class="uikit-group__label">Biến thể nút bấm</h3>
             <div class="uikit-row">
-                {% include "components/button.html" with label="Nút chính (Primary)" variant="primary" only %}
-                {% include "components/button.html" with label="Nút phụ (Secondary)" variant="secondary" only %}
-                {% include "components/button.html" with label="Cảnh báo / Xóa (Danger)" variant="danger" only %}
-                {% include "components/button.html" with label="Liên kết (Link)" variant="link" only %}
+                {% include "components/button.html" with label="Nút chính" variant="primary" only %}
+                {% include "components/button.html" with label="Nút phụ" variant="secondary" only %}
+                {% include "components/button.html" with label="Cảnh báo / Xóa" variant="danger" only %}
+                {% include "components/button.html" with label="Dạng liên kết" variant="link" only %}
             </div>
         </div>
 
         <div class="uikit-group">
-            <h3 class="uikit-group__label">Kích thước (size)</h3>
+            <h3 class="uikit-group__label">Kích thước</h3>
             <div class="uikit-row">
-                {% include "components/button.html" with label="Nhỏ (sm)" size="sm" variant="primary" only %}
-                {% include "components/button.html" with label="Mặc định (md)" size="md" variant="primary" only %}
-                {% include "components/button.html" with label="Lớn (lg)" size="lg" variant="primary" only %}
+                {% include "components/button.html" with label="Nhỏ" size="sm" variant="primary" only %}
+                {% include "components/button.html" with label="Mặc định" size="md" variant="primary" only %}
+                {% include "components/button.html" with label="Lớn" size="lg" variant="primary" only %}
             </div>
         </div>
 
@@ -36,15 +36,15 @@
             <div class="uikit-row">
                 {% url 'dashboard' as dashboard_url %}
                 {% include "components/button.html" with label="Đi tới Bảng điều khiển" href=dashboard_url variant="secondary" only %}
-                {% include "components/button.html" with label="Vô hiệu hóa (Button)" variant="primary" disabled=True only %}
-                {% include "components/button.html" with label="Vô hiệu hóa (Danger)" variant="danger" disabled=True only %}
+                {% include "components/button.html" with label="Nút chính (vô hiệu hóa)" variant="primary" disabled=True only %}
+                {% include "components/button.html" with label="Nút cảnh báo (vô hiệu hóa)" variant="danger" disabled=True only %}
             </div>
         </div>
     </section>
 
     <section class="card uikit-section" aria-labelledby="uikit-messages">
         <h2 id="uikit-messages" class="uikit-section__title">2. Thông báo (<code>components/messages.html</code>)</h2>
-        <p class="uikit-section__hint">Hỗ trợ đủ 4 mức độ của Django messages và có thể đóng bằng nút <code>&times;</code>.</p>
+        <p class="uikit-section__hint">Hỗ trợ đủ 4 mức độ thông báo (thành công, thông tin, cảnh báo, lỗi) và có thể đóng bằng nút <code>&times;</code>.</p>
         {% include "components/messages.html" with messages=demo_messages only %}
     </section>
 
@@ -52,13 +52,15 @@
         <h2 id="uikit-forms" class="uikit-section__title">3. Biểu mẫu (<code>components/form.html</code> &amp; <code>form_field.html</code>)</h2>
         <div class="uikit-two-col">
             <div class="uikit-panel">
-                <h3 class="uikit-group__label">Biểu mẫu có lỗi (field error + non-field error)</h3>
-                {% include "components/form.html" with form=error_form submit_label="Gửi thử" submit_variant="primary" novalidate=True %}
+                <h3 class="uikit-group__label">Biểu mẫu minh họa trạng thái lỗi (lỗi trường và lỗi chung)</h3>
+                <p class="uikit-section__hint">Chỉ dùng để xem mẫu giao diện báo lỗi và không gửi dữ liệu.</p>
+                {% include "components/form.html" with form=error_form submit_label="Chỉ minh họa" submit_variant="primary" submit_disabled=True novalidate=True %}
             </div>
             <div class="uikit-panel">
-                <h3 class="uikit-group__label">Biểu mẫu tương tác (mặc định)</h3>
+                <h3 class="uikit-group__label">Biểu mẫu tương tác</h3>
+                <p class="uikit-section__hint">Nhập dữ liệu hoặc để trống rồi bấm kiểm tra để xem phản hồi xác thực.</p>
                 {% url 'dashboard' as dashboard_url %}
-                {% include "components/form.html" with form=sample_form submit_label="Kiểm tra hợp lệ" cancel_href=dashboard_url cancel_label="Hủy" %}
+                {% include "components/form.html" with form=sample_form submit_label="Kiểm tra hợp lệ" cancel_href=dashboard_url cancel_label="Hủy" novalidate=True %}
             </div>
         </div>
     </section>
@@ -72,7 +74,7 @@
         </div>
 
         <div class="uikit-group">
-            <h3 class="uikit-group__label">Bảng trống (empty state)</h3>
+            <h3 class="uikit-group__label">Bảng trống (khi chưa có dữ liệu)</h3>
             {% include "components/table.html" with headers=empty_table_headers rows=empty_table_rows empty_text="Chưa có phiếu nhập sách nào được ghi nhận." only %}
         </div>
     </section>

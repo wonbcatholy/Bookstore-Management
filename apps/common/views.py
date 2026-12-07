@@ -6,11 +6,35 @@ from django.core.exceptions import PermissionDenied
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 
-from apps.accounts.roles import get_role_labels, get_user_roles
+from apps.common.context_processors import (
+    get_request_navigation_context,
+    get_request_user_roles,
+)
 from apps.common.forms import UiKitDemoForm
-from apps.common.navigation import build_navigation_menu, get_placeholder_item
+from apps.common.navigation import get_placeholder_item
 
 NO_ROLE_WARNING = "Tài khoản chưa được gán vai trò. Vui lòng liên hệ quản trị viên."
+
+_DEFAULT_ERROR_DEMO_DATA = {
+    "err-book_title": "",
+    "err-isbn": "978-604",
+    "err-category": "",
+    "err-price": "500",
+    "err-note": "Dữ liệu mẫu để minh họa trạng thái lỗi.",
+}
+
+
+def _build_error_demo_form(data=None) -> UiKitDemoForm:
+    form = UiKitDemoForm(
+        data=data if data is not None else _DEFAULT_ERROR_DEMO_DATA,
+        prefix="err",
+    )
+    form.is_valid()
+    form.add_error(
+        None,
+        "Không thể lưu dữ liệu mẫu do có thông tin chưa hợp lệ. Vui lòng kiểm tra lại bên dưới.",
+    )
+    return form
 
 
 def home(request):
@@ -23,15 +47,16 @@ def health_check(request):
 
 @login_required
 def dashboard(request):
-    user_roles = get_user_roles(request.user)
-    visible_sections = build_navigation_menu(user_roles, request.path)
+    nav_ctx = get_request_navigation_context(request)
     module_sections = [
-        section for section in visible_sections if section["title"] != "Tổng quan"
+        section
+        for section in nav_ctx["nav_sections"]
+        if section["title"] != "Tổng quan"
     ]
     context = {
-        "display_name": request.user.get_full_name().strip() or request.user.get_username(),
-        "role_labels": get_role_labels(user_roles),
-        "has_roles": bool(user_roles),
+        "display_name": nav_ctx["user_display_name"],
+        "role_labels": nav_ctx["user_role_labels"],
+        "has_roles": bool(nav_ctx["user_roles"]),
         "no_role_warning": NO_ROLE_WARNING,
         "module_sections": module_sections,
     }
@@ -45,7 +70,7 @@ def module_placeholder(request, slug):
         raise Http404("Không tìm thấy phân hệ yêu cầu.")
 
     section, item = entry
-    user_roles = get_user_roles(request.user)
+    user_roles = get_request_user_roles(request)
     if not item.is_allowed(user_roles):
         raise PermissionDenied("Bạn không có quyền truy cập chức năng này.")
 
@@ -58,27 +83,22 @@ def module_placeholder(request, slug):
 
 @login_required
 def ui_kit(request):
-    error_form = UiKitDemoForm(
-        data={
-            "err-book_title": "",
-            "err-isbn": "978-604",
-            "err-category": "",
-            "err-price": "500",
-            "err-note": "Dữ liệu mẫu để minh họa trạng thái lỗi.",
-        },
-        prefix="err",
-    )
-    error_form.is_valid()
-    error_form.add_error(
-        None,
-        "Không thể lưu dữ liệu mẫu do có thông tin chưa hợp lệ. Vui lòng kiểm tra lại bên dưới.",
-    )
+    error_form = _build_error_demo_form()
 
     if request.method == "POST":
-        sample_form = UiKitDemoForm(request.POST, prefix="demo")
-        if sample_form.is_valid():
-            messages.success(request, "Biểu mẫu mẫu hợp lệ (không lưu vào cơ sở dữ liệu).")
-            return redirect("ui_kit")
+        has_err_keys = any(key.startswith("err-") for key in request.POST)
+        has_demo_keys = any(key.startswith("demo-") for key in request.POST)
+        if has_err_keys and not has_demo_keys:
+            # Display-only error form posted directly: keep interactive sample form clean.
+            error_form = _build_error_demo_form(request.POST)
+            sample_form = UiKitDemoForm(initial={"is_active": True}, prefix="demo")
+        else:
+            sample_form = UiKitDemoForm(request.POST, prefix="demo")
+            if sample_form.is_valid():
+                messages.success(
+                    request, "Biểu mẫu mẫu hợp lệ (không lưu vào cơ sở dữ liệu)."
+                )
+                return redirect("ui_kit")
     else:
         sample_form = UiKitDemoForm(initial={"is_active": True}, prefix="demo")
 
@@ -105,7 +125,13 @@ def ui_kit(request):
     demo_table_rows = [
         ["BK-001", "Dế Mèn phiêu lưu ký", "Thiếu nhi", "68.000 ₫", "Đang bán"],
         ["BK-002", "Tuổi trẻ đáng giá bao nhiêu", "Kỹ năng", "90.000 ₫", "Đang bán"],
-        ["BK-003", "Nhập môn Công nghệ phần mềm", "Công nghệ thông tin", "145.000 ₫", "Sắp hết hàng"],
+        [
+            "BK-003",
+            "Nhập môn Công nghệ phần mềm",
+            "Công nghệ thông tin",
+            "145.000 ₫",
+            "Sắp hết hàng",
+        ],
         ["BK-004", "Số đỏ", "Văn học", "75.000 ₫", "Ngừng kinh doanh"],
     ]
 

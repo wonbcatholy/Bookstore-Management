@@ -1,5 +1,9 @@
 """Tests for shared frontend layout, auth routes, role-based navigation, and UI kit."""
 
+import re
+import unicodedata
+
+from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.template.loader import render_to_string
@@ -124,6 +128,21 @@ class AuthenticationTests(TestCase):
         self.client.force_login(self.user)
         response = self.client.get(reverse("logout"))
         self.assertEqual(response.status_code, 405)
+
+    def test_login_normalizes_nfd_unicode_username(self):
+        nfc_username = unicodedata.normalize("NFC", "Thảo")
+        nfd_username = unicodedata.normalize("NFD", "Thảo")
+        self.assertNotEqual(nfc_username, nfd_username)
+
+        user = _create_user_with_roles(
+            nfc_username, roles=(SALES,), password="Password@123"
+        )
+        response = self.client.post(
+            reverse("login"),
+            {"username": nfd_username, "password": "Password@123"},
+        )
+        self.assertRedirects(response, reverse("dashboard"))
+        self.assertEqual(response.wsgi_request.user.pk, user.pk)
 
 
 class RoleBasedNavigationTests(TestCase):
@@ -283,6 +302,57 @@ class RoleBasedNavigationTests(TestCase):
         res_unnamed = self.client.get(reverse("dashboard"))
         self.assertContains(res_unnamed, "Xin chào, plain_user")
 
+    def test_sidebar_toggle_and_drawer_accessibility_markup(self):
+        user = _create_user_with_roles("a11y_user", roles=(SALES,))
+        self.client.force_login(user)
+        response = self.client.get(reverse("dashboard"))
+        html = response.content.decode("utf-8")
+
+        toggle_match = re.search(r"<button\b[^>]*data-sidebar-toggle[^>]*>", html)
+        self.assertIsNotNone(toggle_match)
+        toggle_tag = toggle_match.group(0)
+        self.assertIn('aria-controls="sidebar"', toggle_tag)
+        self.assertIn('aria-expanded="false"', toggle_tag)
+
+        aside_match = re.search(r'<aside\b[^>]*id="sidebar"[^>]*>', html)
+        self.assertIsNotNone(aside_match)
+        aside_tag = aside_match.group(0)
+        self.assertNotIn("inert", aside_tag)
+        self.assertNotIn('aria-hidden="true"', aside_tag)
+        self.assertIn('tabindex="-1"', aside_tag)
+
+        self.assertIn("data-sidebar-close", html)
+        self.assertIn("data-sidebar-overlay hidden", html)
+
+    def test_dashboard_queries_group_membership_only_once(self):
+        user = _create_user_with_roles("perf_user", roles=(SALES,))
+        self.client.force_login(user)
+
+        # Expected 3 queries on authenticated GET /dashboard/:
+        # 1. django_session lookup (SessionMiddleware)
+        # 2. auth_user lookup (AuthenticationMiddleware)
+        # 3. auth_group lookup (get_request_user_roles, reused by view & context processor)
+        with self.assertNumQueries(3) as ctx:
+            response = self.client.get(reverse("dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        group_queries = [q for q in ctx.captured_queries if "auth_group" in q["sql"]]
+        self.assertEqual(len(group_queries), 1)
+
+    def test_module_placeholder_queries_group_membership_only_once(self):
+        user = _create_user_with_roles("perf_inv", roles=(INVENTORY,))
+        self.client.force_login(user)
+
+        # Same 3 queries: session, user, and one cached group-membership query.
+        with self.assertNumQueries(3) as ctx:
+            response = self.client.get(
+                reverse("module_placeholder", kwargs={"slug": "books"})
+            )
+
+        self.assertEqual(response.status_code, 200)
+        group_queries = [q for q in ctx.captured_queries if "auth_group" in q["sql"]]
+        self.assertEqual(len(group_queries), 1)
+
 
 class ModulePlaceholderTests(TestCase):
     def setUp(self):
@@ -356,19 +426,25 @@ class UiKitAndComponentTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "ui_kit.html")
 
-        # Button variants
+        # Button variants (CSS classes + Vietnamese copy, no leftover English labels)
         for css_class in ("btn--primary", "btn--secondary", "btn--danger", "btn--link"):
             self.assertContains(response, css_class)
+        for vn_label in ("Nút chính", "Nút phụ", "Cảnh báo / Xóa", "Dạng liên kết"):
+            self.assertContains(response, vn_label)
+        for en_label in ("Primary", "Secondary", "Danger", "field error", "empty state", "UI Kit"):
+            self.assertNotContains(response, en_label)
 
         # All 4 message levels + dismiss control
         for css_class in ("alert--success", "alert--info", "alert--warning", "alert--error"):
             self.assertContains(response, css_class)
         self.assertContains(response, "data-dismiss-alert")
 
-        # Error form renders field errors and non-field error
+        # Display-only error form renders field errors, non-field error, and disabled submit
         self.assertContains(response, "Vui lòng nhập tên sách.")
         self.assertContains(response, "Đơn giá phải lớn hơn hoặc bằng 1.000 VNĐ.")
         self.assertContains(response, "Không thể lưu dữ liệu mẫu")
+        self.assertContains(response, "Chỉ minh họa")
+        self.assertFalse(response.context["sample_form"].is_bound)
 
         # Populated and empty tables
         self.assertContains(response, "Dế Mèn phiêu lưu ký")
@@ -390,6 +466,114 @@ class UiKitAndComponentTests(TestCase):
         )
         self.assertRedirects(response, reverse("ui_kit"))
         self.assertContains(response, "Biểu mẫu mẫu hợp lệ")
+
+    def test_ui_kit_post_invalid_sample_form_shows_errors_on_demo_form_only(self):
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("ui_kit"),
+            {
+                "demo-book_title": "",
+                "demo-isbn": "978-604-1-00001-1",
+                "demo-category": "",
+                "demo-price": "200",
+                "demo-note": "Giữ lại ghi chú",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        sample_form = response.context["sample_form"]
+        self.assertTrue(sample_form.is_bound)
+        self.assertIn("book_title", sample_form.errors)
+        self.assertIn("category", sample_form.errors)
+        self.assertIn("price", sample_form.errors)
+        self.assertEqual(sample_form.non_field_errors(), [])
+        self.assertContains(response, "Giữ lại ghi chú")
+        self.assertContains(response, 'id="id_demo-book_title_error"')
+        self.assertContains(response, 'id="id_demo-price_error"')
+
+    def test_ui_kit_post_error_demo_does_not_affect_sample_form(self):
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("ui_kit"),
+            {
+                "err-book_title": "Sách thử nghiệm",
+                "err-isbn": "978-604",
+                "err-category": "",
+                "err-price": "500",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["sample_form"].is_bound)
+        self.assertEqual(response.context["sample_form"].errors, {})
+        self.assertEqual(
+            response.context["error_form"]["book_title"].value(),
+            "Sách thử nghiệm",
+        )
+        self.assertIn("category", response.context["error_form"].errors)
+
+    def test_form_field_error_and_helptext_ids_match_aria_describedby(self):
+        class SampleValidationForm(forms.Form):
+            title = forms.CharField(
+                label="Tiêu đề",
+                help_text="Nhập tiêu đề.",
+                error_messages={"required": "Thiếu tiêu đề."},
+            )
+            agree = forms.BooleanField(
+                label="Đồng ý điều khoản",
+                help_text="Bắt buộc chọn.",
+                error_messages={"required": "Vui lòng đồng ý."},
+            )
+
+        form = SampleValidationForm(data={})
+        self.assertFalse(form.is_valid())
+        html = render_to_string(
+            "components/form.html",
+            {"form": form, "method": "get"},
+        )
+        self.assertIn('id="id_title_helptext"', html)
+        self.assertIn('id="id_title_error"', html)
+        self.assertIn('aria-describedby="id_title_helptext id_title_error"', html)
+        self.assertIn('id="id_agree_helptext"', html)
+        self.assertIn('id="id_agree_error"', html)
+        self.assertIn('aria-describedby="id_agree_helptext id_agree_error"', html)
+
+        # Only visible fields have errors: no empty form-level error summary box.
+        self.assertNotIn("alert--error", html)
+
+        # When auto_id is disabled, no dangling _error/_helptext ids are emitted.
+        no_id_form = SampleValidationForm(data={}, auto_id=False)
+        self.assertFalse(no_id_form.is_valid())
+        no_id_html = render_to_string(
+            "components/form.html",
+            {"form": no_id_form, "method": "get"},
+        )
+        self.assertNotIn('id="_error"', no_id_html)
+        self.assertNotIn('id="_helptext"', no_id_html)
+
+    def test_form_component_shows_hidden_field_errors_in_summary(self):
+        class HiddenFieldForm(forms.Form):
+            token = forms.CharField(
+                label="Mã xác thực",
+                widget=forms.HiddenInput(),
+                error_messages={"required": "Thiếu mã xác thực."},
+            )
+            raw_ref = forms.CharField(
+                label="",
+                widget=forms.HiddenInput(),
+                error_messages={"required": "Thiếu mã tham chiếu."},
+            )
+            note = forms.CharField(label="Ghi chú", required=False)
+
+        form = HiddenFieldForm(data={})
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.non_field_errors(), [])
+
+        html = render_to_string(
+            "components/form.html",
+            {"form": form, "method": "get"},
+        )
+        self.assertIn("alert--error", html)
+        self.assertIn("Mã xác thực: Thiếu mã xác thực.", html)
+        self.assertIn("raw_ref: Thiếu mã tham chiếu.", html)
 
     def test_messages_component_non_dismissible_option(self):
         html = render_to_string(
