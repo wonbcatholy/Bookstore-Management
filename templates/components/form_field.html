@@ -18,10 +18,10 @@ Parameters:
             </span>
         </label>
         {% if field.help_text %}
-            <p class="form-help" id="{{ field.id_for_label }}_helptext">{{ field.help_text }}</p>
+            <p class="form-help"{% if field.auto_id %} id="{{ field.auto_id }}_helptext"{% endif %}>{{ field.help_text }}</p>
         {% endif %}
         {% if field.errors %}
-            <ul class="form-errors" role="alert">
+            <ul class="form-errors"{% if field.auto_id %} id="{{ field.auto_id }}_error"{% endif %} role="alert">
                 {% for error in field.errors %}
                     <li>{{ error }}</li>
                 {% endfor %}
@@ -39,10 +39,10 @@ Parameters:
             {{ field }}
         </div>
         {% if field.help_text %}
-            <p class="form-help" id="{{ field.id_for_label }}_helptext">{{ field.help_text }}</p>
+            <p class="form-help"{% if field.auto_id %} id="{{ field.auto_id }}_helptext"{% endif %}>{{ field.help_text }}</p>
         {% endif %}
         {% if field.errors %}
-            <ul class="form-errors" role="alert">
+            <ul class="form-errors"{% if field.auto_id %} id="{{ field.auto_id }}_error"{% endif %} role="alert">
                 {% for error in field.errors %}
                     <li>{{ error }}</li>
                 {% endfor %}

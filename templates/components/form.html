@@ -1,6 +1,6 @@
 {% comment %}
-Reusable Django form wrapper component with CSRF, non-field errors, field rendering,
-and submit/cancel buttons powered by `components/button.html`.
+Reusable Django form wrapper component with CSRF, non-field and hidden-field errors,
+field rendering, and submit/cancel buttons powered by `components/button.html`.
 
 Note: Do NOT add `only` when including this template for POST forms, so `{% csrf_token %}`
 can read the CSRF context variable from the parent template.
@@ -18,6 +18,7 @@ Parameters:
     - submit_variant (optional): Button variant (default: "primary").
     - submit_size (optional): Button size (default: "md").
     - submit_full_width (optional): Truthy to stretch the submit button to full width.
+    - submit_disabled (optional): Truthy to disable the submit button (e.g. display-only demos).
     - cancel_href (optional): When set, renders a secondary cancel link button.
     - cancel_label (optional): Cancel button text (default: "Hủy").
     - next_url (optional): When set, adds `<input type="hidden" name="next" value="...">`.
@@ -25,7 +26,8 @@ Parameters:
     - form_id (optional): HTML `id` attribute for the `<form>`.
     - extra_class (optional): Additional CSS class names for the `<form>`.
 {% endcomment %}
-{% with form_method=method|default:"post" %}
+{% load form_tags %}
+{% with form_method=method|default:"post" hidden_errors=form|hidden_field_errors %}
 <form
     method="{{ form_method }}"
     {% if action %}action="{{ action }}"{% endif %}
@@ -42,11 +44,14 @@ Parameters:
         <input type="hidden" name="next" value="{{ next_url }}">
     {% endif %}
 
-    {% if form.non_field_errors %}
+    {% if form.non_field_errors or hidden_errors %}
         <div class="alert alert--error" role="alert">
             <div class="alert__body">
                 {% for error in form.non_field_errors %}
                     <p class="alert__text">{{ error }}</p>
+                {% endfor %}
+                {% for err in hidden_errors %}
+                    <p class="alert__text">{{ err.label }}: {{ err.message }}</p>
                 {% endfor %}
             </div>
         </div>
@@ -63,7 +68,7 @@ Parameters:
     </div>
 
     <div class="ui-form__actions{% if submit_full_width %} ui-form__actions--stacked{% endif %}">
-        {% include "components/button.html" with label=submit_label|default:"Lưu" type="submit" variant=submit_variant|default:"primary" size=submit_size|default:"md" full_width=submit_full_width only %}
+        {% include "components/button.html" with label=submit_label|default:"Lưu" type="submit" variant=submit_variant|default:"primary" size=submit_size|default:"md" full_width=submit_full_width disabled=submit_disabled only %}
         {% if cancel_href %}
             {% include "components/button.html" with label=cancel_label|default:"Hủy" href=cancel_href variant="secondary" size=submit_size|default:"md" only %}
         {% endif %}
