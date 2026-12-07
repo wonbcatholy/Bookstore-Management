@@ -1,12 +1,438 @@
-from django.test import TestCase
+"""Tests for shared frontend layout, auth routes, role-based navigation, and UI kit."""
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.template.loader import render_to_string
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
-class BasicPageTests(TestCase):
-    def test_home_page_returns_200(self):
-        response = self.client.get(reverse("home"))
-        self.assertEqual(response.status_code, 200)
+from apps.accounts.roles import ADMIN, INVENTORY, SALES
+from apps.common.views import NO_ROLE_WARNING
 
+User = get_user_model()
+
+
+def _create_user_with_roles(username, roles=(), password="Password@123", **extra_fields):
+    user = User.objects.create_user(username=username, password=password, **extra_fields)
+    for role_name in roles:
+        user.groups.add(Group.objects.get(name=role_name))
+    return user
+
+
+def _extract_nav_slugs(response):
+    return [
+        item["slug"]
+        for section in response.context["nav_sections"]
+        for item in section["items"]
+    ]
+
+
+def _extract_nav_section_titles(response):
+    return [section["title"] for section in response.context["nav_sections"]]
+
+
+class PublicAndRedirectTests(TestCase):
     def test_health_endpoint_returns_ok(self):
         response = self.client.get(reverse("health_check"))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "ok")
+
+    def test_home_redirects_to_dashboard(self):
+        response = self.client.get(reverse("home"))
+        self.assertRedirects(
+            response,
+            reverse("dashboard"),
+            fetch_redirect_response=False,
+        )
+
+    def test_anonymous_redirected_to_login_for_protected_urls(self):
+        protected_urls = [
+            reverse("dashboard"),
+            reverse("module_placeholder", kwargs={"slug": "books"}),
+            reverse("module_placeholder", kwargs={"slug": "pos"}),
+            reverse("module_placeholder", kwargs={"slug": "nonexistent"}),
+            reverse("ui_kit"),
+        ]
+        login_url = reverse("login")
+        for url in protected_urls:
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertRedirects(
+                    response,
+                    f"{login_url}?next={url}",
+                    fetch_redirect_response=False,
+                )
+
+
+class AuthenticationTests(TestCase):
+    def setUp(self):
+        self.user = _create_user_with_roles(
+            "sales_user",
+            roles=(SALES,),
+            password="Password@123",
+            first_name="Minh",
+            last_name="Anh",
+        )
+
+    def test_login_page_is_standalone_vietnamese(self):
+        response = self.client.get(reverse("login"))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "registration/login.html")
+        self.assertNotContains(response, 'id="sidebar"')
+        self.assertContains(response, "Tên đăng nhập")
+        self.assertContains(response, "Mật khẩu")
+        self.assertContains(response, "Đăng nhập")
+        self.assertEqual(response.context["nav_sections"], [])
+
+    def test_login_success_redirects_to_dashboard(self):
+        response = self.client.post(
+            reverse("login"),
+            {"username": "sales_user", "password": "Password@123"},
+        )
+        self.assertRedirects(response, reverse("dashboard"))
+
+    def test_login_supports_next_redirect(self):
+        target = reverse("ui_kit")
+        response = self.client.post(
+            f"{reverse('login')}?next={target}",
+            {"username": "sales_user", "password": "Password@123", "next": target},
+        )
+        self.assertRedirects(response, target)
+
+    def test_login_wrong_password_shows_error(self):
+        response = self.client.post(
+            reverse("login"),
+            {"username": "sales_user", "password": "WrongPassword!"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Tên đăng nhập hoặc mật khẩu không đúng")
+        self.assertFalse(response.wsgi_request.user.is_authenticated)
+
+    def test_authenticated_user_on_login_redirects_to_dashboard(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("login"))
+        self.assertRedirects(response, reverse("dashboard"))
+
+    def test_logout_via_post_redirects_to_login(self):
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("logout"))
+        self.assertRedirects(response, reverse("login"))
+        followup = self.client.get(reverse("dashboard"))
+        self.assertEqual(followup.status_code, 302)
+
+    def test_logout_via_get_is_not_allowed(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("logout"))
+        self.assertEqual(response.status_code, 405)
+
+
+class RoleBasedNavigationTests(TestCase):
+    EXPECTED_ADMIN_SLUGS = [
+        "dashboard",
+        "invoices",
+        "returns",
+        "customers",
+        "loyalty",
+        "book-search",
+        "books",
+        "catalog",
+        "suppliers",
+        "imports",
+        "stock",
+        "attendance",
+        "employees",
+        "user-accounts",
+        "roles",
+        "reports",
+        "store-settings",
+    ]
+    EXPECTED_SALES_SLUGS = [
+        "dashboard",
+        "pos",
+        "invoices",
+        "customers",
+        "loyalty",
+        "book-search",
+        "stock",
+        "my-attendance",
+    ]
+    EXPECTED_INVENTORY_SLUGS = [
+        "dashboard",
+        "book-search",
+        "books",
+        "catalog",
+        "suppliers",
+        "imports",
+        "stock",
+        "my-attendance",
+    ]
+
+    def test_admin_role_menu(self):
+        user = _create_user_with_roles("u_admin", roles=(ADMIN,))
+        self.client.force_login(user)
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertEqual(_extract_nav_slugs(response), self.EXPECTED_ADMIN_SLUGS)
+        self.assertEqual(
+            _extract_nav_section_titles(response),
+            ["Tổng quan", "Bán hàng", "Khách hàng", "Sách và kho", "Nhân sự", "Quản trị"],
+        )
+        self.assertNotContains(response, "Bán hàng tại quầy")
+        self.assertNotContains(response, "Chấm công cá nhân")
+
+    def test_sales_role_menu(self):
+        user = _create_user_with_roles("u_sales", roles=(SALES,))
+        self.client.force_login(user)
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertEqual(_extract_nav_slugs(response), self.EXPECTED_SALES_SLUGS)
+        self.assertEqual(
+            _extract_nav_section_titles(response),
+            ["Tổng quan", "Bán hàng", "Khách hàng", "Sách và kho", "Nhân sự"],
+        )
+        self.assertNotIn("Quản trị", _extract_nav_section_titles(response))
+        self.assertNotContains(response, "Hủy và hoàn trả")
+        self.assertNotContains(response, "Quản lý sách")
+
+    def test_inventory_role_menu(self):
+        user = _create_user_with_roles("u_inv", roles=(INVENTORY,))
+        self.client.force_login(user)
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertEqual(_extract_nav_slugs(response), self.EXPECTED_INVENTORY_SLUGS)
+        self.assertEqual(
+            _extract_nav_section_titles(response),
+            ["Tổng quan", "Sách và kho", "Nhân sự"],
+        )
+        self.assertNotContains(response, "Hóa đơn")
+        self.assertNotContains(response, "Khách hàng thân thiết")
+
+    def test_multi_role_user_gets_union_of_menus(self):
+        user = _create_user_with_roles("u_multi", roles=(SALES, INVENTORY))
+        self.client.force_login(user)
+        response = self.client.get(reverse("dashboard"))
+
+        expected_union = set(self.EXPECTED_SALES_SLUGS) | set(self.EXPECTED_INVENTORY_SLUGS)
+        self.assertEqual(set(_extract_nav_slugs(response)), expected_union)
+        self.assertEqual(
+            _extract_nav_section_titles(response),
+            ["Tổng quan", "Bán hàng", "Khách hàng", "Sách và kho", "Nhân sự"],
+        )
+        self.assertContains(response, "Nhân viên bán hàng")
+        self.assertContains(response, "Nhân viên kho")
+
+    def test_superuser_without_group_gets_admin_menu(self):
+        superuser = User.objects.create_superuser(
+            username="super_no_group",
+            email="super@example.com",
+            password="Password@123",
+        )
+        self.client.force_login(superuser)
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertEqual(_extract_nav_slugs(response), self.EXPECTED_ADMIN_SLUGS)
+        self.assertContains(response, "Quản trị viên")
+        self.assertNotContains(response, NO_ROLE_WARNING)
+
+    def test_user_without_role_sees_only_dashboard_and_warning(self):
+        user = _create_user_with_roles("u_norole")
+        self.client.force_login(user)
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertEqual(_extract_nav_slugs(response), ["dashboard"])
+        self.assertEqual(_extract_nav_section_titles(response), ["Tổng quan"])
+        self.assertEqual(response.context["module_sections"], [])
+        self.assertContains(response, NO_ROLE_WARNING)
+        self.assertContains(response, "Chưa gán vai trò")
+
+    def test_active_navigation_item_highlighted(self):
+        user = _create_user_with_roles("u_inv_active", roles=(INVENTORY,))
+        self.client.force_login(user)
+
+        dash_res = self.client.get(reverse("dashboard"))
+        self.assertContains(dash_res, 'aria-current="page"', count=1)
+        self.assertContains(dash_res, "sidebar-link--active", count=1)
+
+        books_res = self.client.get(reverse("module_placeholder", kwargs={"slug": "books"}))
+        self.assertContains(books_res, 'aria-current="page"', count=1)
+        active_items = [
+            item["slug"]
+            for section in books_res.context["nav_sections"]
+            for item in section["items"]
+            if item["is_active"]
+        ]
+        self.assertEqual(active_items, ["books"])
+
+    def test_context_processor_skips_queries_for_anonymous_user(self):
+        with self.assertNumQueries(0):
+            response = self.client.get(reverse("login"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["nav_sections"], [])
+
+    def test_dashboard_greeting_prefers_full_name_then_username(self):
+        named = _create_user_with_roles(
+            "named_user", roles=(SALES,), first_name="Nguyễn", last_name="An"
+        )
+        self.client.force_login(named)
+        res_named = self.client.get(reverse("dashboard"))
+        self.assertContains(res_named, "Xin chào, Nguyễn An")
+        self.assertContains(res_named, f'action="{reverse("logout")}"')
+
+        unnamed = _create_user_with_roles("plain_user", roles=(SALES,))
+        self.client.force_login(unnamed)
+        res_unnamed = self.client.get(reverse("dashboard"))
+        self.assertContains(res_unnamed, "Xin chào, plain_user")
+
+
+class ModulePlaceholderTests(TestCase):
+    def setUp(self):
+        self.admin_user = _create_user_with_roles("p_admin", roles=(ADMIN,))
+        self.sales_user = _create_user_with_roles("p_sales", roles=(SALES,))
+        self.inv_user = _create_user_with_roles("p_inv", roles=(INVENTORY,))
+        self.no_role_user = _create_user_with_roles("p_none")
+
+    def test_allowed_placeholder_returns_200_with_label_and_srs(self):
+        self.client.force_login(self.sales_user)
+        response = self.client.get(reverse("module_placeholder", kwargs={"slug": "pos"}))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "module_placeholder.html")
+        self.assertContains(response, "Chức năng đang được phát triển")
+        self.assertContains(response, "Bán hàng tại quầy")
+        self.assertContains(response, "CN-15, CN-16")
+
+    def test_disallowed_placeholder_returns_403(self):
+        cases = [
+            (self.sales_user, "returns"),
+            (self.sales_user, "books"),
+            (self.sales_user, "user-accounts"),
+            (self.admin_user, "pos"),
+            (self.admin_user, "my-attendance"),
+            (self.inv_user, "invoices"),
+            (self.inv_user, "customers"),
+            (self.no_role_user, "book-search"),
+        ]
+        for user, slug in cases:
+            with self.subTest(user=user.username, slug=slug):
+                self.client.force_login(user)
+                response = self.client.get(
+                    reverse("module_placeholder", kwargs={"slug": slug})
+                )
+                self.assertEqual(response.status_code, 403)
+                self.assertTemplateUsed(response, "403.html")
+
+    def test_superuser_without_group_placeholder_access(self):
+        superuser = User.objects.create_superuser(
+            username="p_super", email="psuper@example.com", password="Password@123"
+        )
+        self.client.force_login(superuser)
+        allowed = self.client.get(
+            reverse("module_placeholder", kwargs={"slug": "user-accounts"})
+        )
+        self.assertEqual(allowed.status_code, 200)
+        self.assertContains(allowed, "CN-02")
+
+        disallowed = self.client.get(
+            reverse("module_placeholder", kwargs={"slug": "pos"})
+        )
+        self.assertEqual(disallowed.status_code, 403)
+
+    def test_unknown_and_dashboard_slug_return_404(self):
+        self.client.force_login(self.admin_user)
+        for slug in ("khong-ton-tai", "dashboard"):
+            with self.subTest(slug=slug):
+                response = self.client.get(
+                    reverse("module_placeholder", kwargs={"slug": slug})
+                )
+                self.assertEqual(response.status_code, 404)
+
+
+class UiKitAndComponentTests(TestCase):
+    def setUp(self):
+        self.user = _create_user_with_roles("ui_user", roles=(ADMIN,))
+
+    def test_ui_kit_renders_all_components(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("ui_kit"))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "ui_kit.html")
+
+        # Button variants
+        for css_class in ("btn--primary", "btn--secondary", "btn--danger", "btn--link"):
+            self.assertContains(response, css_class)
+
+        # All 4 message levels + dismiss control
+        for css_class in ("alert--success", "alert--info", "alert--warning", "alert--error"):
+            self.assertContains(response, css_class)
+        self.assertContains(response, "data-dismiss-alert")
+
+        # Error form renders field errors and non-field error
+        self.assertContains(response, "Vui lòng nhập tên sách.")
+        self.assertContains(response, "Đơn giá phải lớn hơn hoặc bằng 1.000 VNĐ.")
+        self.assertContains(response, "Không thể lưu dữ liệu mẫu")
+
+        # Populated and empty tables
+        self.assertContains(response, "Dế Mèn phiêu lưu ký")
+        self.assertContains(response, "Chưa có phiếu nhập sách nào được ghi nhận.")
+
+    def test_ui_kit_post_valid_sample_form_sets_success_message(self):
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("ui_kit"),
+            {
+                "demo-book_title": "Lão Hạc",
+                "demo-isbn": "978-604-1-99999-9",
+                "demo-category": "van-hoc",
+                "demo-price": "55000",
+                "demo-note": "",
+                "demo-is_active": "on",
+            },
+            follow=True,
+        )
+        self.assertRedirects(response, reverse("ui_kit"))
+        self.assertContains(response, "Biểu mẫu mẫu hợp lệ")
+
+    def test_messages_component_non_dismissible_option(self):
+        html = render_to_string(
+            "components/messages.html",
+            {
+                "messages": [{"level_tag": "warning", "message": "Cố định"}],
+                "dismissible": False,
+            },
+        )
+        self.assertIn("alert--warning", html)
+        self.assertIn("Cố định", html)
+        self.assertNotIn("data-dismiss-alert", html)
+
+
+@override_settings(DEBUG=False, ALLOWED_HOSTS=["testserver"])
+class ErrorPagesTests(TestCase):
+    def test_404_renders_for_anonymous_and_authenticated_users(self):
+        anon_res = self.client.get("/duong-dan-khong-ton-tai/")
+        self.assertEqual(anon_res.status_code, 404)
+        self.assertTemplateUsed(anon_res, "404.html")
+        self.assertContains(anon_res, "Không tìm thấy trang", status_code=404)
+        self.assertContains(anon_res, reverse("dashboard"), status_code=404)
+
+        user = _create_user_with_roles("err_user", roles=(SALES,))
+        self.client.force_login(user)
+        auth_res = self.client.get("/duong-dan-khong-ton-tai/")
+        self.assertEqual(auth_res.status_code, 404)
+        self.assertTemplateUsed(auth_res, "404.html")
+        self.assertContains(auth_res, reverse("dashboard"), status_code=404)
+
+    def test_403_renders_with_vietnamese_text_and_dashboard_link(self):
+        user = _create_user_with_roles("err_sales", roles=(SALES,))
+        self.client.force_login(user)
+        res = self.client.get(reverse("module_placeholder", kwargs={"slug": "roles"}))
+        self.assertEqual(res.status_code, 403)
+        self.assertTemplateUsed(res, "403.html")
+        self.assertContains(res, "Không có quyền truy cập", status_code=403)
+        self.assertContains(res, reverse("dashboard"), status_code=403)
+
+    def test_error_templates_render_with_empty_context(self):
+        html_403 = render_to_string("403.html", {})
+        html_404 = render_to_string("404.html", {})
+        self.assertIn("Không có quyền truy cập", html_403)
+        self.assertIn(reverse("dashboard"), html_403)
+        self.assertIn("Không tìm thấy trang", html_404)
+        self.assertIn(reverse("dashboard"), html_404)
