@@ -421,7 +421,7 @@ class ModulePlaceholderTests(TestCase):
             (self.admin_user, "pos"),
             (self.admin_user, "my-attendance"),
             (self.inv_user, "invoices"),
-            (self.inv_user, "customers"),
+            (self.inv_user, "loyalty"),
             (self.no_role_user, "book-search"),
         ]
         for user, slug in cases:
