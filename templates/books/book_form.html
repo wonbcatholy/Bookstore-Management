@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}{% if is_edit %}Cập nhật sách{% else %}Thêm sách{% endif %} | Quản lý sách | Quản lý Nhà sách{% endblock %}
 
@@ -54,4 +55,8 @@
             {% endif %}
         </section>
     {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+    <script src="{% static 'js/catalog_picker.js' %}" defer></script>
 {% endblock %}

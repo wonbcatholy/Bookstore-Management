@@ -5,7 +5,9 @@ import re
 
 from django import forms
 from django.forms.models import ModelChoiceIterator
+from django.template.loader import render_to_string
 from django.utils import timezone
+from django.utils.safestring import mark_safe
 
 from apps.books.models import NhaXuatBan, Sach, TacGia, TheLoai, TrangThaiSuDung
 from apps.books.search import (
@@ -233,12 +235,14 @@ class CatalogChoiceIterator(ModelChoiceIterator):
                 if queryset._prefetch_related_lookups
                 else queryset.iterator()
             )
+        inactive_pks: set[str] = set()
         for obj in objects:
-            if (
-                obj.trang_thai_su_dung == TrangThaiSuDung.DANG_SU_DUNG
-                or obj.pk in allowed_inactive
-            ):
+            is_inactive = obj.trang_thai_su_dung != TrangThaiSuDung.DANG_SU_DUNG
+            if not is_inactive or obj.pk in allowed_inactive:
+                if is_inactive:
+                    inactive_pks.add(str(obj.pk))
                 yield self.choice(obj)
+        self.field.inactive_choice_pks = inactive_pks
 
 
 class _CatalogChoiceMixin:
@@ -246,6 +250,7 @@ class _CatalogChoiceMixin:
 
     def __init__(self, *args, **kwargs):
         self.allowed_inactive_pks: set[str] = set()
+        self.inactive_choice_pks: set[str] = set()
         self.prefetched_objects: list | None = None
         super().__init__(*args, **kwargs)
 
@@ -256,12 +261,150 @@ class _CatalogChoiceMixin:
         return label
 
 
+class RepeatableCatalogSelect(forms.SelectMultiple):
+    """Render one native ``<select>`` row per selection, enhanced into a combobox via JS."""
+
+    template_name = "books/repeatable_catalog_select.html"
+
+    def __init__(
+        self,
+        *args,
+        item_label: str,
+        add_label: str,
+        remove_label: str,
+        empty_label: str,
+        placeholder: str,
+        duplicate_message: str,
+        **kwargs,
+    ):
+        self.item_label = item_label
+        self.add_label = add_label
+        self.remove_label = remove_label
+        self.empty_label = empty_label
+        self.placeholder = placeholder
+        self.duplicate_message = duplicate_message
+        super().__init__(*args, **kwargs)
+
+    def id_for_label(self, id_: str) -> str:
+        return f"{id_}_0" if id_ else id_
+
+    def use_required_attribute(self, initial) -> bool:
+        return False
+
+    def render(self, name, value, attrs=None, renderer=None):
+        attrs = attrs or {}
+        base_id = attrs.get("id") or f"id_{name}"
+        raw_choices = [
+            (str(getattr(opt_val, "value", opt_val)), str(opt_label))
+            for opt_val, opt_label in self.choices
+        ]
+        choices_field = getattr(self.choices, "field", None)
+        inactive_pks = set(getattr(choices_field, "inactive_choice_pks", ()))
+
+        if value is None:
+            selected_values: list[str] = []
+        elif isinstance(value, (list, tuple)):
+            selected_values = [
+                str(item).strip()
+                for item in value
+                if item is not None and str(item).strip()
+            ]
+        else:
+            single = str(value).strip()
+            selected_values = [single] if single else []
+
+        if not selected_values:
+            selected_values = [""]
+
+        template_options = [
+            {"value": opt_val, "label": opt_label}
+            for opt_val, opt_label in raw_choices
+            if opt_val not in inactive_pks
+        ]
+        rows = []
+        for index, row_value in enumerate(selected_values):
+            row_options = [
+                {
+                    "value": opt_val,
+                    "label": opt_label,
+                    "selected": opt_val == row_value,
+                    "is_inactive": opt_val in inactive_pks,
+                }
+                for opt_val, opt_label in raw_choices
+                if opt_val not in inactive_pks or opt_val == row_value
+            ]
+            rows.append(
+                {
+                    "id": f"{base_id}_{index}",
+                    "value": row_value,
+                    "options": row_options,
+                }
+            )
+
+        context = {
+            "widget": {
+                "name": name,
+                "base_id": base_id,
+                "described_by": attrs.get("aria-describedby", ""),
+                "item_label": self.item_label,
+                "add_label": self.add_label,
+                "remove_label": self.remove_label,
+                "empty_label": self.empty_label,
+                "placeholder": self.placeholder,
+                "duplicate_message": self.duplicate_message,
+                "rows": rows,
+                "template_options": template_options,
+            }
+        }
+        return mark_safe(render_to_string(self.template_name, context))
+
+
 class CatalogChoiceField(_CatalogChoiceMixin, forms.ModelChoiceField):
     """Single-select catalog field keeping full queryset for distinct AF-04 errors."""
 
 
 class CatalogMultipleChoiceField(_CatalogChoiceMixin, forms.ModelMultipleChoiceField):
-    """Multi-select catalog field keeping full queryset for distinct AF-04 errors."""
+    """Multi-select catalog field ignoring empty rows and rejecting duplicate values."""
+
+    def __init__(self, *args, duplicate_error_template: str = "", **kwargs):
+        self.duplicate_error_template = (
+            duplicate_error_template
+            or "Giá trị bị trùng: {names}. Mỗi mục chỉ được chọn một lần."
+        )
+        super().__init__(*args, **kwargs)
+
+    def _check_values(self, value):
+        cleaned_pks: list[str] = []
+        for raw in value:
+            if raw is None:
+                continue
+            text = str(raw).strip()
+            if text:
+                cleaned_pks.append(text)
+
+        if not cleaned_pks:
+            if self.required:
+                raise forms.ValidationError(
+                    self.error_messages["required"], code="required"
+                )
+            return self.queryset.none()
+
+        seen_pks: set[str] = set()
+        duplicate_pks: list[str] = []
+        for pk in cleaned_pks:
+            if pk in seen_pks and pk not in duplicate_pks:
+                duplicate_pks.append(pk)
+            seen_pks.add(pk)
+
+        qs = super()._check_values(cleaned_pks)
+        if duplicate_pks:
+            names_by_pk = {str(obj.pk): str(obj) for obj in qs}
+            names = ", ".join(names_by_pk[pk] for pk in duplicate_pks if pk in names_by_pk)
+            raise forms.ValidationError(
+                self.duplicate_error_template.format(names=names),
+                code="duplicate",
+            )
+        return qs
 
 
 class BookForm(forms.Form):
@@ -342,8 +485,20 @@ class BookForm(forms.Form):
         label="Tác giả",
         queryset=TacGia.objects.none(),
         required=True,
-        help_text="Giữ phím Ctrl (hoặc Cmd trên macOS) để chọn nhiều tác giả.",
-        widget=forms.SelectMultiple(attrs={"size": "5"}),
+        help_text='Gõ để tìm và chọn tác giả. Nhấn "Thêm tác giả" để gắn thêm.',
+        duplicate_error_template=(
+            "Tác giả bị trùng: {names}. Mỗi tác giả chỉ được chọn một lần."
+        ),
+        widget=RepeatableCatalogSelect(
+            item_label="Tác giả",
+            add_label="Thêm tác giả",
+            remove_label="Xóa dòng tác giả",
+            empty_label="— Chọn tác giả —",
+            placeholder="Tìm và chọn tác giả...",
+            duplicate_message=(
+                "Tác giả bị trùng: {name}. Mỗi tác giả chỉ được chọn một lần."
+            ),
+        ),
         error_messages={
             "required": "Vui lòng chọn ít nhất một tác giả.",
             "invalid_list": "Danh sách tác giả không hợp lệ.",
@@ -355,8 +510,20 @@ class BookForm(forms.Form):
         label="Thể loại",
         queryset=TheLoai.objects.none(),
         required=True,
-        help_text="Giữ phím Ctrl (hoặc Cmd trên macOS) để chọn nhiều thể loại.",
-        widget=forms.SelectMultiple(attrs={"size": "5"}),
+        help_text='Gõ để tìm và chọn thể loại. Nhấn "Thêm thể loại" để gắn thêm.',
+        duplicate_error_template=(
+            "Thể loại bị trùng: {names}. Mỗi thể loại chỉ được chọn một lần."
+        ),
+        widget=RepeatableCatalogSelect(
+            item_label="Thể loại",
+            add_label="Thêm thể loại",
+            remove_label="Xóa dòng thể loại",
+            empty_label="— Chọn thể loại —",
+            placeholder="Tìm và chọn thể loại...",
+            duplicate_message=(
+                "Thể loại bị trùng: {name}. Mỗi thể loại chỉ được chọn một lần."
+            ),
+        ),
         error_messages={
             "required": "Vui lòng chọn ít nhất một thể loại.",
             "invalid_list": "Danh sách thể loại không hợp lệ.",

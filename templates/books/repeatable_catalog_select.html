@@ -1,0 +1,81 @@
+<div
+    class="catalog-picker"
+    data-catalog-picker
+    data-field-name="{{ widget.name }}"
+    data-base-id="{{ widget.base_id }}"
+    data-item-label="{{ widget.item_label }}"
+    data-placeholder="{{ widget.placeholder }}"
+    data-remove-label="{{ widget.remove_label }}"
+    data-duplicate-message="{{ widget.duplicate_message }}"
+    data-no-results-label="Không tìm thấy"
+>
+    <div class="catalog-picker__rows" data-picker-rows>
+        {% for row in widget.rows %}
+            <div class="catalog-picker__row" data-picker-row>
+                <div class="catalog-picker__row-main">
+                    <div class="catalog-picker__control" data-picker-control>
+                        <select
+                            name="{{ widget.name }}"
+                            id="{{ row.id }}"
+                            class="catalog-picker__native"
+                            data-picker-select
+                            aria-label="{{ widget.item_label }} {{ forloop.counter }}"
+                            {% if widget.described_by and forloop.first %}aria-describedby="{{ widget.described_by }}"{% endif %}
+                        >
+                            <option value="">{{ widget.empty_label }}</option>
+                            {% for opt in row.options %}
+                                <option
+                                    value="{{ opt.value }}"
+                                    {% if opt.selected %}selected{% endif %}
+                                    {% if opt.is_inactive %}data-inactive="true"{% endif %}
+                                >{{ opt.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <button
+                        type="button"
+                        class="btn btn--secondary btn--sm catalog-picker__remove"
+                        data-picker-remove
+                        aria-label="{{ widget.remove_label }} {{ forloop.counter }}"
+                        {% if widget.rows|length <= 1 %}disabled hidden{% endif %}
+                    >&times;</button>
+                </div>
+                <p class="form-errors catalog-picker__row-error" data-picker-row-error role="alert" hidden></p>
+            </div>
+        {% endfor %}
+    </div>
+
+    <div class="catalog-picker__footer">
+        <button
+            type="button"
+            class="btn btn--secondary btn--sm catalog-picker__add"
+            data-picker-add
+            hidden
+        >+ {{ widget.add_label }}</button>
+    </div>
+
+    <template data-picker-template>
+        <div class="catalog-picker__row" data-picker-row>
+            <div class="catalog-picker__row-main">
+                <div class="catalog-picker__control" data-picker-control>
+                    <select
+                        name="{{ widget.name }}"
+                        class="catalog-picker__native"
+                        data-picker-select
+                    >
+                        <option value="">{{ widget.empty_label }}</option>
+                        {% for opt in widget.template_options %}
+                            <option value="{{ opt.value }}">{{ opt.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <button
+                    type="button"
+                    class="btn btn--secondary btn--sm catalog-picker__remove"
+                    data-picker-remove
+                >&times;</button>
+            </div>
+            <p class="form-errors catalog-picker__row-error" data-picker-row-error role="alert" hidden></p>
+        </div>
+    </template>
+</div>
