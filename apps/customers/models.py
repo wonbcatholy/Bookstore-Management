@@ -1,9 +1,12 @@
-"""Mô hình dữ liệu khách hàng (CN12) theo ERD v0.2 mục 7.4 – bảng khach_hang."""
+"""Mô hình khách hàng (CN12) và lịch sử điểm (CN13) theo ERD v0.2 mục 7.4."""
 
 import re
+import uuid
 
+from django.conf import settings
 from django.core.validators import RegexValidator
 from django.db import models, transaction
+from django.utils import timezone
 
 MA_KHACH_HANG_PREFIX = "KH"
 MA_KHACH_HANG_DO_DAI_SO = 4
@@ -108,3 +111,93 @@ class KhachHang(models.Model):
             # Lưu thất bại: trả mã về rỗng để lần lưu sau sinh lại mã mới.
             self.ma_khach_hang = ""
             raise
+
+
+class LoaiPhatSinhDiem(models.TextChoices):
+    CONG = "CONG", "Cộng điểm"
+    TRU = "TRU", "Trừ điểm"
+    DIEU_CHINH = "DIEU_CHINH", "Điều chỉnh"
+
+
+class NguonPhatSinhDiem(models.TextChoices):
+    HOA_DON = "HOA_DON", "Hóa đơn bán hàng"
+    HUY_HOAN_TRA = "HUY_HOAN_TRA", "Hủy / hoàn trả"
+    DIEM_DAU_KY = "DIEM_DAU_KY", "Điểm đầu kỳ (chuyển đổi dữ liệu)"
+
+
+class LichSuDiem(models.Model):
+    """Phát sinh điểm có nguồn (CN13) theo ERD v0.2 mục 7.4 – bảng lich_su_diem.
+
+    Chỉ tạo qua ``apps.customers.services.ghi_nhan_diem``. FK ``ma_hoa_don`` và
+    ``ma_yeu_cau`` trong ERD sẽ bổ sung khi có bảng ``hoa_don`` /
+    ``yeu_cau_huy_hoan_tra`` (S8); hiện nguồn được lưu qua
+    ``nguon_phat_sinh`` + ``ma_nguon_phat_sinh`` (tham chiếu logic, ERD 6.3).
+    """
+
+    ma_lich_su_diem = models.CharField(
+        "Mã lịch sử điểm", max_length=64, primary_key=True, editable=False
+    )
+    thoi_diem = models.DateTimeField("Thời điểm", default=timezone.now)
+    so_diem_thay_doi = models.IntegerField("Số điểm thay đổi")
+    loai_phat_sinh = models.CharField(
+        "Loại phát sinh", max_length=32, choices=LoaiPhatSinhDiem.choices
+    )
+    nguon_phat_sinh = models.CharField(
+        "Nguồn phát sinh", max_length=255, choices=NguonPhatSinhDiem.choices
+    )
+    ma_nguon_phat_sinh = models.CharField("Mã giao dịch nguồn", max_length=64)
+    diem_truoc = models.IntegerField("Điểm trước")
+    diem_sau = models.IntegerField("Điểm sau")
+    ma_khoa_chong_trung = models.CharField(
+        "Khóa chống trùng", max_length=64, unique=True
+    )
+    tham_so_diem_ap_dung = models.IntegerField("Tham số điểm áp dụng")
+    ly_do = models.CharField("Lý do", max_length=255, null=True, blank=True)
+    khach_hang = models.ForeignKey(
+        KhachHang,
+        on_delete=models.PROTECT,
+        db_column="ma_khach_hang",
+        related_name="lich_su_diem",
+        verbose_name="Khách hàng",
+    )
+    tai_khoan = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        db_column="ma_tai_khoan",
+        related_name="lich_su_diem_da_ghi",
+        verbose_name="Người thực hiện",
+    )
+
+    class Meta:
+        db_table = "lich_su_diem"
+        ordering = ["-thoi_diem", "-ma_lich_su_diem"]
+        verbose_name = "Lịch sử điểm"
+        verbose_name_plural = "Lịch sử điểm"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(diem_sau=models.F("diem_truoc") + models.F("so_diem_thay_doi")),
+                name="check_lich_su_diem_cong_thuc",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(diem_truoc__gte=0, diem_sau__gte=0),
+                name="check_lich_su_diem_khong_am",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(so_diem_thay_doi=0),
+                name="check_lich_su_diem_khac_khong",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(loai_phat_sinh__in=LoaiPhatSinhDiem.values),
+                name="check_lich_su_diem_loai",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.ma_lich_su_diem} ({self.khach_hang_id}: {self.so_diem_thay_doi:+d})"
+
+    def save(self, *args, **kwargs):
+        if not self.ma_lich_su_diem:
+            self.ma_lich_su_diem = f"LD{timezone.now():%Y%m%d%H%M%S}{uuid.uuid4().hex[:8].upper()}"
+        super().save(*args, **kwargs)
