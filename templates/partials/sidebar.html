@@ -1,0 +1,32 @@
+<aside id="sidebar" class="app-sidebar" aria-label="Thanh điều hướng" tabindex="-1">
+    <div class="app-sidebar__mobile-head">
+        <span class="app-sidebar__mobile-title">Danh mục chức năng</span>
+        <button
+            type="button"
+            class="sidebar-close-btn"
+            data-sidebar-close
+            aria-label="Đóng thanh điều hướng"
+        >&times;</button>
+    </div>
+
+    <nav class="sidebar-nav" aria-label="Điều hướng chính">
+        {% for section in nav_sections %}
+            <div class="sidebar-section">
+                <p class="sidebar-section__title">{{ section.title }}</p>
+                <ul class="sidebar-list">
+                    {% for item in section.items %}
+                        <li class="sidebar-list__item">
+                            <a
+                                href="{{ item.url }}"
+                                class="sidebar-link{% if item.is_active %} sidebar-link--active{% endif %}"
+                                {% if item.is_active %}aria-current="page"{% endif %}
+                            >
+                                <span class="sidebar-link__label">{{ item.label }}</span>
+                            </a>
+                        </li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endfor %}
+    </nav>
+</aside>

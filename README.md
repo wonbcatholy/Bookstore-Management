@@ -244,6 +244,7 @@ python manage.py startapp books apps/books
 ```
 
 Sau đó chỉnh `apps/books/apps.py` để `name = "apps.books"` và thêm `"apps.books.apps.BooksConfig"` vào `INSTALLED_APPS` trong `config/settings.py`.
+
 - URL từng app có thể được khai báo trong `apps/<app_name>/urls.py`, sau đó include từ `config/urls.py`.
 - Khi thay đổi model: chạy `python manage.py makemigrations`, xem lại migration, commit migration cùng code; thành viên khác chạy `python manage.py migrate`.
 - Không commit `.env`, `.venv/`, `db.sqlite3`, mật khẩu hoặc secret.
@@ -270,3 +271,211 @@ python manage.py migrate
 ## 10. Phạm vi của bộ khung này
 
 Bộ khung cung cấp project Django chạy được, cấu hình cơ bản, trang chủ mẫu, health-check, static CSS, SQLite và quy trình làm việc nhóm. Nó **chưa triển khai** các nghiệp vụ quản lý tài khoản, sách, kho, khách hàng, bán hàng, hóa đơn hoặc phân quyền theo yêu cầu nghiệp vụ. Những phần đó sẽ được phát triển trong các Django app tiếp theo.
+
+## 11. Backend and Database Initialization (S5-T05)
+
+### Django Apps
+
+| App       | Responsibility                              |
+| --------- | ------------------------------------------- |
+| common    | Shared functionality                        |
+| accounts  | Account, employee and permission management |
+| books     | Book and catalog management                 |
+| inventory | Inventory and import management             |
+| customers | Customer and loyalty management             |
+| sales     | Sales and return management                 |
+| reports   | Reports and system configuration            |
+
+### Database Configuration
+
+The project uses SQLite for local development.
+
+Database settings are configured through environment variables in `.env`:
+
+```env
+DB_ENGINE=django.db.backends.sqlite3
+DB_NAME=db.sqlite3
+```
+
+### Database Models
+
+The books application contains six database tables:
+
+- `sach`
+- `tac_gia`
+- `the_loai`
+- `nha_xuat_ban`
+- `sach_tac_gia`
+- `sach_the_loai`
+
+### Initialize Database
+
+```bash
+python manage.py migrate
+```
+
+### Generate Sample Data
+
+```bash
+python manage.py seed_data
+```
+
+The command can be executed multiple times without duplicating the original sample records.
+
+### Create Administrator
+
+```bash
+python manage.py createsuperuser
+```
+
+### Run Development Server
+
+```bash
+python manage.py runserver
+```
+
+Django Admin: http://127.0.0.1:8000/admin/
+
+### Run Automated Tests
+
+```bash
+python manage.py test apps.books
+```
+
+Run all project tests:
+
+```bash
+python manage.py test
+```
+
+### Verify Database Migrations
+
+```bash
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py showmigrations
+```
+
+### Current Scope
+
+- Django application initialization.
+- Environment-based SQLite configuration.
+- Book and catalog database models.
+- Database migrations.
+- Django Admin registration.
+- Sample data initialization.
+- Automated database and ORM tests.
+
+Other
+
+## 12. Giao diện nền tảng (Frontend)
+
+Giao diện nền tảng được xây dựng bằng **Django Templates** kết hợp **HTML/CSS/JS thuần** (không dùng framework hay CDN bên ngoài). Toàn bộ văn bản hiển thị cho người dùng bằng tiếng Việt có dấu.
+
+### Bố cục và các block của `templates/base.html`
+
+`templates/base.html` cung cấp khung giao diện chung gồm:
+
+- **Header** (`templates/partials/header.html`): tên ứng dụng, tên người dùng, nhãn vai trò, nút **Đăng xuất** (POST form có CSRF) và nút hamburger bật/tắt sidebar trên màn hình nhỏ (`< 992px`).
+- **Sidebar** (`templates/partials/sidebar.html`): menu điều hướng phân nhóm theo vai trò (Django Groups), tự động ẩn nhóm không có mục khả dụng và đánh dấu mục đang mở (`aria-current="page"`).
+- **Vùng nội dung chính (`<main>`)**: tiêu đề trang, vùng hiển thị Django `messages` (`components/messages.html`) và nội dung trang.
+- **Footer**: thông tin chân trang.
+- **Tài nguyên tĩnh**: `static/css/style.css` (dùng CSS custom properties tại `:root`) và `static/js/app.js` (`defer`, điều khiển sidebar off-canvas và nút đóng thông báo; trang vẫn hoạt động bình thường trên desktop khi tắt JS).
+
+Các block có sẵn trong `base.html`:
+
+| Block | Mục đích |
+| --- | --- |
+| `title` | Tiêu đề thẻ `<title>` của trình duyệt |
+| `page_title` | Tiêu đề chính (`<h1>`) của trang |
+| `page_subtitle` | Mô tả ngắn ngay dưới tiêu đề chính (tùy chọn) |
+| `page_actions` | Khu vực nút thao tác bên phải tiêu đề trang (tùy chọn) |
+| `content` | Nội dung chính của trang |
+| `extra_css` | CSS bổ sung đặt trong `<head>` |
+| `extra_js` | JavaScript bổ sung đặt cuối `<body>` |
+
+### Tạo trang mới kế thừa `base.html`
+
+```django
+{% extends "base.html" %}
+
+{% block title %}Quản lý sách | Quản lý Nhà sách{% endblock %}
+{% block page_title %}Quản lý sách{% endblock %}
+
+{% block page_actions %}
+    {% include "components/button.html" with label="Thêm sách" href="/books/new/" variant="primary" only %}
+{% endblock %}
+
+{% block content %}
+    <section class="card">
+        <p>Nội dung trang quản lý sách.</p>
+    </section>
+{% endblock %}
+```
+
+### Sử dụng các component dùng chung (`templates/components/`)
+
+Mỗi file component có phần `{% comment %}` ở đầu mô tả đầy đủ tham số.
+
+- **Nút bấm (`button.html`)** — biến thể `primary`, `secondary`, `danger`, `link`; kích thước `sm`, `md`, `lg`; truyền `href` để render thẻ `<a>`:
+
+```django
+{% include "components/button.html" with label="Lưu" type="submit" variant="primary" size="md" only %}
+```
+
+- **Biểu mẫu đầy đủ (`form.html`)** — tự động render CSRF token (với `POST`), lỗi chung (`non_field_errors`), từng trường qua `form_field.html` và nút gửi/hủy qua `button.html` (*không thêm `only` với form `POST` để giữ `csrf_token`*):
+
+```django
+{% include "components/form.html" with form=form submit_label="Lưu thay đổi" cancel_href="/dashboard/" %}
+```
+
+- **Một trường biểu mẫu (`form_field.html`)** — dùng khi cần tự bố trí layout form:
+
+```django
+{% include "components/form_field.html" with field=form.title only %}
+```
+
+- **Bảng dữ liệu (`table.html`)** — hỗ trợ cuộn ngang trên màn hình nhỏ và trạng thái rỗng (`empty_text`):
+
+```django
+{% include "components/table.html" with headers=headers rows=rows empty_text="Chưa có dữ liệu." striped=True only %}
+```
+
+- **Thông báo (`messages.html`)** — hỗ trợ 4 mức `success`, `info`, `warning`, `error`, có nút đóng (truyền `dismissible=False` để ẩn nút đóng):
+
+```django
+{% include "components/messages.html" with messages=messages only %}
+```
+
+### Thêm/sửa mục menu và phân quyền vai trò
+
+- Hằng số vai trò (tên Django Group) được khai báo tại `apps/accounts/roles.py`: `ADMIN` (`"Admin"` – Quản trị viên), `SALES` (`"Sales Staff"` – Nhân viên bán hàng), `INVENTORY` (`"Inventory Staff"` – Nhân viên kho).
+- Cấu hình menu duy nhất nằm tại `MENU_SECTIONS` trong `apps/common/navigation.py` (được cung cấp cho template qua context processor `apps.common.context_processors.navigation`).
+- Để thay một mục giữ chỗ (`/modules/<slug>/`) bằng màn hình thật, chỉ cần gán thuộc tính `url_name` trên `MenuItem` tương ứng (ví dụ `url_name="books:list"`).
+- Để thêm/sửa quyền hiển thị, chỉnh tập `roles=frozenset({...})` trên `MenuItem` (`roles=None` cho phép mọi người dùng đã đăng nhập). Người dùng thuộc nhiều group sẽ thấy **hợp (union)** các mục của những vai trò đó.
+
+### Trang xem mẫu UI Kit
+
+Sau khi đăng nhập, truy cập **`/ui-kit/`** để xem trực quan tất cả biến thể nút bấm, 4 mức thông báo, biểu mẫu có lỗi / hợp lệ, bảng có dữ liệu và bảng trống.
+
+### Tài khoản demo (chỉ dùng cho môi trường dev)
+
+Chạy migration (tự động tạo 3 Django Group) rồi chạy lệnh `seed_demo_users`:
+
+```bash
+python manage.py migrate
+python manage.py seed_demo_users
+```
+
+Danh sách tài khoản được tạo (đều **không phải** `staff` hay `superuser`):
+
+| Username | Vai trò (Group) | Nhãn tiếng Việt | Mật khẩu mặc định |
+| --- | --- | --- | --- |
+| `admin_demo` | `Admin` | Quản trị viên | `Demo@12345` |
+| `sales_demo` | `Sales Staff` | Nhân viên bán hàng | `Demo@12345` |
+| `inventory_demo` | `Inventory Staff` | Nhân viên kho | `Demo@12345` |
+
+- Tùy chọn: `--password <mat-khau>` để đặt mật khẩu khác; `--reset-password` để đặt lại mật khẩu cho các tài khoản demo đã tồn tại (mặc định lệnh chạy idempotent và **không** đổi mật khẩu user đã có, cũng **không** đụng tới tài khoản `admin` hay user khác).
+- Lệnh **từ chối chạy khi `DEBUG=False`** (chỉ dành cho phát triển cục bộ).
+- Các tài khoản **superuser có sẵn** (ví dụ tạo qua `createsuperuser`) **tự động có menu của vai trò `Admin`** mà không cần gán vào group `Admin`.
+
