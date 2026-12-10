@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block title %}Bảng điều khiển | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}Bảng điều khiển{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Tổng quan nhanh các phân hệ được cấp quyền cho tài khoản của bạn.</p>
+{% endblock %}
+
+{% block content %}
+    <section class="card welcome-banner" aria-label="Thông tin tài khoản">
+        <div class="welcome-banner__content">
+            <h2 class="welcome-banner__greeting">Xin chào, {{ display_name }}</h2>
+            <p class="welcome-banner__meta">
+                {% if has_roles %}
+                    Vai trò hiện tại của bạn:
+                {% else %}
+                    Tài khoản hiện chưa có vai trò nào được kích hoạt.
+                {% endif %}
+            </p>
+            <div class="welcome-banner__roles">
+                {% for role_label in role_labels %}
+                    <span class="badge badge--role">{{ role_label }}</span>
+                {% empty %}
+                    <span class="badge badge--muted">Chưa gán vai trò</span>
+                {% endfor %}
+            </div>
+        </div>
+    </section>
+
+    {% if not has_roles %}
+        <div class="alert alert--warning" role="alert">
+            <div class="alert__body">
+                <p class="alert__text">{{ no_role_warning }}</p>
+            </div>
+        </div>
+    {% endif %}
+
+    {% if module_sections %}
+        <section class="section-block" aria-labelledby="modules-overview-heading">
+            <h2 id="modules-overview-heading" class="section-heading">Phân hệ khả dụng</h2>
+            <div class="card-grid">
+                {% for section in module_sections %}
+                    <article class="card module-card">
+                        <header class="module-card__header">
+                            <h3 class="module-card__title">{{ section.title }}</h3>
+                        </header>
+                        <ul class="module-card__list">
+                            {% for item in section.items %}
+                                <li class="module-card__item">
+                                    <a href="{{ item.url }}" class="module-card__link">
+                                        <span>{{ item.label }}</span>
+                                        {% if item.srs %}
+                                            <span class="badge badge--srs">{{ item.srs }}</span>
+                                        {% endif %}
+                                    </a>
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    </article>
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
+{% endblock %}

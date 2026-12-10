@@ -1,0 +1,47 @@
+<header class="app-header">
+    <div class="app-header__left">
+        {% if user.is_authenticated %}
+            <button
+                type="button"
+                class="hamburger-btn"
+                data-sidebar-toggle
+                aria-controls="sidebar"
+                aria-expanded="false"
+                aria-label="Mở hoặc đóng thanh điều hướng"
+            >
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+            </button>
+        {% endif %}
+        <a href="{% url 'dashboard' %}" class="app-brand">
+            <span class="app-brand__mark" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                    <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" stroke="currentColor" stroke-width="1.8"/>
+                    <path d="M9 7.5h6M9 11h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+            </span>
+            <span class="app-brand__text">Quản lý Nhà sách</span>
+        </a>
+    </div>
+
+    {% if user.is_authenticated %}
+        <div class="app-header__right">
+            <div class="user-summary">
+                <span class="user-summary__name" title="{{ user_display_name }}">{{ user_display_name }}</span>
+                <div class="user-summary__roles">
+                    {% for role_label in user_role_labels %}
+                        <span class="badge badge--role">{{ role_label }}</span>
+                    {% empty %}
+                        <span class="badge badge--muted">Chưa gán vai trò</span>
+                    {% endfor %}
+                </div>
+            </div>
+            <form method="post" action="{% url 'logout' %}" class="logout-form">
+                {% csrf_token %}
+                <button type="submit" class="btn btn--secondary btn--sm">Đăng xuất</button>
+            </form>
+        </div>
+    {% endif %}
+</header>

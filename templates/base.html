@@ -4,17 +4,48 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}Bookstore Management System{% endblock %}</title>
+    <title>{% block title %}Quản lý Nhà sách{% endblock %}</title>
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
+    {% block extra_css %}{% endblock %}
 </head>
-<body>
-    <header class="site-header">
-        <h1>Bookstore Management System</h1>
-        <p>Hệ thống quản lý nhà sách</p>
-    </header>
-    <main class="container">
-        {% block content %}{% endblock %}
-    </main>
-    <footer class="site-footer">Dự án học phần Introduction to Software Engineering</footer>
+<body class="app-body-root">
+    <a class="skip-link" href="#main-content">Bỏ qua đến nội dung chính</a>
+
+    {% include "partials/header.html" %}
+
+    <div class="sidebar-overlay" data-sidebar-overlay hidden></div>
+
+    <div class="app-layout{% if not user.is_authenticated %} app-layout--no-sidebar{% endif %}">
+        {% if user.is_authenticated %}
+            {% include "partials/sidebar.html" %}
+        {% endif %}
+
+        <div class="app-workspace">
+            <main id="main-content" class="app-main" tabindex="-1">
+                <div class="page-head">
+                    <div class="page-head__text">
+                        <h1 class="page-head__title">{% block page_title %}{% endblock %}</h1>
+                        {% block page_subtitle %}{% endblock %}
+                    </div>
+                    <div class="page-head__actions">
+                        {% block page_actions %}{% endblock %}
+                    </div>
+                </div>
+
+                {% include "components/messages.html" with messages=messages only %}
+
+                <div class="page-content">
+                    {% block content %}{% endblock %}
+                </div>
+            </main>
+
+            <footer class="app-footer">
+                <p>Hệ thống Quản lý Nhà sách &middot; Học phần Nhập môn Công nghệ phần mềm (SE104)</p>
+            </footer>
+        </div>
+    </div>
+
+    <script src="{% static 'js/app.js' %}" defer></script>
+    {% block extra_js %}{% endblock %}
 </body>
 </html>

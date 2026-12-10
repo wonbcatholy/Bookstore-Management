@@ -1,0 +1,38 @@
+{% comment %}
+Reusable button component. Renders <a> when `href` is provided, otherwise <button>.
+
+Usage:
+    {% include "components/button.html" with label="Lưu" type="submit" variant="primary" only %}
+    {% include "components/button.html" with label="Quay lại" href="/dashboard/" variant="secondary" only %}
+
+Parameters:
+    - label (required): Visible button text.
+    - variant (optional): "primary" (default) | "secondary" | "danger" | "link".
+    - size (optional): "sm" | "md" (default) | "lg".
+    - type (optional): "button" (default) | "submit" | "reset" (ignored when `href` is set).
+    - href (optional): Target URL; renders an anchor styled as a button.
+    - disabled (optional): Truthy to disable interaction.
+    - full_width (optional): Truthy to stretch full width of parent container.
+    - extra_class (optional): Additional CSS class names.
+    - id, name, value, aria_label (optional): Standard HTML attributes.
+{% endcomment %}
+{% with btn_variant=variant|default:"primary" btn_size=size|default:"md" btn_type=type|default:"button" %}
+    {% if href %}
+        <a
+            {% if not disabled %}href="{{ href }}"{% else %}role="link" aria-disabled="true" tabindex="-1"{% endif %}
+            {% if id %}id="{{ id }}"{% endif %}
+            {% if aria_label %}aria-label="{{ aria_label }}"{% endif %}
+            class="btn btn--{{ btn_variant }} btn--{{ btn_size }}{% if full_width %} btn--block{% endif %}{% if disabled %} btn--disabled{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
+        >{{ label }}</a>
+    {% else %}
+        <button
+            type="{{ btn_type }}"
+            {% if id %}id="{{ id }}"{% endif %}
+            {% if name %}name="{{ name }}"{% endif %}
+            {% if value %}value="{{ value }}"{% endif %}
+            {% if aria_label %}aria-label="{{ aria_label }}"{% endif %}
+            {% if disabled %}disabled{% endif %}
+            class="btn btn--{{ btn_variant }} btn--{{ btn_size }}{% if full_width %} btn--block{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
+        >{{ label }}</button>
+    {% endif %}
+{% endwith %}

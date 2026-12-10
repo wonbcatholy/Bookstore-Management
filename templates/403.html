@@ -1,0 +1,30 @@
+{% load static %}
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>403 - Không có quyền truy cập | Quản lý Nhà sách</title>
+    <link rel="stylesheet" href="{% static 'css/style.css' %}">
+</head>
+<body class="error-page">
+    <main class="error-shell">
+        <section class="error-card" aria-labelledby="error-403-title">
+            <p class="error-card__code">403</p>
+            <h1 id="error-403-title" class="error-card__title">Không có quyền truy cập</h1>
+            <p class="error-card__desc">
+                Tài khoản của bạn không có quyền xem trang hoặc thực hiện chức năng này.
+                Nếu cần cấp quyền, vui lòng liên hệ quản trị viên.
+            </p>
+            <div class="error-card__actions">
+                {% url 'dashboard' as dashboard_url %}
+                {% include "components/button.html" with label="Quay lại bảng điều khiển" href=dashboard_url variant="primary" only %}
+                {% if not user.is_authenticated %}
+                    {% url 'login' as login_url %}
+                    {% include "components/button.html" with label="Đăng nhập" href=login_url variant="secondary" only %}
+                {% endif %}
+            </div>
+        </section>
+    </main>
+</body>
+</html>

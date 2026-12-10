@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+
+{% block title %}{{ item.label }} | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}{{ item.label }}{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Phân hệ: {{ section_title }}</p>
+{% endblock %}
+
+{% block content %}
+    <section class="card placeholder-card" aria-labelledby="placeholder-heading">
+        <div class="placeholder-card__icon" aria-hidden="true">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
+                <path d="M12 6v6l4 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/>
+            </svg>
+        </div>
+        <div class="placeholder-card__badges">
+            <span class="badge badge--muted">{{ section_title }}</span>
+            {% if item.srs %}
+                <span class="badge badge--srs">SRS: {{ item.srs }}</span>
+            {% endif %}
+        </div>
+        <h2 id="placeholder-heading" class="placeholder-card__title">Chức năng đang được phát triển</h2>
+        <p class="placeholder-card__desc">
+            Mục <strong>{{ item.label }}</strong>{% if item.srs %} ({{ item.srs }}){% endif %}
+            hiện là trang giữ chỗ trong giao diện nền tảng. Nghiệp vụ chi tiết sẽ được tích hợp ở các bước tiếp theo.
+        </p>
+        <div class="placeholder-card__actions">
+            {% url 'dashboard' as dashboard_url %}
+            {% include "components/button.html" with label="Quay lại bảng điều khiển" href=dashboard_url variant="primary" only %}
+        </div>
+    </section>
+{% endblock %}

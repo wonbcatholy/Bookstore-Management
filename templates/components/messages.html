@@ -1,0 +1,36 @@
+{% comment %}
+Reusable alert/message list component for Django's messages framework or custom message dicts.
+
+Usage:
+    {% include "components/messages.html" with messages=messages only %}
+    {% include "components/messages.html" with messages=demo_messages dismissible=True only %}
+
+Parameters:
+    - messages (required): Iterable of Django Message objects (or dicts with `level_tag`/`tags` and `message`).
+    - dismissible (optional): Set to False to hide the close button (defaults to True when omitted).
+    - extra_class (optional): Additional CSS class names on the list wrapper.
+{% endcomment %}
+{% if messages %}
+<div class="messages-list{% if extra_class %} {{ extra_class }}{% endif %}" data-messages-list>
+    {% for msg in messages %}
+        {% firstof msg.level_tag msg.tags "info" as raw_level %}
+        <div
+            class="alert alert--{% if raw_level == 'success' or raw_level == 'info' or raw_level == 'warning' or raw_level == 'error' %}{{ raw_level }}{% else %}info{% endif %}"
+            data-alert
+            role="{% if raw_level == 'error' or raw_level == 'warning' %}alert{% else %}status{% endif %}"
+        >
+            <div class="alert__body">
+                <p class="alert__text">{% if msg.message %}{{ msg.message }}{% else %}{{ msg }}{% endif %}</p>
+            </div>
+            {% if dismissible != False %}
+                <button
+                    type="button"
+                    class="alert__close"
+                    data-dismiss-alert
+                    aria-label="Đóng thông báo"
+                >&times;</button>
+            {% endif %}
+        </div>
+    {% endfor %}
+</div>
+{% endif %}

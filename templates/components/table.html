@@ -1,0 +1,44 @@
+{% comment %}
+Reusable responsive data table component with empty-state support.
+
+Usage:
+    {% include "components/table.html" with headers=headers rows=rows empty_text="Chưa có bản ghi nào." only %}
+
+Parameters:
+    - headers (required): Iterable of column header labels.
+    - rows (required): Iterable of row iterables matching `headers` order.
+    - empty_text (optional): Text shown when `rows` is empty (default: "Không có dữ liệu.").
+    - caption (optional): Optional table caption for title/accessibility.
+    - striped (optional): Truthy to enable subtle alternating row shading.
+    - compact (optional): Truthy to tighten vertical cell padding.
+    - extra_class (optional): Additional CSS class names on the table wrapper.
+{% endcomment %}
+<div class="table-responsive{% if extra_class %} {{ extra_class }}{% endif %}" tabindex="0">
+    <table class="data-table{% if striped %} data-table--striped{% endif %}{% if compact %} data-table--compact{% endif %}">
+        {% if caption %}
+            <caption class="data-table__caption">{{ caption }}</caption>
+        {% endif %}
+        <thead>
+            <tr>
+                {% for header in headers %}
+                    <th scope="col">{{ header }}</th>
+                {% endfor %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in rows %}
+                <tr>
+                    {% for cell in row %}
+                        <td>{{ cell }}</td>
+                    {% endfor %}
+                </tr>
+            {% empty %}
+                <tr>
+                    <td colspan="{{ headers|length|default:1 }}" class="data-table__empty">
+                        {{ empty_text|default:"Không có dữ liệu." }}
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

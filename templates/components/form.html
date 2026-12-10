@@ -1,0 +1,77 @@
+{% comment %}
+Reusable Django form wrapper component with CSRF, non-field and hidden-field errors,
+field rendering, and submit/cancel buttons powered by `components/button.html`.
+
+Note: Do NOT add `only` when including this template for POST forms, so `{% csrf_token %}`
+can read the CSRF context variable from the parent template.
+
+Usage:
+    {% include "components/form.html" with form=form submit_label="Lưu thay đổi" %}
+    {% include "components/form.html" with form=form submit_label="Đăng nhập" submit_full_width=True next_url=next %}
+
+Parameters:
+    - form (required): Django Form or ModelForm instance.
+    - action (optional): Form action URL (defaults to current URL).
+    - method (optional): "post" (default) | "get".
+    - enctype (optional): Form encoding type, e.g. "multipart/form-data".
+    - submit_label (optional): Submit button text (default: "Lưu").
+    - submit_variant (optional): Button variant (default: "primary").
+    - submit_size (optional): Button size (default: "md").
+    - submit_full_width (optional): Truthy to stretch the submit button to full width.
+    - submit_disabled (optional): Truthy to disable the submit button (e.g. display-only demos).
+    - cancel_href (optional): When set, renders a secondary cancel link button.
+    - cancel_label (optional): Cancel button text (default: "Hủy").
+    - next_url (optional): When set, adds `<input type="hidden" name="next" value="...">`.
+    - novalidate (optional): Truthy to add the HTML `novalidate` attribute.
+    - form_id (optional): HTML `id` attribute for the `<form>`.
+    - extra_class (optional): Additional CSS class names for the `<form>`.
+{% endcomment %}
+{% load form_tags %}
+{% with form_method=method|default:"post" hidden_errors=form|hidden_field_errors %}
+<form
+    method="{{ form_method }}"
+    {% if action %}action="{{ action }}"{% endif %}
+    {% if enctype %}enctype="{{ enctype }}"{% endif %}
+    {% if form_id %}id="{{ form_id }}"{% endif %}
+    {% if novalidate %}novalidate{% endif %}
+    class="ui-form{% if extra_class %} {{ extra_class }}{% endif %}"
+>
+    {% if form_method|lower != "get" %}
+        {% csrf_token %}
+    {% endif %}
+
+    {% if next_url %}
+        <input type="hidden" name="next" value="{{ next_url }}">
+    {% endif %}
+
+    {% if form.non_field_errors or hidden_errors %}
+        <div class="alert alert--error" role="alert">
+            <div class="alert__body">
+                {% for error in form.non_field_errors %}
+                    <p class="alert__text">{{ error }}</p>
+                {% endfor %}
+                {% for err in hidden_errors %}
+                    <p class="alert__text">{{ err.label }}: {{ err.message }}</p>
+                {% endfor %}
+            </div>
+        </div>
+    {% endif %}
+
+    {% for hidden in form.hidden_fields %}
+        {{ hidden }}
+    {% endfor %}
+
+    <div class="ui-form__fields">
+        {% for field in form.visible_fields %}
+            {% include "components/form_field.html" with field=field only %}
+        {% endfor %}
+    </div>
+
+    <div class="ui-form__actions{% if submit_full_width %} ui-form__actions--stacked{% endif %}">
+        {% include "components/button.html" with label=submit_label|default:"Lưu" type="submit" variant=submit_variant|default:"primary" size=submit_size|default:"md" full_width=submit_full_width disabled=submit_disabled only %}
+        {% if cancel_href %}
+            {% include "components/button.html" with label=cancel_label|default:"Hủy" href=cancel_href variant="secondary" size=submit_size|default:"md" only %}
+        {% endif %}
+    </div>
+</form>
+{% endwith %}

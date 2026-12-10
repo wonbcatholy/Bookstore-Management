@@ -1,0 +1,30 @@
+{% load static %}
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>404 - Không tìm thấy trang | Quản lý Nhà sách</title>
+    <link rel="stylesheet" href="{% static 'css/style.css' %}">
+</head>
+<body class="error-page">
+    <main class="error-shell">
+        <section class="error-card" aria-labelledby="error-404-title">
+            <p class="error-card__code">404</p>
+            <h1 id="error-404-title" class="error-card__title">Không tìm thấy trang</h1>
+            <p class="error-card__desc">
+                Đường dẫn bạn truy cập không tồn tại hoặc đã được di chuyển.
+                Vui lòng kiểm tra lại địa chỉ hoặc quay về bảng điều khiển.
+            </p>
+            <div class="error-card__actions">
+                {% url 'dashboard' as dashboard_url %}
+                {% include "components/button.html" with label="Quay lại bảng điều khiển" href=dashboard_url variant="primary" only %}
+                {% if not user.is_authenticated %}
+                    {% url 'login' as login_url %}
+                    {% include "components/button.html" with label="Đăng nhập" href=login_url variant="secondary" only %}
+                {% endif %}
+            </div>
+        </section>
+    </main>
+</body>
+</html>
