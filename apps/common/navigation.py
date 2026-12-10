@@ -80,6 +80,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Khách hàng",
                 srs="CN-12",
                 roles=frozenset({ADMIN, SALES}),
+                url_name="customers:list",
             ),
             MenuItem(
                 slug="loyalty",

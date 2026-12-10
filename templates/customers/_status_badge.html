@@ -1,0 +1,5 @@
+{% if customer.dang_hoat_dong %}
+    <span class="badge badge--status-active">{{ customer.get_trang_thai_display }}</span>
+{% else %}
+    <span class="badge badge--muted">{{ customer.get_trang_thai_display }}</span>
+{% endif %}

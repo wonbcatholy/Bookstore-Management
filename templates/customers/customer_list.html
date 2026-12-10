@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Khách hàng | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/customers.css' %}">{% endblock %}
+
+{% block page_title %}Khách hàng{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Tra cứu, thêm và cập nhật hồ sơ khách hàng (CN-12).</p>
+{% endblock %}
+
+{% block page_actions %}
+    {% url 'customers:create' as create_url %}
+    {% include "components/button.html" with label="Thêm khách hàng" href=create_url variant="primary" only %}
+{% endblock %}
+
+{% block content %}
+    <section class="card customer-search" aria-labelledby="customer-search-title">
+        <h2 id="customer-search-title" class="sr-only">Tìm kiếm khách hàng</h2>
+        <form method="get" class="customer-search__form" role="search">
+            {% include "components/form_field.html" with field=search_form.q extra_class="customer-search__keyword" only %}
+            {% include "components/form_field.html" with field=search_form.trang_thai extra_class="customer-search__status" only %}
+            <div class="customer-search__actions">
+                {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                {% if is_filtered %}
+                    {% url 'customers:list' as list_url %}
+                    {% include "components/button.html" with label="Xóa bộ lọc" href=list_url variant="secondary" only %}
+                {% endif %}
+            </div>
+        </form>
+    </section>
+
+    <section class="customer-results" aria-labelledby="customer-results-title">
+        <h2 id="customer-results-title" class="customer-results__summary">
+            {% if is_filtered %}Tìm thấy {{ page_obj.paginator.count }} khách hàng phù hợp{% else %}Tổng số {{ page_obj.paginator.count }} khách hàng{% endif %}
+        </h2>
+
+        <div class="table-responsive" tabindex="0">
+            <table class="data-table data-table--striped">
+                <thead>
+                    <tr>
+                        <th scope="col">Mã KH</th>
+                        <th scope="col">Họ tên</th>
+                        <th scope="col">Số điện thoại</th>
+                        <th scope="col">Email</th>
+                        <th scope="col">Trạng thái</th>
+                        <th scope="col"><span class="sr-only">Thao tác</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for customer in customers %}
+                        <tr>
+                            <td><a href="{% url 'customers:detail' customer.ma_khach_hang %}">{{ customer.ma_khach_hang }}</a></td>
+                            <td>{{ customer.ho_ten }}</td>
+                            <td>{{ customer.so_dien_thoai }}</td>
+                            <td>{{ customer.email|default:"—" }}</td>
+                            <td>{% include "customers/_status_badge.html" with customer=customer only %}</td>
+                            <td class="data-table__actions">
+                                <a class="btn btn--link btn--sm" href="{% url 'customers:detail' customer.ma_khach_hang %}">Xem</a>
+                                <a class="btn btn--link btn--sm" href="{% url 'customers:update' customer.ma_khach_hang %}">Sửa</a>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="6" class="data-table__empty">
+                                {% if is_filtered %}Không tìm thấy khách hàng phù hợp. Vui lòng thay đổi điều kiện tìm kiếm.{% else %}Chưa có hồ sơ khách hàng nào.{% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        {% if page_obj.has_other_pages %}
+            <nav class="pagination" aria-label="Phân trang danh sách khách hàng">
+                {% if page_obj.has_previous %}
+                    <a class="btn btn--secondary btn--sm" href="?{% if query_string %}{{ query_string }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">Trang trước</a>
+                {% endif %}
+                <span class="pagination__info">Trang {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
+                {% if page_obj.has_next %}
+                    <a class="btn btn--secondary btn--sm" href="?{% if query_string %}{{ query_string }}&amp;{% endif %}page={{ page_obj.next_page_number }}">Trang sau</a>
+                {% endif %}
+            </nav>
+        {% endif %}
+    </section>
+{% endblock %}

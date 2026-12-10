@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}{{ customer.ma_khach_hang }} - {{ customer.ho_ten }} | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/customers.css' %}">{% endblock %}
+
+{% block page_title %}{{ customer.ho_ten }}{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Hồ sơ khách hàng {{ customer.ma_khach_hang }}</p>
+{% endblock %}
+
+{% block page_actions %}
+    {% url 'customers:list' as list_url %}
+    {% url 'customers:update' customer.ma_khach_hang as update_url %}
+    {% include "components/button.html" with label="Danh sách" href=list_url variant="secondary" only %}
+    {% include "components/button.html" with label="Cập nhật" href=update_url variant="primary" only %}
+{% endblock %}
+
+{% block content %}
+    <section class="card" aria-labelledby="customer-info-title">
+        <h2 id="customer-info-title" class="customer-detail__title">Thông tin khách hàng</h2>
+        <dl class="customer-detail">
+            <div class="customer-detail__row">
+                <dt>Mã khách hàng</dt>
+                <dd>{{ customer.ma_khach_hang }}</dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Họ tên</dt>
+                <dd>{{ customer.ho_ten }}</dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Số điện thoại</dt>
+                <dd>{{ customer.so_dien_thoai }}</dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Email</dt>
+                <dd>{{ customer.email|default:"—" }}</dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Trạng thái</dt>
+                <dd>{% include "customers/_status_badge.html" with customer=customer only %}</dd>
+            </div>
+            {% if not customer.dang_hoat_dong and customer.ly_do_ngung_hoat_dong %}
+                <div class="customer-detail__row">
+                    <dt>Lý do ngừng hoạt động</dt>
+                    <dd>{{ customer.ly_do_ngung_hoat_dong }}</dd>
+                </div>
+            {% endif %}
+            <div class="customer-detail__row">
+                <dt>Điểm tích lũy</dt>
+                <dd>{{ customer.diem_hien_tai }} điểm</dd>
+            </div>
+        </dl>
+    </section>
+{% endblock %}
