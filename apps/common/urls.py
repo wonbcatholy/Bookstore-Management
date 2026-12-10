@@ -5,6 +5,7 @@ from django.urls import path
 
 from apps.common import views
 from apps.common.forms import LoginForm
+from apps.store_config.views import store_settings
 
 urlpatterns = [
     path("", views.home, name="home"),
@@ -20,6 +21,7 @@ urlpatterns = [
     ),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
     path("dashboard/", views.dashboard, name="dashboard"),
+    path("modules/store-settings/", store_settings, name="store_settings"),
     path("modules/<slug:slug>/", views.module_placeholder, name="module_placeholder"),
     path("ui-kit/", views.ui_kit, name="ui_kit"),
 ]

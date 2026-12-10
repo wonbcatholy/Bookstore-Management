@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Cấu hình cửa hàng{% endblock %}
+{% block page_title %}Cấu hình cửa hàng{% endblock %}
+
+{% block extra_css %}
+    <link rel="stylesheet" href="{% static 'css/store-settings.css' %}">
+{% endblock %}
+
+{% block page_actions %}
+    <a class="btn btn--secondary" href="#history">Xem lịch sử</a>
+{% endblock %}
+
+{% block content %}
+    {% if not configured %}
+        <p class="store-settings__notice">Nhập thông tin cửa hàng để thiết lập cấu hình lần đầu.</p>
+    {% endif %}
+
+    <form method="post" class="store-settings">
+        {% csrf_token %}
+        {{ form.revision }}
+        {{ form.revision.errors }}
+        {{ form.non_field_errors }}
+
+        <div class="store-settings__grid">
+            <section class="card store-settings__section store-settings__section--wide" aria-labelledby="store-info-title">
+                <h2 id="store-info-title">Thông tin cửa hàng</h2>
+                <div class="store-settings__fields">
+                    {% include "components/form_field.html" with field=form.name only %}
+                    {% include "components/form_field.html" with field=form.phone only %}
+                    {% include "components/form_field.html" with field=form.address extra_class="store-settings__field--wide" only %}
+                </div>
+            </section>
+
+            <section class="card store-settings__section" aria-labelledby="loyalty-title">
+                <h2 id="loyalty-title">Quy tắc tích điểm</h2>
+                {% include "components/form_field.html" with field=form.amount_per_point only %}
+            </section>
+
+            <section class="card store-settings__section" aria-labelledby="attendance-title">
+                <h2 id="attendance-title">Giờ chấm công</h2>
+                <div class="store-settings__fields">
+                    {% include "components/form_field.html" with field=form.attendance_start only %}
+                    {% include "components/form_field.html" with field=form.attendance_end only %}
+                </div>
+            </section>
+
+            <section class="card store-settings__section store-settings__section--wide" aria-labelledby="invoice-title">
+                <h2 id="invoice-title">Mẫu in hóa đơn</h2>
+                {% include "components/form_field.html" with field=form.invoice_note only %}
+            </section>
+        </div>
+
+        <div class="store-settings__actions">
+            <a class="btn btn--secondary" href="{% url 'store_settings' %}">Hủy</a>
+            <button class="btn btn--primary" type="submit">Lưu thay đổi</button>
+        </div>
+    </form>
+
+    <section class="card store-settings__section store-settings__history" id="history" aria-labelledby="history-title">
+        <h2 id="history-title">Lịch sử thay đổi</h2>
+        {% if history.object_list %}
+            <div class="table-responsive" tabindex="0">
+                <table class="data-table data-table--striped">
+                    <thead>
+                        <tr>
+                            <th scope="col">Thời điểm</th>
+                            <th scope="col">Người thực hiện</th>
+                            <th scope="col">Mục thay đổi</th>
+                            <th scope="col">Giá trị trước</th>
+                            <th scope="col">Giá trị sau</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for entry in history %}
+                            {% for label, values in entry.changes.items %}
+                                <tr>
+                                    <td>{{ entry.changed_at|date:"d/m/Y H:i" }}</td>
+                                    <td>{{ entry.actor.get_username }}</td>
+                                    <td>{{ label }}</td>
+                                    <td>{{ values.before|linebreaksbr }}</td>
+                                    <td>{{ values.after|linebreaksbr }}</td>
+                                </tr>
+                            {% endfor %}
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% if history.has_other_pages %}
+                <nav class="store-settings__pagination" aria-label="Trang lịch sử thay đổi">
+                    {% if history.has_previous %}
+                        <a class="btn btn--secondary btn--sm" href="?page={{ history.previous_page_number }}#history">Trang trước</a>
+                    {% endif %}
+                    <span>Trang {{ history.number }} / {{ history.paginator.num_pages }}</span>
+                    {% if history.has_next %}
+                        <a class="btn btn--secondary btn--sm" href="?page={{ history.next_page_number }}#history">Trang sau</a>
+                    {% endif %}
+                </nav>
+            {% endif %}
+        {% else %}
+            <p class="store-settings__empty">Chưa có thay đổi nào.</p>
+        {% endif %}
+    </section>
+{% endblock %}

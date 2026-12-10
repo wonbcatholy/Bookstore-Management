@@ -179,6 +179,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Cấu hình cửa hàng",
                 srs="CN-19",
                 roles=frozenset({ADMIN}),
+                url_name="store_settings",
             ),
         ),
     ),
