@@ -1,0 +1,210 @@
+"""Query scoping, normalization, filtering, and presentation helpers for CN06 book search."""
+
+from dataclasses import dataclass
+import unicodedata
+
+from django.db.models import Prefetch, QuerySet
+
+from apps.accounts.roles import ADMIN, INVENTORY, SALES
+from apps.books.models import Sach, TacGia, TheLoai, TrangThaiKinhDoanh
+
+ALLOWED_ROLES: frozenset[str] = frozenset({ADMIN, SALES, INVENTORY})
+DISCONTINUED_VISIBLE_ROLES: frozenset[str] = frozenset({ADMIN, INVENTORY})
+
+DEFAULT_LIST_LIMIT = 20
+# Stand-in for "most recently added" until Sach includes a creation timestamp.
+DEFAULT_BOOK_ORDERING: tuple[str, ...] = ("-ma_sach",)
+
+COMBINE_AND = "AND"
+COMBINE_OR = "OR"
+COMBINE_MODE_CHOICES: tuple[tuple[str, str], ...] = (
+    (COMBINE_AND, "Thỏa tất cả điều kiện (AND)"),
+    (COMBINE_OR, "Thỏa ít nhất một điều kiện (OR)"),
+)
+
+STOCK_PLACEHOLDER = "—"
+EMPTY_FIELD_PLACEHOLDER = "—"
+
+EMPTY_SCOPE_MESSAGE = "Chưa có sách nào để hiển thị."
+NO_RESULTS_MESSAGE = "Không tìm thấy sách phù hợp."
+LOAD_ERROR_MESSAGE = "Không thể tải dữ liệu sách. Vui lòng thử lại."
+
+AUTHORS_PREFETCH = Prefetch(
+    "tac_gia",
+    queryset=TacGia.objects.order_by("ten_tac_gia", "ma_tac_gia"),
+)
+CATEGORIES_PREFETCH = Prefetch(
+    "the_loai",
+    queryset=TheLoai.objects.order_by("ten_the_loai", "ma_the_loai"),
+)
+
+
+@dataclass(frozen=True)
+class BookSearchCriteria:
+    """Validated search parameters for filtering visible books."""
+
+    raw_keyword: str = ""
+    the_loai: str = ""
+    gia_tu: int | None = None
+    gia_den: int | None = None
+    ket_hop: str = COMBINE_AND
+
+    @property
+    def normalized_keyword(self) -> str:
+        return normalize_search_text(self.raw_keyword)
+
+    @property
+    def has_keyword(self) -> bool:
+        return bool(self.raw_keyword)
+
+    @property
+    def has_category(self) -> bool:
+        return bool(self.the_loai)
+
+    @property
+    def has_price_range(self) -> bool:
+        return self.gia_tu is not None or self.gia_den is not None
+
+    @property
+    def has_conditions(self) -> bool:
+        return self.has_keyword or self.has_category or self.has_price_range
+
+
+def can_access_books(user_roles: set[str]) -> bool:
+    """Return True when ``user_roles`` includes at least one role permitted for CN06."""
+    return bool(user_roles & ALLOWED_ROLES)
+
+
+def can_view_discontinued(user_roles: set[str]) -> bool:
+    """Return True when ``user_roles`` may inspect discontinued books."""
+    return bool(user_roles & DISCONTINUED_VISIBLE_ROLES)
+
+
+def normalize_search_text(value: str) -> str:
+    """Normalize text for case- and Vietnamese-diacritics-insensitive substring search."""
+    decomposed = unicodedata.normalize("NFD", value)
+    without_marks = "".join(
+        char for char in decomposed if unicodedata.category(char) != "Mn"
+    )
+    folded = without_marks.replace("đ", "d").replace("Đ", "d").casefold()
+    return " ".join(folded.split())
+
+
+def format_vnd(amount: int) -> str:
+    """Format an integer VNĐ amount with dot thousands separators."""
+    return f"{amount:,}".replace(",", ".") + " ₫"
+
+
+def get_category_choices() -> list[tuple[str, str]]:
+    """Return all category primary keys and names regardless of usage status."""
+    return list(
+        TheLoai.objects.order_by("ten_the_loai", "ma_the_loai").values_list(
+            "ma_the_loai", "ten_the_loai"
+        )
+    )
+
+
+def get_books_base_queryset() -> QuerySet[Sach]:
+    """Return the base ``Sach`` queryset with related data prefetched."""
+    return (
+        Sach.objects.select_related("nha_xuat_ban")
+        .prefetch_related(AUTHORS_PREFETCH, CATEGORIES_PREFETCH)
+        .order_by(*DEFAULT_BOOK_ORDERING)
+    )
+
+
+def get_scoped_books_queryset(user_roles: set[str]) -> QuerySet[Sach]:
+    """Return ``Sach`` records visible to ``user_roles`` in default display order."""
+    queryset = get_books_base_queryset()
+    if not can_view_discontinued(user_roles):
+        queryset = queryset.exclude(
+            trang_thai_kinh_doanh=TrangThaiKinhDoanh.NGUNG_KINH_DOANH
+        )
+    return queryset
+
+
+def matches_book(
+    book: Sach,
+    criteria: BookSearchCriteria,
+    normalized_keyword: str | None = None,
+) -> bool:
+    """Evaluate validated search criteria against a prefetched ``Sach`` instance."""
+    checks: list[bool] = []
+
+    if criteria.has_keyword:
+        needle = (
+            criteria.normalized_keyword
+            if normalized_keyword is None
+            else normalized_keyword
+        )
+        if not needle:
+            checks.append(False)
+        else:
+            haystacks = [book.ten_sach] + [
+                author.ten_tac_gia for author in book.tac_gia.all()
+            ]
+            checks.append(
+                any(needle in normalize_search_text(text) for text in haystacks)
+            )
+
+    if criteria.has_category:
+        checks.append(
+            any(
+                category.ma_the_loai == criteria.the_loai
+                for category in book.the_loai.all()
+            )
+        )
+
+    if criteria.has_price_range:
+        price = book.gia_ban_hien_hanh
+        above_min = criteria.gia_tu is None or price >= criteria.gia_tu
+        below_max = criteria.gia_den is None or price <= criteria.gia_den
+        checks.append(above_min and below_max)
+
+    if not checks:
+        return True
+    if criteria.ket_hop == COMBINE_OR:
+        return any(checks)
+    return all(checks)
+
+
+def query_books(
+    user_roles: set[str],
+    criteria: BookSearchCriteria,
+) -> list[Sach]:
+    """Return the capped default list when unfiltered, or all matching books."""
+    queryset = get_scoped_books_queryset(user_roles)
+    if not criteria.has_conditions:
+        return list(queryset[:DEFAULT_LIST_LIMIT])
+
+    needle = criteria.normalized_keyword
+    return [book for book in queryset if matches_book(book, criteria, needle)]
+
+
+def is_discontinued(book: Sach) -> bool:
+    """Return True when a book's business status is discontinued."""
+    return book.trang_thai_kinh_doanh == TrangThaiKinhDoanh.NGUNG_KINH_DOANH
+
+
+def build_book_display(book: Sach, detail_url: str | None = None) -> dict:
+    """Build display-ready fields for rendering a prefetched ``Sach`` in templates."""
+    authors = [author.ten_tac_gia for author in book.tac_gia.all()]
+    categories = [category.ten_the_loai for category in book.the_loai.all()]
+    discontinued = is_discontinued(book)
+    return {
+        "ma_sach": book.ma_sach,
+        "isbn": book.isbn,
+        "ten_sach": book.ten_sach,
+        "tac_gia_display": ", ".join(authors) if authors else EMPTY_FIELD_PLACEHOLDER,
+        "the_loai_display": (
+            ", ".join(categories) if categories else EMPTY_FIELD_PLACEHOLDER
+        ),
+        "nha_xuat_ban": book.nha_xuat_ban.ten_nha_xuat_ban,
+        "nam_xuat_ban": book.nam_xuat_ban,
+        "gia_ban_display": format_vnd(book.gia_ban_hien_hanh),
+        "ton_kho_display": STOCK_PLACEHOLDER,
+        "trang_thai_label": book.get_trang_thai_kinh_doanh_display(),
+        "is_discontinued": discontinued,
+        "mo_ta": book.mo_ta or "",
+        "detail_url": detail_url,
+    }

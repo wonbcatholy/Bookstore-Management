@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+
+{% block title %}Không tìm thấy sách | Tra cứu sách | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}Không tìm thấy sách{% endblock %}
+
+{% block content %}
+    <section class="card placeholder-card" aria-labelledby="book-not-found-title">
+        <p class="error-card__code">404</p>
+        <h2 id="book-not-found-title" class="placeholder-card__title">Không tìm thấy sách</h2>
+        <p class="placeholder-card__desc">
+            Không có đầu sách nào khớp với mã <code>{{ ma_sach }}</code>.
+            Vui lòng kiểm tra lại mã sách hoặc quay lại danh sách tra cứu.
+        </p>
+        <div class="placeholder-card__actions">
+            {% include "components/button.html" with label="Quay lại" href=back_url variant="primary" only %}
+        </div>
+    </section>
+{% endblock %}
