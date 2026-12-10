@@ -422,7 +422,7 @@ class ModulePlaceholderTests(TestCase):
             (self.admin_user, "my-attendance"),
             (self.inv_user, "invoices"),
             (self.inv_user, "customers"),
-            (self.no_role_user, "book-search"),
+            (self.no_role_user, "stock"),
         ]
         for user, slug in cases:
             with self.subTest(user=user.username, slug=slug):
