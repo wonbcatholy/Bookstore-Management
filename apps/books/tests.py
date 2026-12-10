@@ -1,3 +1,4 @@
+from html.parser import HTMLParser
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1890,4 +1891,273 @@ class BookManagementViewTests(TestCase):
                 self.assertEqual(res.status_code, 200)
                 self.assertIn(field, res.context["form"].errors)
         self.assertEqual(Sach.objects.count(), initial_count)
+
+    @staticmethod
+    def _parse_picker_selects(html_text, field_name):
+        """Return active row selects and template option values for a catalog picker."""
+
+        class PickerParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.in_template = False
+                self.current_select = None
+                self.current_option = None
+                self.rows = []
+                self.template_options = []
+                self.remove_buttons = []
+                self.picker_depth = 0
+                self.in_target_picker = False
+
+            def handle_starttag(self, tag, attrs):
+                attr_map = dict(attrs)
+                if tag == "div" and "data-catalog-picker" in attr_map:
+                    if attr_map.get("data-field-name") == field_name:
+                        self.in_target_picker = True
+                        self.picker_depth = 1
+                        return
+                if self.in_target_picker:
+                    if tag == "div":
+                        self.picker_depth += 1
+                    elif tag == "template":
+                        self.in_template = True
+                    elif tag == "button" and "data-picker-remove" in attr_map and not self.in_template:
+                        self.remove_buttons.append(attr_map)
+                    elif tag == "select" and attr_map.get("name") == field_name:
+                        self.current_select = {"selected": "", "options": []}
+                    elif tag == "option" and self.current_select is not None:
+                        self.current_option = {
+                            "value": attr_map.get("value", ""),
+                            "selected": "selected" in attr_map,
+                            "inactive": attr_map.get("data-inactive") == "true",
+                            "label": "",
+                        }
+
+            def handle_data(self, data):
+                if self.current_option is not None:
+                    self.current_option["label"] += data
+
+            def handle_endtag(self, tag):
+                if not self.in_target_picker:
+                    return
+                if tag == "option" and self.current_option is not None:
+                    self.current_option["label"] = self.current_option["label"].strip()
+                    if self.current_option["selected"]:
+                        self.current_select["selected"] = self.current_option["value"]
+                    self.current_select["options"].append(self.current_option)
+                    self.current_option = None
+                elif tag == "select" and self.current_select is not None:
+                    if self.in_template:
+                        self.template_options = self.current_select["options"]
+                    else:
+                        self.rows.append(self.current_select)
+                    self.current_select = None
+                elif tag == "template":
+                    self.in_template = False
+                elif tag == "div":
+                    self.picker_depth -= 1
+                    if self.picker_depth == 0:
+                        self.in_target_picker = False
+
+        parser = PickerParser()
+        parser.feed(html_text)
+        return parser.rows, parser.template_options, parser.remove_buttons
+
+    def test_repeatable_picker_markup_on_add_edit_and_validation_error(self):
+        self.client.force_login(self.admin_user)
+        add_res = self.client.get(reverse("books:create"))
+        self.assertEqual(add_res.status_code, 200)
+        add_html = add_res.content.decode("utf-8")
+        self.assertIn("catalog_picker.js", add_html)
+        self.assertContains(add_res, "Thêm tác giả")
+        self.assertContains(add_res, "Thêm thể loại")
+        self.assertNotIn('data-field-name="nha_xuat_ban"', add_html)
+
+        for field_name in ("tac_gia", "the_loai"):
+            rows, _tmpl, remove_btns = self._parse_picker_selects(add_html, field_name)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["selected"], "")
+            self.assertEqual(len(remove_btns), 1)
+            self.assertIn("disabled", remove_btns[0])
+
+        self.book_stopped.tac_gia.set([self.tg_active, self.tg_active_2])
+        self.book_stopped.the_loai.set([self.tl_active, self.tl_inactive_linked])
+        edit_url = reverse("books:update", kwargs={"ma_sach": self.book_stopped.pk})
+        edit_html = self.client.get(edit_url).content.decode("utf-8")
+
+        author_rows, author_tmpl, author_removes = self._parse_picker_selects(
+            edit_html, "tac_gia"
+        )
+        # Stable ordering by (ten_tac_gia, ma_tac_gia): Nam Cao (TG-B), Nguyễn Nhật Ánh (TG-A).
+        self.assertEqual(
+            [row["selected"] for row in author_rows],
+            [self.tg_active_2.pk, self.tg_active.pk],
+        )
+        self.assertEqual(len(author_removes), 2)
+        self.assertTrue(all("disabled" not in btn for btn in author_removes))
+        self.assertNotIn(
+            self.tg_inactive_linked.pk, [opt["value"] for opt in author_tmpl]
+        )
+
+        cat_rows, cat_tmpl, cat_removes = self._parse_picker_selects(
+            edit_html, "the_loai"
+        )
+        self.assertEqual(
+            [row["selected"] for row in cat_rows],
+            [self.tl_inactive_linked.pk, self.tl_active.pk],
+        )
+        self.assertEqual(len(cat_removes), 2)
+        inactive_opts_row0 = [
+            opt for opt in cat_rows[0]["options"] if opt["value"] == self.tl_inactive_linked.pk
+        ]
+        self.assertEqual(len(inactive_opts_row0), 1)
+        self.assertTrue(inactive_opts_row0[0]["inactive"])
+        self.assertIn("(Ngừng sử dụng)", inactive_opts_row0[0]["label"])
+        self.assertNotIn(
+            self.tl_inactive_linked.pk, [opt["value"] for opt in cat_rows[1]["options"]]
+        )
+        self.assertNotIn(
+            self.tl_inactive_linked.pk, [opt["value"] for opt in cat_tmpl]
+        )
+
+        invalid_res = self.client.post(
+            reverse("books:create"),
+            self._valid_payload(
+                ten_sach="",
+                tac_gia=[self.tg_active.pk, "", self.tg_active_2.pk],
+                the_loai=[self.tl_active_2.pk, self.tl_active.pk],
+            ),
+        )
+        self.assertEqual(invalid_res.status_code, 200)
+        invalid_html = invalid_res.content.decode("utf-8")
+        re_authors, _, _ = self._parse_picker_selects(invalid_html, "tac_gia")
+        re_cats, _, _ = self._parse_picker_selects(invalid_html, "the_loai")
+        self.assertEqual(
+            [row["selected"] for row in re_authors],
+            [self.tg_active.pk, self.tg_active_2.pk],
+        )
+        self.assertEqual(
+            [row["selected"] for row in re_cats],
+            [self.tl_active_2.pk, self.tl_active.pk],
+        )
+
+    def test_repeatable_picker_repeated_values_and_empty_row_handling(self):
+        self.client.force_login(self.admin_user)
+        initial_count = Sach.objects.count()
+
+        for field_name, empty_values, expected_msg in (
+            ("tac_gia", ["", "   "], "Vui lòng chọn ít nhất một tác giả."),
+            ("the_loai", ["", ""], "Vui lòng chọn ít nhất một thể loại."),
+        ):
+            with self.subTest(empty_field=field_name):
+                res = self.client.post(
+                    reverse("books:create"),
+                    self._valid_payload(**{field_name: empty_values}),
+                )
+                self.assertEqual(res.status_code, 200)
+                self.assertIn(expected_msg, res.context["form"].errors[field_name])
+        self.assertEqual(Sach.objects.count(), initial_count)
+
+        create_res = self.client.post(
+            reverse("books:create"),
+            self._valid_payload(
+                isbn="978-0-306-40615-7",
+                tac_gia=["", self.tg_active.pk, "   ", self.tg_active_2.pk, ""],
+                the_loai=[self.tl_active.pk, "", self.tl_active_2.pk],
+            ),
+        )
+        self.assertEqual(create_res.status_code, 302)
+        created = Sach.objects.get(isbn="9780306406157")
+        self.assertEqual(
+            set(created.tac_gia.values_list("pk", flat=True)),
+            {self.tg_active.pk, self.tg_active_2.pk},
+        )
+        self.assertEqual(
+            set(created.the_loai.values_list("pk", flat=True)),
+            {self.tl_active.pk, self.tl_active_2.pk},
+        )
+
+        edit_url = reverse("books:update", kwargs={"ma_sach": self.book_active.pk})
+        edit_res = self.client.post(
+            edit_url,
+            self._valid_payload(
+                isbn=self.book_active.isbn,
+                tac_gia=[self.tg_active_2.pk, "", self.tg_active.pk],
+                the_loai=["", self.tl_active_2.pk, self.tl_active.pk, ""],
+            ),
+        )
+        self.assertEqual(edit_res.status_code, 302)
+        self.assertEqual(
+            set(self.book_active.tac_gia.values_list("pk", flat=True)),
+            {self.tg_active.pk, self.tg_active_2.pk},
+        )
+        self.assertEqual(
+            set(self.book_active.the_loai.values_list("pk", flat=True)),
+            {self.tl_active.pk, self.tl_active_2.pk},
+        )
+
+    def test_repeatable_picker_rejects_duplicate_selections_without_saving(self):
+        self.client.force_login(self.admin_user)
+        initial_count = Sach.objects.count()
+
+        dup_cases = (
+            (
+                "tac_gia",
+                [self.tg_active.pk, self.tg_active.pk],
+                f"Tác giả bị trùng: {self.tg_active.ten_tac_gia}.",
+            ),
+            (
+                "the_loai",
+                [self.tl_active.pk, "", self.tl_active.pk],
+                f"Thể loại bị trùng: {self.tl_active.ten_the_loai}.",
+            ),
+        )
+        for field_name, values, expected_prefix in dup_cases:
+            with self.subTest(mode="create", field=field_name):
+                res = self.client.post(
+                    reverse("books:create"),
+                    self._valid_payload(**{field_name: values}),
+                )
+                self.assertEqual(res.status_code, 200)
+                error_text = " ".join(res.context["form"].errors[field_name])
+                self.assertIn(expected_prefix, error_text)
+                rows, _, _ = self._parse_picker_selects(
+                    res.content.decode("utf-8"), field_name
+                )
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(rows[0]["selected"], values[0])
+                self.assertEqual(rows[1]["selected"], values[-1])
+        self.assertEqual(Sach.objects.count(), initial_count)
+
+        edit_url = reverse("books:update", kwargs={"ma_sach": self.book_active.pk})
+        for field_name, values, expected_prefix in (
+            (
+                "tac_gia",
+                [self.tg_active_2.pk, self.tg_active_2.pk],
+                f"Tác giả bị trùng: {self.tg_active_2.ten_tac_gia}.",
+            ),
+            (
+                "the_loai",
+                [self.tl_active_2.pk, self.tl_active_2.pk],
+                f"Thể loại bị trùng: {self.tl_active_2.ten_the_loai}.",
+            ),
+        ):
+            with self.subTest(mode="update", field=field_name):
+                res = self.client.post(
+                    edit_url,
+                    self._valid_payload(
+                        isbn=self.book_active.isbn,
+                        **{field_name: values},
+                    ),
+                )
+                self.assertEqual(res.status_code, 200)
+                error_text = " ".join(res.context["form"].errors[field_name])
+                self.assertIn(expected_prefix, error_text)
+        self.assertEqual(
+            list(self.book_active.tac_gia.values_list("pk", flat=True)),
+            [self.tg_active.pk],
+        )
+        self.assertEqual(
+            list(self.book_active.the_loai.values_list("pk", flat=True)),
+            [self.tl_active.pk],
+        )
 
