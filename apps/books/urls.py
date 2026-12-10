@@ -8,5 +8,5 @@ app_name = "books"
 
 urlpatterns = [
     path("", views.book_search, name="search"),
-    path("<str:ma_sach>/", views.book_detail, name="detail"),
+    path("<path:ma_sach>/", views.book_detail, name="detail"),
 ]

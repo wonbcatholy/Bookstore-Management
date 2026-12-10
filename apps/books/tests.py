@@ -695,3 +695,47 @@ class BookSearchViewTests(TestCase):
                 self.assertTrue(book_items[0]["is_active"])
                 self.assertFalse(book_items[0]["is_placeholder"])
                 self.assertContains(res, 'aria-current="page"', count=1)
+
+    def test_book_codes_with_slashes_and_url_unsafe_chars_round_trip(self):
+        special_books = [
+            ("VH/2024/01", "9786047000001", "Sách mã có dấu gạch chéo"),
+            ("BK 2024 01", "9786047000002", "Sách mã có khoảng trắng"),
+            ("BK?2024", "9786047000003", "Sách mã có dấu hỏi"),
+            ("BK#2024", "9786047000004", "Sách mã có dấu thăng"),
+            ("BK%2024", "9786047000005", "Sách mã có dấu phần trăm"),
+        ]
+        for code, isbn, title in special_books:
+            Sach.objects.create(
+                ma_sach=code,
+                isbn=isbn,
+                ten_sach=title,
+                nam_xuat_ban=2024,
+                gia_ban_hien_hanh=90000,
+                nha_xuat_ban=self.nxb_tre,
+            )
+
+        self.client.force_login(self.admin_user)
+        list_res = self.client.get(reverse("books:search"))
+        self.assertEqual(list_res.status_code, 200)
+        self.assertTemplateUsed(list_res, "books/book_search.html")
+
+        rows_by_code = {row["ma_sach"]: row for row in list_res.context["book_rows"]}
+        for code, _isbn, title in special_books:
+            with self.subTest(ma_sach=code):
+                self.assertIn(code, rows_by_code)
+                detail_url = rows_by_code[code]["detail_url"]
+                self.assertContains(list_res, f'href="{detail_url}"')
+                detail_res = self.client.get(detail_url)
+                self.assertEqual(detail_res.status_code, 200)
+                self.assertTemplateUsed(detail_res, "books/book_detail.html")
+                self.assertContains(detail_res, title)
+                self.assertEqual(detail_res.context["book"]["ma_sach"], code)
+
+        for unknown_code in ("KHONG-TON-TAI", "VH/2024/99"):
+            with self.subTest(unknown_code=unknown_code):
+                missing_res = self.client.get(
+                    reverse("books:detail", kwargs={"ma_sach": unknown_code})
+                )
+                self.assertEqual(missing_res.status_code, 404)
+                self.assertContains(missing_res, "Không tìm thấy sách", status_code=404)
+
