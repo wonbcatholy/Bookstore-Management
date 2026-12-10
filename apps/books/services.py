@@ -1,15 +1,19 @@
 """Business rules and atomic write operations for CN07 book management."""
 
+from collections import defaultdict
 from collections.abc import Collection, Iterable
+from contextvars import ContextVar
 import hashlib
 import json
 import re
 import secrets
+from threading import Lock
 
 from django.db import IntegrityError, transaction
 from django.db.models import Value
 from django.db.models.deletion import ProtectedError
 from django.db.models.functions import Replace, Upper
+from django.db.models.signals import post_delete
 from django.utils import timezone
 
 from apps.accounts.roles import ADMIN, INVENTORY
@@ -24,7 +28,7 @@ from apps.books.models import (
     TrangThaiSuDung,
 )
 from apps.books.search import is_discontinued
-from apps.common.models import record_audit_log
+from apps.common.models import NhatKyThaoTac, record_audit_log
 
 MANAGE_ROLES: frozenset[str] = frozenset({ADMIN, INVENTORY})
 DELETE_ROLES: frozenset[str] = frozenset({ADMIN})
@@ -56,6 +60,10 @@ DELETE_BLOCKED_MESSAGE = (
 DELETE_STALE_MESSAGE = (
     "Thông tin sách đã thay đổi hoặc không còn khớp với trang xác nhận. "
     "Vui lòng kiểm tra lại trước khi xóa."
+)
+BOOK_STALE_MESSAGE = (
+    "Sách đã bị xóa hoặc được thay thế kể từ khi mở biểu mẫu. "
+    "Vui lòng kiểm tra lại thông tin hiện tại."
 )
 SAVE_ERROR_MESSAGE = "Thao tác không thành công. Vui lòng thử lại."
 DUPLICATE_ISBN_MESSAGE = "ISBN đã tồn tại trong hệ thống."
@@ -90,8 +98,77 @@ class BookDeleteBlockedError(BookServiceError):
         self.blockers = blockers
 
 
-class BookDeleteStaleError(BookServiceError):
+class BookStaleError(BookServiceError):
+    """Raised when a submitted form token no longer matches the target book."""
+
+
+class BookDeleteStaleError(BookStaleError):
     """Raised when a delete confirmation no longer matches the stored book."""
+
+
+_in_audited_delete: ContextVar[bool] = ContextVar("_in_audited_delete", default=False)
+_untracked_delete_lock = Lock()
+_untracked_delete_generations: dict[str, int] = defaultdict(int)
+
+
+def _record_untracked_book_delete(sender, instance: Sach, **kwargs) -> None:
+    """Track in-process ORM deletes that bypass ``delete_book``."""
+    if _in_audited_delete.get():
+        return
+    with _untracked_delete_lock:
+        _untracked_delete_generations[instance.pk] += 1
+
+
+post_delete.connect(
+    _record_untracked_book_delete,
+    sender=Sach,
+    dispatch_uid="books.record_untracked_book_delete",
+)
+
+
+def tokens_match(actual: str, expected: str) -> bool:
+    """Compare two tokens in constant time without raising on non-ASCII input."""
+    if not expected or not isinstance(expected, str):
+        return False
+    return secrets.compare_digest(
+        actual.encode("utf-8"),
+        expected.encode("utf-8", errors="surrogatepass"),
+    )
+
+
+def compute_book_identity_token(ma_sach: str) -> str:
+    """Return a deletion-generation token identifying the current row for ``ma_sach``.
+
+    Combines persisted ``XOA`` audit entries (shared across workers/restarts for
+    normal audited deletions via ``delete_book``) with an in-process counter bumped
+    only on untracked ORM deletions. Updating any field on the same book keeps the
+    token unchanged, while deleting and reusing ``ma_sach`` rotates it.
+    """
+    delete_logs = NhatKyThaoTac.objects.filter(
+        loai_doi_tuong=AUDIT_OBJECT_BOOK,
+        ma_doi_tuong=ma_sach,
+        hanh_dong=AUDIT_ACTION_DELETE,
+    )
+    delete_count = delete_logs.count()
+    latest_delete_id = (
+        delete_logs.order_by("-thoi_diem", "-ma_nhat_ky")
+        .values_list("ma_nhat_ky", flat=True)
+        .first()
+        or ""
+    )
+    with _untracked_delete_lock:
+        untracked_gen = _untracked_delete_generations.get(ma_sach, 0)
+    payload = json.dumps(
+        {
+            "ma_sach": ma_sach,
+            "delete_count": delete_count,
+            "latest_delete_id": latest_delete_id,
+            "untracked_gen": untracked_gen,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def can_manage_books(user_roles: set[str]) -> bool:
@@ -306,6 +383,7 @@ def update_book(
     nha_xuat_ban: NhaXuatBan,
     authors: Collection[TacGia],
     categories: Collection[TheLoai],
+    expected_token: str,
 ) -> Sach:
     """Update book details and links atomically, locking price when discontinued."""
     normalized_isbn = normalize_isbn(isbn)
@@ -316,6 +394,10 @@ def update_book(
             )
             if current_book is None:
                 raise Sach.DoesNotExist(f"Không tìm thấy sách {book.pk}.")
+            if not tokens_match(
+                compute_book_identity_token(current_book.pk), expected_token
+            ):
+                raise BookStaleError(BOOK_STALE_MESSAGE)
 
             existing_author_pks = set(
                 SachTacGia.objects.filter(sach_id=current_book.pk).values_list(
@@ -383,7 +465,13 @@ def build_book_snapshot(book: Sach) -> dict:
     }
 
 
-def discontinue_book(book: Sach, *, reason: str, user) -> Sach:
+def discontinue_book(
+    book: Sach,
+    *,
+    reason: str,
+    user,
+    expected_token: str,
+) -> Sach:
     """Mark an active book as discontinued and record an audit log atomically."""
     clean_reason = reason.strip()
     if not clean_reason or len(clean_reason) > MAX_REASON_LENGTH:
@@ -393,6 +481,10 @@ def discontinue_book(book: Sach, *, reason: str, user) -> Sach:
         current_book = Sach.objects.select_for_update().filter(pk=book.pk).first()
         if current_book is None:
             raise Sach.DoesNotExist(f"Không tìm thấy sách {book.pk}.")
+        if not tokens_match(
+            compute_book_identity_token(current_book.pk), expected_token
+        ):
+            raise BookStaleError(BOOK_STALE_MESSAGE)
         if is_discontinued(current_book):
             raise BookAlreadyDiscontinuedError(ALREADY_DISCONTINUED_MESSAGE)
 
@@ -418,6 +510,7 @@ def compute_book_delete_token(book: Sach) -> str:
     """Return a deterministic fingerprint binding a delete confirmation to a book."""
     payload = json.dumps(
         {
+            "identity": compute_book_identity_token(book.pk),
             "ma_sach": book.ma_sach,
             "isbn": book.isbn,
             "ten_sach": book.ten_sach,
@@ -495,9 +588,7 @@ def delete_book(book: Sach, *, user, expected_token: str) -> None:
         if current_book is None:
             raise Sach.DoesNotExist(f"Không tìm thấy sách {book.pk}.")
 
-        if not expected_token or not secrets.compare_digest(
-            compute_book_delete_token(current_book), expected_token
-        ):
+        if not tokens_match(compute_book_delete_token(current_book), expected_token):
             raise BookDeleteStaleError(DELETE_STALE_MESSAGE)
 
         blockers = get_delete_blockers(current_book)
@@ -506,10 +597,13 @@ def delete_book(book: Sach, *, user, expected_token: str) -> None:
 
         snapshot = build_book_snapshot(current_book)
         ma_sach = current_book.ma_sach
+        reset_token = _in_audited_delete.set(True)
         try:
             current_book.delete()
         except (ProtectedError, IntegrityError) as exc:
             raise BookDeleteBlockedError([]) from exc
+        finally:
+            _in_audited_delete.reset(reset_token)
 
         record_audit_log(
             loai_doi_tuong=AUDIT_OBJECT_BOOK,

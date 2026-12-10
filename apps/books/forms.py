@@ -560,6 +560,7 @@ class BookForm(forms.Form):
         existing_author_pks: Collection[str] = (),
         existing_category_pks: Collection[str] = (),
         catalog: dict[str, list] | None = None,
+        book_token: str = "",
         **kwargs,
     ):
         self.instance = instance
@@ -573,6 +574,7 @@ class BookForm(forms.Form):
                 "the_loai": list(existing_category_pks),
                 "nha_xuat_ban": instance.nha_xuat_ban_id,
                 "mo_ta": instance.mo_ta or "",
+                "book_token": book_token,
             }
             initial.update(kwargs.get("initial") or {})
             kwargs["initial"] = initial
@@ -595,6 +597,11 @@ class BookForm(forms.Form):
         )
 
         if instance is not None:
+            self.fields["book_token"] = forms.CharField(
+                required=False,
+                widget=forms.HiddenInput(),
+                initial=book_token,
+            )
             self.fields["nha_xuat_ban"].allowed_inactive_pks = {
                 instance.nha_xuat_ban_id
             }
@@ -672,6 +679,7 @@ class BookForm(forms.Form):
 class BookDiscontinueForm(forms.Form):
     """Confirmation form capturing the mandatory reason to discontinue a book."""
 
+    book_token = forms.CharField(required=False, widget=forms.HiddenInput())
     ly_do = forms.CharField(
         label="Lý do ngừng kinh doanh",
         required=True,
@@ -689,3 +697,10 @@ class BookDiscontinueForm(forms.Form):
             "max_length": f"Lý do ngừng kinh doanh không được vượt quá {MAX_REASON_LENGTH} ký tự.",
         },
     )
+
+    def __init__(self, *args, book_token: str = "", **kwargs):
+        if book_token:
+            initial = {"book_token": book_token}
+            initial.update(kwargs.get("initial") or {})
+            kwargs["initial"] = initial
+        super().__init__(*args, **kwargs)

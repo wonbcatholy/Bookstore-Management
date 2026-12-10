@@ -31,6 +31,7 @@ from apps.books.search import (
 )
 from apps.books.services import (
     ALREADY_DISCONTINUED_MESSAGE,
+    BOOK_STALE_MESSAGE,
     CREATE_SUCCESS_MESSAGE,
     DELETE_BLOCKED_MESSAGE,
     DELETE_SUCCESS_MESSAGE,
@@ -40,15 +41,18 @@ from apps.books.services import (
     BookAlreadyDiscontinuedError,
     BookDeleteBlockedError,
     BookDeleteStaleError,
+    BookStaleError,
     DuplicateISBNError,
     InactiveCatalogError,
     can_delete_books,
     can_manage_books,
     compute_book_delete_token,
+    compute_book_identity_token,
     create_book,
     delete_book,
     discontinue_book,
     get_delete_blockers,
+    tokens_match,
     update_book,
 )
 from apps.common.context_processors import get_request_user_roles
@@ -490,13 +494,71 @@ def book_update(request, ma_sach: str):
     detail_url = reverse("books:detail", kwargs={"ma_sach": book.ma_sach})
 
     try:
+        current_token = compute_book_identity_token(book.pk)
         catalog = _load_book_form_catalog()
+    except DatabaseError:
+        return _render_book_form_error(
+            request,
+            book_display=book_display,
+            is_edit=True,
+            cancel_url=detail_url,
+            is_post=is_post,
+        )
+
+    def _render_stale_update():
+        messages.error(request, BOOK_STALE_MESSAGE)
+        try:
+            refreshed = get_books_base_queryset().filter(pk=ma_sach).first()
+            if refreshed is None:
+                return _render_book_not_found(request, ma_sach, manage_list_url)
+            fresh_token = compute_book_identity_token(refreshed.pk)
+            fresh_form = BookForm(
+                instance=refreshed,
+                existing_author_pks=[author.pk for author in refreshed.tac_gia.all()],
+                existing_category_pks=[
+                    category.pk for category in refreshed.the_loai.all()
+                ],
+                catalog=catalog,
+                book_token=fresh_token,
+            )
+        except DatabaseError:
+            return _render_book_form_error(
+                request,
+                book_display=None,
+                is_edit=True,
+                cancel_url=manage_list_url,
+                is_post=True,
+                save_error_recorded=True,
+            )
+        return _render_book_form_safe(
+            request,
+            {
+                "form": fresh_form,
+                "book": build_book_display(refreshed),
+                "is_edit": True,
+                "stock_placeholder": STOCK_PLACEHOLDER,
+                "cancel_url": reverse(
+                    "books:detail", kwargs={"ma_sach": refreshed.ma_sach}
+                ),
+                "load_error": "",
+                "load_error_messages": [],
+            },
+            is_post=True,
+            save_error_recorded=True,
+        )
+
+    expected_token = request.POST.get("book_token", "").strip() if is_post else ""
+    if is_post and not tokens_match(current_token, expected_token):
+        return _render_stale_update()
+
+    try:
         form = BookForm(
             data=request.POST if is_post else None,
             instance=book,
             existing_author_pks=existing_author_pks,
             existing_category_pks=existing_category_pks,
             catalog=catalog,
+            book_token=current_token,
         )
     except DatabaseError:
         return _render_book_form_error(
@@ -531,9 +593,12 @@ def book_update(request, ma_sach: str):
                     nha_xuat_ban=form.cleaned_data["nha_xuat_ban"],
                     authors=form.cleaned_data["tac_gia"],
                     categories=form.cleaned_data["the_loai"],
+                    expected_token=expected_token,
                 )
             except Sach.DoesNotExist:
                 return _render_book_not_found(request, ma_sach, manage_list_url)
+            except BookStaleError:
+                return _render_stale_update()
             except DuplicateISBNError as exc:
                 form.add_error("isbn", str(exc))
             except InactiveCatalogError as exc:
@@ -590,21 +655,95 @@ def book_discontinue(request, ma_sach: str):
         return _render_book_not_found(request, ma_sach, manage_list_url)
 
     detail_url = reverse("books:detail", kwargs={"ma_sach": book.ma_sach})
+    is_post = request.method == "POST"
+    try:
+        current_token = compute_book_identity_token(book.pk)
+    except DatabaseError:
+        if is_post:
+            messages.error(request, SAVE_ERROR_MESSAGE)
+            load_error = ""
+        else:
+            load_error = LOAD_ERROR_MESSAGE
+        return render(
+            request,
+            "books/book_discontinue.html",
+            {
+                "form": None,
+                "book": None,
+                "detail_url": manage_list_url,
+                "load_error": load_error,
+                "load_error_messages": _error_messages_list(load_error),
+            },
+        )
+
+    def _render_stale_discontinue():
+        messages.error(request, BOOK_STALE_MESSAGE)
+        try:
+            refreshed = get_books_base_queryset().filter(pk=ma_sach).first()
+            if refreshed is None:
+                return _render_book_not_found(request, ma_sach, manage_list_url)
+            refreshed_detail = reverse(
+                "books:detail", kwargs={"ma_sach": refreshed.ma_sach}
+            )
+            if is_discontinued(refreshed):
+                return render(
+                    request,
+                    "books/book_discontinue.html",
+                    {
+                        "form": None,
+                        "book": None,
+                        "detail_url": refreshed_detail,
+                        "load_error": "",
+                        "load_error_messages": [],
+                    },
+                )
+            fresh_token = compute_book_identity_token(refreshed.pk)
+        except DatabaseError:
+            return render(
+                request,
+                "books/book_discontinue.html",
+                {
+                    "form": None,
+                    "book": None,
+                    "detail_url": manage_list_url,
+                    "load_error": "",
+                    "load_error_messages": [],
+                },
+            )
+        return render(
+            request,
+            "books/book_discontinue.html",
+            {
+                "form": BookDiscontinueForm(book_token=fresh_token),
+                "book": build_book_display(refreshed),
+                "detail_url": refreshed_detail,
+                "load_error": "",
+                "load_error_messages": [],
+            },
+        )
+
+    expected_token = request.POST.get("book_token", "").strip() if is_post else ""
+    if is_post and not tokens_match(current_token, expected_token):
+        return _render_stale_discontinue()
+
     if is_discontinued(book):
         messages.warning(request, ALREADY_DISCONTINUED_MESSAGE)
         return redirect(detail_url)
 
-    if request.method == "POST":
-        form = BookDiscontinueForm(data=request.POST)
+    if is_post:
+        form = BookDiscontinueForm(data=request.POST, book_token=current_token)
         if form.is_valid():
             try:
                 discontinue_book(
                     book,
                     reason=form.cleaned_data["ly_do"],
                     user=request.user,
+                    expected_token=expected_token,
                 )
             except Sach.DoesNotExist:
                 return _render_book_not_found(request, ma_sach, manage_list_url)
+            except BookStaleError:
+                return _render_stale_discontinue()
             except BookAlreadyDiscontinuedError:
                 messages.warning(request, ALREADY_DISCONTINUED_MESSAGE)
                 return redirect(detail_url)
@@ -614,7 +753,7 @@ def book_discontinue(request, ma_sach: str):
                 messages.success(request, DISCONTINUE_SUCCESS_MESSAGE)
                 return redirect(detail_url)
     else:
-        form = BookDiscontinueForm()
+        form = BookDiscontinueForm(book_token=current_token)
 
     context = {
         "form": form,
@@ -659,6 +798,7 @@ def book_delete(request, ma_sach: str):
 
     detail_url = reverse("books:detail", kwargs={"ma_sach": book.ma_sach})
     is_blocked = False
+    save_error_recorded = False
     if request.method == "POST":
         expected_token = request.POST.get("confirm_token", "").strip()
         try:
@@ -667,6 +807,7 @@ def book_delete(request, ma_sach: str):
             return _render_book_not_found(request, ma_sach, manage_list_url)
         except BookDeleteStaleError as exc:
             messages.error(request, str(exc))
+            save_error_recorded = True
             try:
                 refreshed_book = get_books_base_queryset().filter(pk=ma_sach).first()
                 if refreshed_book is None:
@@ -690,8 +831,10 @@ def book_delete(request, ma_sach: str):
         except BookDeleteBlockedError:
             is_blocked = True
             messages.error(request, DELETE_BLOCKED_MESSAGE)
+            save_error_recorded = True
         except DatabaseError:
             messages.error(request, SAVE_ERROR_MESSAGE)
+            save_error_recorded = True
         else:
             messages.success(request, DELETE_SUCCESS_MESSAGE)
             return redirect(manage_list_url)
@@ -713,9 +856,32 @@ def book_delete(request, ma_sach: str):
                 },
             )
 
+    try:
+        confirm_token = compute_book_delete_token(book)
+    except DatabaseError:
+        if request.method == "POST":
+            if not save_error_recorded:
+                messages.error(request, SAVE_ERROR_MESSAGE)
+            load_error = ""
+        else:
+            load_error = LOAD_ERROR_MESSAGE
+        return render(
+            request,
+            "books/book_delete.html",
+            {
+                "book": None,
+                "confirm_token": "",
+                "is_blocked": False,
+                "blocked_messages": [],
+                "detail_url": manage_list_url if request.method == "POST" else detail_url,
+                "load_error": load_error,
+                "load_error_messages": _error_messages_list(load_error),
+            },
+        )
+
     context = {
         "book": build_book_display(book),
-        "confirm_token": compute_book_delete_token(book),
+        "confirm_token": confirm_token,
         "is_blocked": is_blocked,
         "blocked_messages": (
             _error_messages_list(DELETE_BLOCKED_MESSAGE)
