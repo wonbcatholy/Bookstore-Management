@@ -38,9 +38,9 @@
             {% if result_count > 0 %}
                 <p class="book-results-card__summary">
                     {% if is_search %}
-                        Tìm thấy <strong>{{ result_count }}</strong> sách phù hợp.
+                        Tìm thấy <strong>{{ result_count }}</strong> sách phù hợp (hiển thị {{ page_obj.start_index }}–{{ page_obj.end_index }}).
                     {% else %}
-                        Hiển thị <strong>{{ result_count }}</strong> đầu sách (bao gồm sách ngừng kinh doanh).
+                        Hiển thị <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> trong tổng số <strong>{{ result_count }}</strong> đầu sách (bao gồm sách ngừng kinh doanh).
                     {% endif %}
                 </p>
             {% endif %}
@@ -100,6 +100,32 @@
                     </tbody>
                 </table>
             </div>
+
+            {% if page_items %}
+                <nav class="book-pagination" aria-label="Phân trang danh sách sách">
+                    {% if prev_page_url %}
+                        {% include "components/button.html" with label="Trước" href=prev_page_url variant="secondary" size="sm" only %}
+                    {% else %}
+                        {% include "components/button.html" with label="Trước" variant="secondary" size="sm" disabled=True only %}
+                    {% endif %}
+
+                    {% for item in page_items %}
+                        {% if item.is_ellipsis %}
+                            <span class="book-pagination__ellipsis" aria-hidden="true">{{ item.label }}</span>
+                        {% elif item.is_current %}
+                            {% include "components/button.html" with label=item.label variant="primary" size="sm" disabled=True only %}
+                        {% else %}
+                            {% include "components/button.html" with label=item.label href=item.url variant="secondary" size="sm" only %}
+                        {% endif %}
+                    {% endfor %}
+
+                    {% if next_page_url %}
+                        {% include "components/button.html" with label="Sau" href=next_page_url variant="secondary" size="sm" only %}
+                    {% else %}
+                        {% include "components/button.html" with label="Sau" variant="secondary" size="sm" disabled=True only %}
+                    {% endif %}
+                </nav>
+            {% endif %}
         </section>
     {% endif %}
 {% endblock %}

@@ -3,6 +3,7 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
 from django.db import DatabaseError
 from django.http import HttpResponseNotAllowed, QueryDict
 from django.shortcuts import redirect, render
@@ -10,7 +11,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
 from apps.books.forms import BookDiscontinueForm, BookForm, BookSearchForm
-from apps.books.models import Sach
+from apps.books.models import NhaXuatBan, Sach, TacGia, TheLoai
 from apps.books.search import (
     COMBINE_AND,
     DEFAULT_LIST_LIMIT,
@@ -24,6 +25,7 @@ from apps.books.search import (
     can_view_discontinued,
     get_books_base_queryset,
     get_category_choices,
+    get_scoped_books_queryset,
     is_discontinued,
     query_books,
 )
@@ -37,10 +39,12 @@ from apps.books.services import (
     UPDATE_SUCCESS_MESSAGE,
     BookAlreadyDiscontinuedError,
     BookDeleteBlockedError,
+    BookDeleteStaleError,
     DuplicateISBNError,
     InactiveCatalogError,
     can_delete_books,
     can_manage_books,
+    compute_book_delete_token,
     create_book,
     delete_book,
     discontinue_book,
@@ -50,6 +54,7 @@ from apps.books.services import (
 from apps.common.context_processors import get_request_user_roles
 
 SEARCH_PARAM_NAMES: tuple[str, ...] = tuple(BookSearchForm.base_fields.keys())
+MANAGE_LIST_PAGE_SIZE = 20
 
 
 def _require_book_access(request) -> set[str]:
@@ -85,10 +90,98 @@ def _build_return_query(params) -> str:
 def _build_back_url(params, *, can_manage: bool = False) -> str:
     if can_manage and params.get("source") == "manage":
         base_url = reverse("books:manage_list")
+        preserved = QueryDict(_build_return_query(params), mutable=True)
+        page = params.get("page")
+        if page:
+            preserved["page"] = page
+        query_string = preserved.urlencode()
     else:
         base_url = reverse("books:search")
-    query_string = _build_return_query(params)
+        query_string = _build_return_query(params)
     return f"{base_url}?{query_string}" if query_string else base_url
+
+
+def _build_page_url(base_url: str, return_query: str, page_number: int) -> str:
+    params = QueryDict(return_query, mutable=True)
+    params["page"] = str(page_number)
+    return f"{base_url}?{params.urlencode()}"
+
+
+def _paginate_books(items, raw_page, page_size: int):
+    paginator = Paginator(items, page_size)
+    if raw_page in (None, ""):
+        return paginator.page(1)
+    try:
+        page_number = paginator.validate_number(raw_page)
+    except PageNotAnInteger:
+        page_number = 1
+    except EmptyPage:
+        try:
+            numeric_page = int(str(raw_page).strip())
+        except (TypeError, ValueError, OverflowError):
+            numeric_page = 1
+        page_number = 1 if numeric_page < 1 else paginator.num_pages
+    return paginator.page(page_number)
+
+
+def _load_book_form_catalog() -> dict[str, list]:
+    return {
+        "nha_xuat_ban": list(
+            NhaXuatBan.objects.order_by("ten_nha_xuat_ban", "ma_nha_xuat_ban")
+        ),
+        "tac_gia": list(TacGia.objects.order_by("ten_tac_gia", "ma_tac_gia")),
+        "the_loai": list(TheLoai.objects.order_by("ten_the_loai", "ma_the_loai")),
+    }
+
+
+def _render_book_form_error(
+    request,
+    *,
+    book_display: dict | None,
+    is_edit: bool,
+    cancel_url: str,
+    is_post: bool,
+    save_error_recorded: bool = False,
+):
+    if is_post:
+        if not save_error_recorded:
+            messages.error(request, SAVE_ERROR_MESSAGE)
+        load_error = ""
+    else:
+        load_error = LOAD_ERROR_MESSAGE
+    return render(
+        request,
+        "books/book_form.html",
+        {
+            "form": None,
+            "book": book_display,
+            "is_edit": is_edit,
+            "stock_placeholder": STOCK_PLACEHOLDER,
+            "cancel_url": cancel_url,
+            "load_error": load_error,
+            "load_error_messages": _error_messages_list(load_error),
+        },
+    )
+
+
+def _render_book_form_safe(
+    request,
+    context: dict,
+    *,
+    is_post: bool,
+    save_error_recorded: bool = False,
+):
+    try:
+        return render(request, "books/book_form.html", context)
+    except DatabaseError:
+        return _render_book_form_error(
+            request,
+            book_display=context.get("book"),
+            is_edit=context["is_edit"],
+            cancel_url=context["cancel_url"],
+            is_post=is_post,
+            save_error_recorded=save_error_recorded,
+        )
 
 
 def _render_book_not_found(request, ma_sach: str, back_url: str):
@@ -109,9 +202,10 @@ def _execute_book_search(
     user_roles: set[str],
     *,
     limit: int | None = DEFAULT_LIST_LIMIT,
-) -> tuple[BookSearchForm, list[Sach], bool, bool, str, str]:
+    defer_unfiltered_queryset: bool = False,
+):
     is_submitted = any(key in request.GET for key in SEARCH_PARAM_NAMES)
-    books: list[Sach] = []
+    books = []
     show_results = False
     is_search = False
     load_error = ""
@@ -146,7 +240,9 @@ def _execute_book_search(
     if criteria is not None:
         is_search = criteria.has_conditions
         try:
-            if limit == DEFAULT_LIST_LIMIT:
+            if defer_unfiltered_queryset and not criteria.has_conditions:
+                books = get_scoped_books_queryset(user_roles)
+            elif limit == DEFAULT_LIST_LIMIT:
                 books = query_books(user_roles, criteria)
             else:
                 books = query_books(user_roles, criteria, limit=limit)
@@ -194,34 +290,99 @@ def book_manage_list(request):
         return HttpResponseNotAllowed(["GET"])
 
     can_delete = can_delete_books(user_roles)
+    manage_list_url = reverse("books:manage_list")
     form, books, show_results, is_search, load_error, return_query = (
-        _execute_book_search(request, user_roles, limit=None)
+        _execute_book_search(
+            request,
+            user_roles,
+            limit=None,
+            defer_unfiltered_queryset=True,
+        )
     )
-    detail_query = f"source=manage&{return_query}" if return_query else "source=manage"
 
     book_rows: list[dict] = []
-    for book in books:
-        detail_url = (
-            f"{reverse('books:detail', kwargs={'ma_sach': book.ma_sach})}?{detail_query}"
-        )
-        row = build_book_display(book, detail_url=detail_url)
-        row["edit_url"] = reverse("books:update", kwargs={"ma_sach": book.ma_sach})
-        row["discontinue_url"] = (
-            None
-            if row["is_discontinued"]
-            else reverse("books:discontinue", kwargs={"ma_sach": book.ma_sach})
-        )
-        row["delete_url"] = (
-            reverse("books:delete", kwargs={"ma_sach": book.ma_sach})
-            if can_delete
-            else None
-        )
-        book_rows.append(row)
+    page_obj = None
+    result_count = 0
+    prev_page_url = None
+    next_page_url = None
+    page_items: list[dict] = []
+
+    if show_results:
+        try:
+            page_obj = _paginate_books(
+                books, request.GET.get("page"), MANAGE_LIST_PAGE_SIZE
+            )
+            page_books = list(page_obj.object_list)
+            result_count = page_obj.paginator.count
+        except DatabaseError:
+            load_error = LOAD_ERROR_MESSAGE
+            show_results = False
+            page_obj = None
+        else:
+            detail_params = QueryDict(return_query, mutable=True)
+            detail_params["source"] = "manage"
+            if page_obj.number > 1:
+                detail_params["page"] = str(page_obj.number)
+            detail_query = detail_params.urlencode()
+
+            for book in page_books:
+                detail_url = (
+                    f"{reverse('books:detail', kwargs={'ma_sach': book.ma_sach})}"
+                    f"?{detail_query}"
+                )
+                row = build_book_display(book, detail_url=detail_url)
+                row["edit_url"] = reverse(
+                    "books:update", kwargs={"ma_sach": book.ma_sach}
+                )
+                row["discontinue_url"] = (
+                    None
+                    if row["is_discontinued"]
+                    else reverse("books:discontinue", kwargs={"ma_sach": book.ma_sach})
+                )
+                row["delete_url"] = (
+                    reverse("books:delete", kwargs={"ma_sach": book.ma_sach})
+                    if can_delete
+                    else None
+                )
+                book_rows.append(row)
+
+            if page_obj.paginator.num_pages > 1:
+                if page_obj.has_previous():
+                    prev_page_url = _build_page_url(
+                        manage_list_url, return_query, page_obj.previous_page_number()
+                    )
+                if page_obj.has_next():
+                    next_page_url = _build_page_url(
+                        manage_list_url, return_query, page_obj.next_page_number()
+                    )
+                ellipsis = page_obj.paginator.ELLIPSIS
+                for entry in page_obj.paginator.get_elided_page_range(
+                    page_obj.number, on_each_side=2, on_ends=1
+                ):
+                    if entry == ellipsis:
+                        page_items.append({"is_ellipsis": True, "label": str(ellipsis)})
+                    else:
+                        page_num = int(entry)
+                        page_items.append(
+                            {
+                                "is_ellipsis": False,
+                                "number": page_num,
+                                "label": str(page_num),
+                                "url": _build_page_url(
+                                    manage_list_url, return_query, page_num
+                                ),
+                                "is_current": page_num == page_obj.number,
+                            }
+                        )
 
     context = {
         "form": form,
         "book_rows": book_rows,
-        "result_count": len(book_rows),
+        "page_obj": page_obj,
+        "prev_page_url": prev_page_url,
+        "next_page_url": next_page_url,
+        "page_items": page_items,
+        "result_count": result_count,
         "show_results": show_results,
         "is_search": is_search,
         "can_delete": can_delete,
@@ -239,12 +400,27 @@ def book_create(request):
         return HttpResponseNotAllowed(["GET", "POST"])
 
     cancel_url = reverse("books:manage_list")
-    if request.method == "POST":
-        form = BookForm(data=request.POST)
+    is_post = request.method == "POST"
+    save_error_recorded = False
+
+    try:
+        catalog = _load_book_form_catalog()
+        form = BookForm(data=request.POST if is_post else None, catalog=catalog)
+    except DatabaseError:
+        return _render_book_form_error(
+            request,
+            book_display=None,
+            is_edit=False,
+            cancel_url=cancel_url,
+            is_post=is_post,
+        )
+
+    if is_post:
         try:
             is_valid = form.is_valid()
         except DatabaseError:
             messages.error(request, SAVE_ERROR_MESSAGE)
+            save_error_recorded = True
             is_valid = False
 
         if is_valid:
@@ -265,11 +441,10 @@ def book_create(request):
                 form.add_error(exc.field_name, str(exc))
             except DatabaseError:
                 messages.error(request, SAVE_ERROR_MESSAGE)
+                save_error_recorded = True
             else:
                 messages.success(request, CREATE_SUCCESS_MESSAGE)
                 return redirect("books:detail", ma_sach=book.ma_sach)
-    else:
-        form = BookForm()
 
     context = {
         "form": form,
@@ -280,7 +455,9 @@ def book_create(request):
         "load_error": "",
         "load_error_messages": [],
     }
-    return render(request, "books/book_form.html", context)
+    return _render_book_form_safe(
+        request, context, is_post=is_post, save_error_recorded=save_error_recorded
+    )
 
 
 @login_required
@@ -290,46 +467,52 @@ def book_update(request, ma_sach: str):
         return HttpResponseNotAllowed(["GET", "POST"])
 
     manage_list_url = reverse("books:manage_list")
+    is_post = request.method == "POST"
+    save_error_recorded = False
+
     try:
         book = get_books_base_queryset().filter(pk=ma_sach).first()
     except DatabaseError:
-        if request.method == "POST":
-            messages.error(request, SAVE_ERROR_MESSAGE)
-            load_error = ""
-        else:
-            load_error = LOAD_ERROR_MESSAGE
-        return render(
+        return _render_book_form_error(
             request,
-            "books/book_form.html",
-            {
-                "form": None,
-                "book": None,
-                "is_edit": True,
-                "stock_placeholder": STOCK_PLACEHOLDER,
-                "cancel_url": manage_list_url,
-                "load_error": load_error,
-                "load_error_messages": _error_messages_list(load_error),
-            },
+            book_display=None,
+            is_edit=True,
+            cancel_url=manage_list_url,
+            is_post=is_post,
         )
 
     if book is None:
         return _render_book_not_found(request, ma_sach, manage_list_url)
 
+    book_display = build_book_display(book)
     existing_author_pks = [author.pk for author in book.tac_gia.all()]
     existing_category_pks = [category.pk for category in book.the_loai.all()]
     detail_url = reverse("books:detail", kwargs={"ma_sach": book.ma_sach})
 
-    if request.method == "POST":
+    try:
+        catalog = _load_book_form_catalog()
         form = BookForm(
-            data=request.POST,
+            data=request.POST if is_post else None,
             instance=book,
             existing_author_pks=existing_author_pks,
             existing_category_pks=existing_category_pks,
+            catalog=catalog,
         )
+    except DatabaseError:
+        return _render_book_form_error(
+            request,
+            book_display=book_display,
+            is_edit=True,
+            cancel_url=detail_url,
+            is_post=is_post,
+        )
+
+    if is_post:
         try:
             is_valid = form.is_valid()
         except DatabaseError:
             messages.error(request, SAVE_ERROR_MESSAGE)
+            save_error_recorded = True
             is_valid = False
 
         if is_valid:
@@ -357,26 +540,23 @@ def book_update(request, ma_sach: str):
                 form.add_error(exc.field_name, str(exc))
             except DatabaseError:
                 messages.error(request, SAVE_ERROR_MESSAGE)
+                save_error_recorded = True
             else:
                 messages.success(request, UPDATE_SUCCESS_MESSAGE)
                 return redirect("books:detail", ma_sach=updated_book.ma_sach)
-    else:
-        form = BookForm(
-            instance=book,
-            existing_author_pks=existing_author_pks,
-            existing_category_pks=existing_category_pks,
-        )
 
     context = {
         "form": form,
-        "book": build_book_display(book),
+        "book": book_display,
         "is_edit": True,
         "stock_placeholder": STOCK_PLACEHOLDER,
         "cancel_url": detail_url,
         "load_error": "",
         "load_error_messages": [],
     }
-    return render(request, "books/book_form.html", context)
+    return _render_book_form_safe(
+        request, context, is_post=is_post, save_error_recorded=save_error_recorded
+    )
 
 
 @login_required
@@ -480,10 +660,33 @@ def book_delete(request, ma_sach: str):
     detail_url = reverse("books:detail", kwargs={"ma_sach": book.ma_sach})
     is_blocked = False
     if request.method == "POST":
+        expected_token = request.POST.get("confirm_token", "").strip()
         try:
-            delete_book(book, user=request.user)
+            delete_book(book, user=request.user, expected_token=expected_token)
         except Sach.DoesNotExist:
             return _render_book_not_found(request, ma_sach, manage_list_url)
+        except BookDeleteStaleError as exc:
+            messages.error(request, str(exc))
+            try:
+                refreshed_book = get_books_base_queryset().filter(pk=ma_sach).first()
+                if refreshed_book is None:
+                    return _render_book_not_found(request, ma_sach, manage_list_url)
+                book = refreshed_book
+                is_blocked = bool(get_delete_blockers(book))
+            except DatabaseError:
+                return render(
+                    request,
+                    "books/book_delete.html",
+                    {
+                        "book": None,
+                        "confirm_token": "",
+                        "is_blocked": False,
+                        "blocked_messages": [],
+                        "detail_url": manage_list_url,
+                        "load_error": "",
+                        "load_error_messages": [],
+                    },
+                )
         except BookDeleteBlockedError:
             is_blocked = True
             messages.error(request, DELETE_BLOCKED_MESSAGE)
@@ -501,6 +704,7 @@ def book_delete(request, ma_sach: str):
                 "books/book_delete.html",
                 {
                     "book": None,
+                    "confirm_token": "",
                     "is_blocked": False,
                     "blocked_messages": [],
                     "detail_url": detail_url,
@@ -511,6 +715,7 @@ def book_delete(request, ma_sach: str):
 
     context = {
         "book": build_book_display(book),
+        "confirm_token": compute_book_delete_token(book),
         "is_blocked": is_blocked,
         "blocked_messages": (
             _error_messages_list(DELETE_BLOCKED_MESSAGE)

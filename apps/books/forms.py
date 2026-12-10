@@ -160,26 +160,61 @@ class StrictIntegerField(forms.IntegerField):
             raise forms.ValidationError(self.error_messages["invalid"], code="invalid")
         if isinstance(value, int):
             digits_text = str(abs(value))
-            parsed = value
-        else:
-            text = str(value).strip()
-            if not text:
-                return None
-            if not STRICT_INT_PATTERN.fullmatch(text):
+            if (
+                self.max_digits is not None
+                and value > 0
+                and len(digits_text) > self.max_digits
+            ):
                 raise forms.ValidationError(
-                    self.error_messages["invalid"], code="invalid"
+                    self.error_messages["max_digits"], code="max_digits"
                 )
-            digits_text = text.lstrip("-")
-            parsed = int(text)
+            return value
+
+        text = str(value).strip()
+        if not text:
+            return None
+        if not STRICT_INT_PATTERN.fullmatch(text):
+            raise forms.ValidationError(
+                self.error_messages["invalid"], code="invalid"
+            )
+        is_negative = text.startswith("-")
+        digits_text = text[1:] if is_negative else text
+        stripped = digits_text.lstrip("0")
+        if not stripped:
+            return 0
         if (
             self.max_digits is not None
-            and parsed > 0
+            and not is_negative
             and len(digits_text) > self.max_digits
         ):
             raise forms.ValidationError(
                 self.error_messages["max_digits"], code="max_digits"
             )
-        return parsed
+        if (
+            not is_negative
+            and isinstance(self.max_value, int)
+            and self.max_value >= 0
+            and len(stripped) > len(str(self.max_value))
+        ):
+            raise forms.ValidationError(
+                self.error_messages["max_value"],
+                code="max_value",
+                params={"limit_value": self.max_value},
+            )
+        if is_negative and isinstance(self.min_value, int):
+            if self.min_value >= 0 or len(stripped) > len(str(abs(self.min_value))):
+                raise forms.ValidationError(
+                    self.error_messages["min_value"],
+                    code="min_value",
+                    params={"limit_value": self.min_value},
+                )
+        try:
+            parsed = int(stripped)
+        except ValueError as exc:
+            raise forms.ValidationError(
+                self.error_messages["invalid"], code="invalid"
+            ) from exc
+        return -parsed if is_negative else parsed
 
 
 class CatalogChoiceIterator(ModelChoiceIterator):
@@ -189,10 +224,16 @@ class CatalogChoiceIterator(ModelChoiceIterator):
         if self.field.empty_label is not None:
             yield ("", self.field.empty_label)
         allowed_inactive = self.field.allowed_inactive_pks
-        queryset = self.queryset
-        if not queryset._prefetch_related_lookups:
-            queryset = queryset.iterator()
-        for obj in queryset:
+        if self.field.prefetched_objects is not None:
+            objects = self.field.prefetched_objects
+        else:
+            queryset = self.queryset
+            objects = (
+                queryset
+                if queryset._prefetch_related_lookups
+                else queryset.iterator()
+            )
+        for obj in objects:
             if (
                 obj.trang_thai_su_dung == TrangThaiSuDung.DANG_SU_DUNG
                 or obj.pk in allowed_inactive
@@ -205,6 +246,7 @@ class _CatalogChoiceMixin:
 
     def __init__(self, *args, **kwargs):
         self.allowed_inactive_pks: set[str] = set()
+        self.prefetched_objects: list | None = None
         super().__init__(*args, **kwargs)
 
     def label_from_instance(self, obj) -> str:
@@ -350,6 +392,7 @@ class BookForm(forms.Form):
         instance: Sach | None = None,
         existing_author_pks: Collection[str] = (),
         existing_category_pks: Collection[str] = (),
+        catalog: dict[str, list] | None = None,
         **kwargs,
     ):
         self.instance = instance
@@ -377,6 +420,9 @@ class BookForm(forms.Form):
         self.fields["the_loai"].queryset = TheLoai.objects.order_by(
             "ten_the_loai", "ma_the_loai"
         )
+        if catalog is not None:
+            for field_name in ("nha_xuat_ban", "tac_gia", "the_loai"):
+                self.fields[field_name].prefetched_objects = catalog[field_name]
         self.fields["nam_xuat_ban"].widget.attrs["max"] = str(
             timezone.localdate().year
         )

@@ -1,7 +1,10 @@
 """Business rules and atomic write operations for CN07 book management."""
 
 from collections.abc import Collection, Iterable
+import hashlib
+import json
 import re
+import secrets
 
 from django.db import IntegrityError, transaction
 from django.db.models import Value
@@ -50,6 +53,10 @@ DELETE_SUCCESS_MESSAGE = "Xóa sách thành công"
 DELETE_BLOCKED_MESSAGE = (
     "Không thể xóa sách vì sách đang có tồn kho hoặc dữ liệu nghiệp vụ liên quan."
 )
+DELETE_STALE_MESSAGE = (
+    "Thông tin sách đã thay đổi hoặc không còn khớp với trang xác nhận. "
+    "Vui lòng kiểm tra lại trước khi xóa."
+)
 SAVE_ERROR_MESSAGE = "Thao tác không thành công. Vui lòng thử lại."
 DUPLICATE_ISBN_MESSAGE = "ISBN đã tồn tại trong hệ thống."
 
@@ -81,6 +88,10 @@ class BookDeleteBlockedError(BookServiceError):
     def __init__(self, blockers: list[str], message: str = DELETE_BLOCKED_MESSAGE):
         super().__init__(message)
         self.blockers = blockers
+
+
+class BookDeleteStaleError(BookServiceError):
+    """Raised when a delete confirmation no longer matches the stored book."""
 
 
 def can_manage_books(user_roles: set[str]) -> bool:
@@ -403,11 +414,31 @@ def discontinue_book(book: Sach, *, reason: str, user) -> Sach:
         return current_book
 
 
+def compute_book_delete_token(book: Sach) -> str:
+    """Return a deterministic fingerprint binding a delete confirmation to a book."""
+    payload = json.dumps(
+        {
+            "ma_sach": book.ma_sach,
+            "isbn": book.isbn,
+            "ten_sach": book.ten_sach,
+            "nam_xuat_ban": book.nam_xuat_ban,
+            "gia_ban_hien_hanh": book.gia_ban_hien_hanh,
+            "trang_thai_kinh_doanh": book.trang_thai_kinh_doanh,
+            "mo_ta": book.mo_ta or "",
+            "ma_nha_xuat_ban": book.nha_xuat_ban_id,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def get_delete_blockers(book: Sach) -> list[str]:
     """Return labels of related records preventing ``book`` from being deleted.
 
     Inspects ``Sach._meta.related_objects`` generically so future referencing
-    tables (such as ``ton_kho``, invoice lines, and import receipt lines) block
+    tables (foreign keys, one-to-one links such as ``ton_kho``, and reverse
+    many-to-many relations including auto-created through tables) block
     deletion automatically, while ignoring ``Sach``'s own author and category
     link tables (``SachTacGia``, ``SachTheLoai``).
 
@@ -416,25 +447,44 @@ def get_delete_blockers(book: Sach) -> list[str]:
     references can still be deleted.
     """
     blockers: list[str] = []
+    direct_relations = []
+    m2m_relations = []
     for relation in Sach._meta.related_objects:
-        # Reverse many-to-many relations are already represented by the FK
-        # relation on their through model.
         if relation.many_to_many:
-            continue
+            m2m_relations.append(relation)
+        else:
+            direct_relations.append(relation)
+
+    checked_fk_models = set(ALLOWED_DELETE_THROUGH_MODELS)
+    for relation in direct_relations:
         related_model = relation.related_model
         if related_model in ALLOWED_DELETE_THROUGH_MODELS:
             continue
+        checked_fk_models.add(related_model)
         if related_model._base_manager.filter(**{relation.field.name: book}).exists():
             label = str(
                 related_model._meta.verbose_name_plural
                 or related_model._meta.db_table
             )
             blockers.append(label)
+
+    for relation in m2m_relations:
+        through = getattr(relation, "through", None)
+        if through is not None and through in checked_fk_models:
+            continue
+        related_model = relation.related_model
+        if related_model._base_manager.filter(**{relation.field.name: book}).exists():
+            label = str(
+                related_model._meta.verbose_name_plural
+                or related_model._meta.db_table
+            )
+            blockers.append(label)
+
     return blockers
 
 
-def delete_book(book: Sach, *, user) -> None:
-    """Delete an unreferenced book and write an audit snapshot atomically."""
+def delete_book(book: Sach, *, user, expected_token: str) -> None:
+    """Delete an unreferenced book matching ``expected_token`` and log atomically."""
     with transaction.atomic():
         current_book = (
             Sach.objects.select_for_update()
@@ -444,6 +494,11 @@ def delete_book(book: Sach, *, user) -> None:
         )
         if current_book is None:
             raise Sach.DoesNotExist(f"Không tìm thấy sách {book.pk}.")
+
+        if not expected_token or not secrets.compare_digest(
+            compute_book_delete_token(current_book), expected_token
+        ):
+            raise BookDeleteStaleError(DELETE_STALE_MESSAGE)
 
         blockers = get_delete_blockers(current_book)
         if blockers:
