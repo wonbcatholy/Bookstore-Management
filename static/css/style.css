@@ -805,6 +805,14 @@ code {
     min-height: 84px;
 }
 
+.form-control-wrap input:disabled,
+.form-control-wrap select:disabled,
+.form-control-wrap textarea:disabled {
+    background-color: var(--color-surface-muted);
+    color: var(--color-text-muted);
+    cursor: not-allowed;
+}
+
 .form-control-wrap input:focus,
 .form-control-wrap select:focus,
 .form-control-wrap textarea:focus {
@@ -1170,6 +1178,13 @@ code {
 
 .book-table__center {
     text-align: center;
+}
+
+.book-table__actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
 }
 
 .book-detail-card {

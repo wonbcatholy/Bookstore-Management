@@ -104,6 +104,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Quản lý sách",
                 srs="CN-07",
                 roles=frozenset({ADMIN, INVENTORY}),
+                url_name="books:manage_list",
             ),
             MenuItem(
                 slug="catalog",
@@ -212,19 +213,23 @@ def build_navigation_menu(user_roles: set[str], current_path: str = "") -> list[
     Sections containing no visible items are omitted.
     """
     visible_sections: list[dict] = []
+    max_active_len = 0
     for section in MENU_SECTIONS:
         visible_items = []
         for item in section.items:
             if not item.is_allowed(user_roles):
                 continue
             url = item.get_url()
+            matches = _is_path_active(url, current_path)
+            if matches and len(url) > max_active_len:
+                max_active_len = len(url)
             visible_items.append(
                 {
                     "slug": item.slug,
                     "label": item.label,
                     "srs": item.srs,
                     "url": url,
-                    "is_active": _is_path_active(url, current_path),
+                    "is_active": matches,
                     "is_placeholder": item.url_name is None,
                 }
             )
@@ -235,4 +240,10 @@ def build_navigation_menu(user_roles: set[str], current_path: str = "") -> list[
                     "items": visible_items,
                 }
             )
+    if max_active_len:
+        for section in visible_sections:
+            for item in section["items"]:
+                item["is_active"] = (
+                    item["is_active"] and len(item["url"]) == max_active_len
+                )
     return visible_sections

@@ -1,0 +1,468 @@
+"""Business rules and atomic write operations for CN07 book management."""
+
+from collections.abc import Collection, Iterable
+import re
+
+from django.db import IntegrityError, transaction
+from django.db.models import Value
+from django.db.models.deletion import ProtectedError
+from django.db.models.functions import Replace, Upper
+from django.utils import timezone
+
+from apps.accounts.roles import ADMIN, INVENTORY
+from apps.books.models import (
+    NhaXuatBan,
+    Sach,
+    SachTacGia,
+    SachTheLoai,
+    TacGia,
+    TheLoai,
+    TrangThaiKinhDoanh,
+    TrangThaiSuDung,
+)
+from apps.books.search import is_discontinued
+from apps.common.models import record_audit_log
+
+MANAGE_ROLES: frozenset[str] = frozenset({ADMIN, INVENTORY})
+DELETE_ROLES: frozenset[str] = frozenset({ADMIN})
+
+BOOK_CODE_PATTERN = re.compile(r"^S([0-9]{6})$")
+ISBN10_PATTERN = re.compile(r"^[0-9]{9}[0-9X]$")
+ISBN13_PATTERN = re.compile(r"^[0-9]{13}$")
+
+MAX_CODE_GENERATION_ATTEMPTS = 10
+MAX_BOOK_PRICE = 9_223_372_036_854_775_807
+MAX_TITLE_LENGTH = 255
+MAX_REASON_LENGTH = 255
+MAX_YEAR_DIGITS = 4
+
+AUDIT_OBJECT_BOOK = "Sach"
+AUDIT_ACTION_DISCONTINUE = "NGUNG_KINH_DOANH"
+AUDIT_ACTION_DELETE = "XOA"
+
+ALLOWED_DELETE_THROUGH_MODELS = frozenset({SachTacGia, SachTheLoai})
+
+CREATE_SUCCESS_MESSAGE = "Thêm sách thành công"
+UPDATE_SUCCESS_MESSAGE = "Cập nhật sách thành công"
+DISCONTINUE_SUCCESS_MESSAGE = "Ngừng kinh doanh sách thành công"
+ALREADY_DISCONTINUED_MESSAGE = "Sách đã ngừng kinh doanh"
+DELETE_SUCCESS_MESSAGE = "Xóa sách thành công"
+DELETE_BLOCKED_MESSAGE = (
+    "Không thể xóa sách vì sách đang có tồn kho hoặc dữ liệu nghiệp vụ liên quan."
+)
+SAVE_ERROR_MESSAGE = "Thao tác không thành công. Vui lòng thử lại."
+DUPLICATE_ISBN_MESSAGE = "ISBN đã tồn tại trong hệ thống."
+
+
+class BookServiceError(Exception):
+    """Base domain exception raised by book management operations."""
+
+
+class DuplicateISBNError(BookServiceError):
+    """Raised when saving a book conflicts with another book's normalized ISBN."""
+
+
+class InactiveCatalogError(BookServiceError):
+    """Raised when newly linking an author, category, or publisher that is inactive."""
+
+    def __init__(self, field_name: str, items: list, message: str):
+        super().__init__(message)
+        self.field_name = field_name
+        self.items = items
+
+
+class BookAlreadyDiscontinuedError(BookServiceError):
+    """Raised when attempting to discontinue a book that is already discontinued."""
+
+
+class BookDeleteBlockedError(BookServiceError):
+    """Raised when deleting a book that still has blocking related records."""
+
+    def __init__(self, blockers: list[str], message: str = DELETE_BLOCKED_MESSAGE):
+        super().__init__(message)
+        self.blockers = blockers
+
+
+def can_manage_books(user_roles: set[str]) -> bool:
+    """Return True when ``user_roles`` grants CN07 book management access."""
+    return bool(user_roles & MANAGE_ROLES)
+
+
+def can_delete_books(user_roles: set[str]) -> bool:
+    """Return True when ``user_roles`` grants book deletion access (Admin only)."""
+    return bool(user_roles & DELETE_ROLES)
+
+
+def normalize_isbn(value: str) -> str:
+    """Strip hyphens and whitespace from an ISBN string and uppercase ``X``."""
+    return re.sub(r"[-\s]+", "", value).upper()
+
+
+def is_valid_isbn10(normalized: str) -> bool:
+    """Validate a normalized 10-character ISBN using modulo-11 weighting."""
+    if not ISBN10_PATTERN.fullmatch(normalized):
+        return False
+    total = sum(
+        (10 - index) * (10 if char == "X" else int(char))
+        for index, char in enumerate(normalized)
+    )
+    return total % 11 == 0
+
+
+def is_valid_isbn13(normalized: str) -> bool:
+    """Validate a normalized 13-digit ISBN using alternating 1/3 weights."""
+    if not ISBN13_PATTERN.fullmatch(normalized):
+        return False
+    total = sum(
+        int(char) * (1 if index % 2 == 0 else 3)
+        for index, char in enumerate(normalized)
+    )
+    return total % 10 == 0
+
+
+def is_valid_isbn(value: str) -> bool:
+    """Return True when ``value`` normalizes to a valid ISBN-10 or ISBN-13."""
+    normalized = normalize_isbn(value)
+    return is_valid_isbn10(normalized) or is_valid_isbn13(normalized)
+
+
+def is_isbn_duplicate(
+    normalized_isbn: str,
+    *,
+    exclude_ma_sach: str | None = None,
+) -> bool:
+    """Return True when another ``Sach`` shares the same normalized ISBN."""
+    queryset = Sach.objects.annotate(
+        normalized_isbn=Upper(
+            Replace(Replace("isbn", Value("-"), Value("")), Value(" "), Value(""))
+        )
+    ).filter(normalized_isbn=normalized_isbn)
+    if exclude_ma_sach is not None:
+        queryset = queryset.exclude(pk=exclude_ma_sach)
+    return queryset.exists()
+
+
+def find_inactive_items(
+    items: Iterable,
+    *,
+    allowed_pks: Collection[str] = (),
+) -> list:
+    """Return inactive catalog objects whose primary key is not in ``allowed_pks``."""
+    allowed = set(allowed_pks)
+    return [
+        item
+        for item in items
+        if item.trang_thai_su_dung != TrangThaiSuDung.DANG_SU_DUNG
+        and item.pk not in allowed
+    ]
+
+
+def format_inactive_catalog_error(noun: str, items: Iterable) -> str:
+    """Build a consistent Vietnamese AF-04 validation error referencing inactive items."""
+    names = ", ".join(str(item) for item in items)
+    return f"Không thể chọn {noun} ({names}) vì danh mục đã ngừng sử dụng."
+
+
+def _ensure_catalog_links_allowed(
+    *,
+    nha_xuat_ban: NhaXuatBan,
+    authors: Collection[TacGia],
+    categories: Collection[TheLoai],
+    allowed_publisher_pks: Collection[str] = (),
+    allowed_author_pks: Collection[str] = (),
+    allowed_category_pks: Collection[str] = (),
+) -> None:
+    inactive_publishers = find_inactive_items(
+        [nha_xuat_ban], allowed_pks=allowed_publisher_pks
+    )
+    if inactive_publishers:
+        raise InactiveCatalogError(
+            "nha_xuat_ban",
+            inactive_publishers,
+            format_inactive_catalog_error("nhà xuất bản", inactive_publishers),
+        )
+
+    inactive_authors = find_inactive_items(authors, allowed_pks=allowed_author_pks)
+    if inactive_authors:
+        raise InactiveCatalogError(
+            "tac_gia",
+            inactive_authors,
+            format_inactive_catalog_error("tác giả", inactive_authors),
+        )
+
+    inactive_categories = find_inactive_items(
+        categories, allowed_pks=allowed_category_pks
+    )
+    if inactive_categories:
+        raise InactiveCatalogError(
+            "the_loai",
+            inactive_categories,
+            format_inactive_catalog_error("thể loại", inactive_categories),
+        )
+
+
+def generate_next_book_code() -> str:
+    """Generate the next sequential ``S`` + 6-digit book code without collisions.
+
+    Only existing codes strictly matching ``^S[0-9]{6}$`` advance the sequence
+    (non-conforming codes such as seed ``S01`` are ignored).
+    """
+    existing_codes = set(
+        Sach.objects.filter(ma_sach__startswith="S").values_list("ma_sach", flat=True)
+    )
+    max_number = 0
+    for code in existing_codes:
+        match = BOOK_CODE_PATTERN.fullmatch(code)
+        if match:
+            number = int(match.group(1))
+            if number > max_number:
+                max_number = number
+
+    next_number = max_number + 1
+    candidate = f"S{next_number:06d}"
+    while candidate in existing_codes:
+        next_number += 1
+        candidate = f"S{next_number:06d}"
+    return candidate
+
+
+def _is_book_code_collision(ma_sach: str, exc: IntegrityError) -> bool:
+    detail = str(exc)
+    return (
+        Sach.objects.filter(pk=ma_sach).exists()
+        or "ma_sach" in detail
+        or "sach_pkey" in detail
+    )
+
+
+def create_book(
+    *,
+    ten_sach: str,
+    isbn: str,
+    nam_xuat_ban: int,
+    gia_ban_hien_hanh: int,
+    mo_ta: str,
+    nha_xuat_ban: NhaXuatBan,
+    authors: Collection[TacGia],
+    categories: Collection[TheLoai],
+) -> Sach:
+    """Create a new active book and its author/category links atomically."""
+    normalized_isbn = normalize_isbn(isbn)
+    _ensure_catalog_links_allowed(
+        nha_xuat_ban=nha_xuat_ban,
+        authors=authors,
+        categories=categories,
+    )
+
+    for attempt in range(MAX_CODE_GENERATION_ATTEMPTS):
+        ma_sach = generate_next_book_code()
+        try:
+            with transaction.atomic():
+                book = Sach(
+                    ma_sach=ma_sach,
+                    ten_sach=ten_sach,
+                    isbn=normalized_isbn,
+                    nam_xuat_ban=nam_xuat_ban,
+                    gia_ban_hien_hanh=gia_ban_hien_hanh,
+                    mo_ta=mo_ta,
+                    nha_xuat_ban=nha_xuat_ban,
+                    trang_thai_kinh_doanh=TrangThaiKinhDoanh.DANG_KINH_DOANH,
+                )
+                book.save(force_insert=True)
+                book.tac_gia.set(authors)
+                book.the_loai.set(categories)
+                return book
+        except IntegrityError as exc:
+            if is_isbn_duplicate(normalized_isbn):
+                raise DuplicateISBNError(DUPLICATE_ISBN_MESSAGE) from exc
+            if attempt + 1 < MAX_CODE_GENERATION_ATTEMPTS and _is_book_code_collision(
+                ma_sach, exc
+            ):
+                continue
+            raise
+
+    raise IntegrityError("Không thể sinh mã sách duy nhất sau nhiều lần thử.")
+
+
+def update_book(
+    book: Sach,
+    *,
+    ten_sach: str,
+    isbn: str,
+    nam_xuat_ban: int,
+    gia_ban_hien_hanh: int | None,
+    mo_ta: str,
+    nha_xuat_ban: NhaXuatBan,
+    authors: Collection[TacGia],
+    categories: Collection[TheLoai],
+) -> Sach:
+    """Update book details and links atomically, locking price when discontinued."""
+    normalized_isbn = normalize_isbn(isbn)
+    try:
+        with transaction.atomic():
+            current_book = (
+                Sach.objects.select_for_update().filter(pk=book.pk).first()
+            )
+            if current_book is None:
+                raise Sach.DoesNotExist(f"Không tìm thấy sách {book.pk}.")
+
+            existing_author_pks = set(
+                SachTacGia.objects.filter(sach_id=current_book.pk).values_list(
+                    "tac_gia_id", flat=True
+                )
+            )
+            existing_category_pks = set(
+                SachTheLoai.objects.filter(sach_id=current_book.pk).values_list(
+                    "the_loai_id", flat=True
+                )
+            )
+            _ensure_catalog_links_allowed(
+                nha_xuat_ban=nha_xuat_ban,
+                authors=authors,
+                categories=categories,
+                allowed_publisher_pks=(current_book.nha_xuat_ban_id,),
+                allowed_author_pks=existing_author_pks,
+                allowed_category_pks=existing_category_pks,
+            )
+
+            current_book.ten_sach = ten_sach
+            current_book.isbn = normalized_isbn
+            current_book.nam_xuat_ban = nam_xuat_ban
+            current_book.mo_ta = mo_ta
+            current_book.nha_xuat_ban = nha_xuat_ban
+            update_fields = [
+                "ten_sach",
+                "isbn",
+                "nam_xuat_ban",
+                "mo_ta",
+                "nha_xuat_ban",
+            ]
+            if not is_discontinued(current_book) and gia_ban_hien_hanh is not None:
+                current_book.gia_ban_hien_hanh = gia_ban_hien_hanh
+                update_fields.append("gia_ban_hien_hanh")
+
+            current_book.save(update_fields=update_fields)
+            current_book.tac_gia.set(authors)
+            current_book.the_loai.set(categories)
+            return current_book
+    except IntegrityError as exc:
+        if is_isbn_duplicate(normalized_isbn, exclude_ma_sach=book.pk):
+            raise DuplicateISBNError(DUPLICATE_ISBN_MESSAGE) from exc
+        raise
+
+
+def build_book_snapshot(book: Sach) -> dict:
+    """Return a JSON-serializable snapshot of a book for audit logging."""
+    return {
+        "ma_sach": book.ma_sach,
+        "isbn": book.isbn,
+        "ten_sach": book.ten_sach,
+        "nam_xuat_ban": book.nam_xuat_ban,
+        "gia_ban_hien_hanh": book.gia_ban_hien_hanh,
+        "trang_thai_kinh_doanh": book.trang_thai_kinh_doanh,
+        "mo_ta": book.mo_ta or "",
+        "ma_nha_xuat_ban": book.nha_xuat_ban_id,
+        "ten_nha_xuat_ban": book.nha_xuat_ban.ten_nha_xuat_ban,
+        "tac_gia": list(
+            book.tac_gia.order_by("ma_tac_gia").values_list("ma_tac_gia", flat=True)
+        ),
+        "the_loai": list(
+            book.the_loai.order_by("ma_the_loai").values_list("ma_the_loai", flat=True)
+        ),
+    }
+
+
+def discontinue_book(book: Sach, *, reason: str, user) -> Sach:
+    """Mark an active book as discontinued and record an audit log atomically."""
+    clean_reason = reason.strip()
+    if not clean_reason or len(clean_reason) > MAX_REASON_LENGTH:
+        raise ValueError("Lý do ngừng kinh doanh không hợp lệ.")
+
+    with transaction.atomic():
+        current_book = Sach.objects.select_for_update().filter(pk=book.pk).first()
+        if current_book is None:
+            raise Sach.DoesNotExist(f"Không tìm thấy sách {book.pk}.")
+        if is_discontinued(current_book):
+            raise BookAlreadyDiscontinuedError(ALREADY_DISCONTINUED_MESSAGE)
+
+        previous_status = current_book.trang_thai_kinh_doanh
+        current_book.trang_thai_kinh_doanh = TrangThaiKinhDoanh.NGUNG_KINH_DOANH
+        current_book.save(update_fields=["trang_thai_kinh_doanh"])
+        record_audit_log(
+            loai_doi_tuong=AUDIT_OBJECT_BOOK,
+            ma_doi_tuong=current_book.ma_sach,
+            hanh_dong=AUDIT_ACTION_DISCONTINUE,
+            ly_do=clean_reason,
+            du_lieu_truoc={"trang_thai_kinh_doanh": previous_status},
+            du_lieu_sau={
+                "trang_thai_kinh_doanh": TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+            },
+            tai_khoan=user,
+            thoi_diem=timezone.now(),
+        )
+        return current_book
+
+
+def get_delete_blockers(book: Sach) -> list[str]:
+    """Return labels of related records preventing ``book`` from being deleted.
+
+    Inspects ``Sach._meta.related_objects`` generically so future referencing
+    tables (such as ``ton_kho``, invoice lines, and import receipt lines) block
+    deletion automatically, while ignoring ``Sach``'s own author and category
+    link tables (``SachTacGia``, ``SachTheLoai``).
+
+    Note: once the inventory module is merged, a ``ton_kho`` row with quantity
+    0 may need special handling here so zero-stock books with no other business
+    references can still be deleted.
+    """
+    blockers: list[str] = []
+    for relation in Sach._meta.related_objects:
+        # Reverse many-to-many relations are already represented by the FK
+        # relation on their through model.
+        if relation.many_to_many:
+            continue
+        related_model = relation.related_model
+        if related_model in ALLOWED_DELETE_THROUGH_MODELS:
+            continue
+        if related_model._base_manager.filter(**{relation.field.name: book}).exists():
+            label = str(
+                related_model._meta.verbose_name_plural
+                or related_model._meta.db_table
+            )
+            blockers.append(label)
+    return blockers
+
+
+def delete_book(book: Sach, *, user) -> None:
+    """Delete an unreferenced book and write an audit snapshot atomically."""
+    with transaction.atomic():
+        current_book = (
+            Sach.objects.select_for_update()
+            .select_related("nha_xuat_ban")
+            .filter(pk=book.pk)
+            .first()
+        )
+        if current_book is None:
+            raise Sach.DoesNotExist(f"Không tìm thấy sách {book.pk}.")
+
+        blockers = get_delete_blockers(current_book)
+        if blockers:
+            raise BookDeleteBlockedError(blockers)
+
+        snapshot = build_book_snapshot(current_book)
+        ma_sach = current_book.ma_sach
+        try:
+            current_book.delete()
+        except (ProtectedError, IntegrityError) as exc:
+            raise BookDeleteBlockedError([]) from exc
+
+        record_audit_log(
+            loai_doi_tuong=AUDIT_OBJECT_BOOK,
+            ma_doi_tuong=ma_sach,
+            hanh_dong=AUDIT_ACTION_DELETE,
+            ly_do=None,
+            du_lieu_truoc=snapshot,
+            du_lieu_sau=None,
+            tai_khoan=user,
+            thoi_diem=timezone.now(),
+        )
