@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Khách hàng thân thiết | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Khách hàng thân thiết{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Điểm tích lũy chỉ thay đổi qua giao dịch hợp lệ, không chỉnh sửa trực tiếp (CN-13).</p>
+{% endblock %}
+
+{% block content %}
+    <section class="card customer-search" aria-labelledby="loyalty-search-title">
+        <h2 id="loyalty-search-title" class="sr-only">Tìm kiếm khách hàng</h2>
+        <form method="get" class="customer-search__form" role="search">
+            {% include "components/form_field.html" with field=search_form.q extra_class="customer-search__keyword" only %}
+            {% include "components/form_field.html" with field=search_form.trang_thai extra_class="customer-search__status" only %}
+            <div class="customer-search__actions">
+                {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                {% if is_filtered %}
+                    {% url 'customers:loyalty' as loyalty_url %}
+                    {% include "components/button.html" with label="Xóa bộ lọc" href=loyalty_url variant="secondary" only %}
+                {% endif %}
+            </div>
+        </form>
+    </section>
+
+    <section aria-labelledby="loyalty-results-title">
+        <h2 id="loyalty-results-title" class="customer-results__summary">
+            {% if is_filtered %}Tìm thấy {{ page_obj.paginator.count }} khách hàng phù hợp{% else %}Tổng số {{ page_obj.paginator.count }} khách hàng{% endif %} &middot; sắp xếp theo điểm giảm dần
+        </h2>
+        <div class="table-responsive" tabindex="0">
+            <table class="data-table data-table--striped">
+                <thead>
+                    <tr>
+                        <th scope="col">Mã KH</th>
+                        <th scope="col">Họ tên</th>
+                        <th scope="col">Số điện thoại</th>
+                        <th scope="col">Trạng thái</th>
+                        <th scope="col" class="data-table__number">Điểm hiện tại</th>
+                        <th scope="col"><span class="sr-only">Thao tác</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for customer in customers %}
+                        <tr>
+                            <td><a href="{% url 'customers:detail' customer.ma_khach_hang %}">{{ customer.ma_khach_hang }}</a></td>
+                            <td>{{ customer.ho_ten }}</td>
+                            <td>{{ customer.so_dien_thoai }}</td>
+                            <td>{% include "customers/_status_badge.html" with customer=customer only %}</td>
+                            <td class="data-table__number">{{ customer.diem_hien_tai }}</td>
+                            <td class="data-table__actions">
+                                <a class="btn btn--link btn--sm" href="{% url 'customers:points' customer.ma_khach_hang %}">Lịch sử điểm</a>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="6" class="data-table__empty">
+                                {% if is_filtered %}Không tìm thấy khách hàng phù hợp. Vui lòng thay đổi điều kiện tìm kiếm.{% else %}Chưa có hồ sơ khách hàng nào.{% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% include "components/pagination.html" with page_obj=page_obj query_string=query_string label="Phân trang khách hàng thân thiết" only %}
+    </section>
+{% endblock %}

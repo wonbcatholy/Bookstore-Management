@@ -3,7 +3,7 @@
 
 {% block title %}Khách hàng | Quản lý Nhà sách{% endblock %}
 
-{% block extra_css %}<link rel="stylesheet" href="{% static 'css/customers.css' %}">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
 
 {% block page_title %}Khách hàng{% endblock %}
 
@@ -73,16 +73,6 @@
             </table>
         </div>
 
-        {% if page_obj.has_other_pages %}
-            <nav class="pagination" aria-label="Phân trang danh sách khách hàng">
-                {% if page_obj.has_previous %}
-                    <a class="btn btn--secondary btn--sm" href="?{% if query_string %}{{ query_string }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">Trang trước</a>
-                {% endif %}
-                <span class="pagination__info">Trang {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
-                {% if page_obj.has_next %}
-                    <a class="btn btn--secondary btn--sm" href="?{% if query_string %}{{ query_string }}&amp;{% endif %}page={{ page_obj.next_page_number }}">Trang sau</a>
-                {% endif %}
-            </nav>
-        {% endif %}
+        {% include "components/pagination.html" with page_obj=page_obj query_string=query_string label="Phân trang danh sách khách hàng" only %}
     </section>
 {% endblock %}

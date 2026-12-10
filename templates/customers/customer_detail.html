@@ -3,7 +3,7 @@
 
 {% block title %}{{ customer.ma_khach_hang }} - {{ customer.ho_ten }} | Quản lý Nhà sách{% endblock %}
 
-{% block extra_css %}<link rel="stylesheet" href="{% static 'css/customers.css' %}">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
 
 {% block page_title %}{{ customer.ho_ten }}{% endblock %}
 
@@ -20,7 +20,7 @@
 
 {% block content %}
     <section class="card" aria-labelledby="customer-info-title">
-        <h2 id="customer-info-title" class="customer-detail__title">Thông tin khách hàng</h2>
+        <h2 id="customer-info-title" class="section-title">Thông tin khách hàng</h2>
         <dl class="customer-detail">
             <div class="customer-detail__row">
                 <dt>Mã khách hàng</dt>
@@ -48,10 +48,65 @@
                     <dd>{{ customer.ly_do_ngung_hoat_dong }}</dd>
                 </div>
             {% endif %}
-            <div class="customer-detail__row">
-                <dt>Điểm tích lũy</dt>
-                <dd>{{ customer.diem_hien_tai }} điểm</dd>
-            </div>
         </dl>
     </section>
+
+    <section class="card" aria-labelledby="customer-points-title">
+        <h2 id="customer-points-title" class="section-title">Điểm tích lũy: {{ customer.diem_hien_tai }} điểm</h2>
+        {% if recent_points %}
+            <div class="table-responsive" tabindex="0">
+                <table class="data-table data-table--compact">
+                    <thead>
+                        <tr>
+                            <th scope="col">Thời điểm</th>
+                            <th scope="col">Loại</th>
+                            <th scope="col" class="data-table__number">Thay đổi</th>
+                            <th scope="col">Nguồn</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for entry in recent_points %}
+                            <tr>
+                                <td>{{ entry.thoi_diem|date:"d/m/Y H:i" }}</td>
+                                <td>{{ entry.get_loai_phat_sinh_display }}</td>
+                                <td class="data-table__number {% if entry.so_diem_thay_doi > 0 %}points-positive{% else %}points-negative{% endif %}">{% if entry.so_diem_thay_doi > 0 %}+{% endif %}{{ entry.so_diem_thay_doi }}</td>
+                                <td>{{ entry.get_nguon_phat_sinh_display }} {{ entry.ma_nguon_phat_sinh }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="confirm-card__text">Chưa có lịch sử điểm.</p>
+        {% endif %}
+        <div class="card-actions">
+            {% url 'customers:points' customer.ma_khach_hang as points_url %}
+            {% include "components/button.html" with label="Xem toàn bộ lịch sử điểm" href=points_url variant="link" only %}
+        </div>
+    </section>
+
+    {% if is_admin %}
+        <section class="card" aria-labelledby="customer-history-title">
+            <h2 id="customer-history-title" class="section-title">Lịch sử mua hàng</h2>
+            <p class="confirm-card__text">Không có lịch sử mua hàng để hiển thị. Hóa đơn của khách hàng sẽ được liệt kê tại đây khi phân hệ hóa đơn (CN-14) hoàn thành.</p>
+        </section>
+
+        <section class="card" aria-labelledby="customer-admin-title">
+            <h2 id="customer-admin-title" class="section-title">Quản lý trạng thái hồ sơ</h2>
+            <div class="card-actions">
+                {% if customer.dang_hoat_dong %}
+                    {% url 'customers:deactivate' customer.ma_khach_hang as deactivate_url %}
+                    {% include "components/button.html" with label="Ngừng hoạt động" href=deactivate_url variant="secondary" only %}
+                {% else %}
+                    <form method="post" action="{% url 'customers:reactivate' customer.ma_khach_hang %}"
+                          onsubmit="return confirm('Kích hoạt lại hồ sơ {{ customer.ma_khach_hang }}?');">
+                        {% csrf_token %}
+                        {% include "components/button.html" with label="Kích hoạt lại" type="submit" variant="primary" only %}
+                    </form>
+                {% endif %}
+                {% url 'customers:delete' customer.ma_khach_hang as delete_url %}
+                {% include "components/button.html" with label="Xóa hồ sơ" href=delete_url variant="danger" only %}
+            </div>
+        </section>
+    {% endif %}
 {% endblock %}

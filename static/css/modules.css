@@ -1,4 +1,4 @@
-/* Customer module (CN12) – builds on tokens defined in style.css */
+/* Shared styles for business modules (customers CN12–CN13, inventory CN11) – builds on tokens in style.css */
 
 .customer-search {
     margin-bottom: var(--space-4);
@@ -63,7 +63,7 @@
     max-width: 640px;
 }
 
-.customer-detail__title {
+.section-title {
     margin: 0 0 var(--space-4);
     font-size: var(--text-lg);
 }
@@ -97,4 +97,44 @@
         grid-template-columns: 1fr;
         gap: var(--space-1);
     }
+}
+
+.data-table__number {
+    text-align: right;
+}
+
+.card + .card {
+    margin-top: var(--space-4);
+}
+
+.points-positive {
+    color: var(--color-success);
+    font-weight: 600;
+}
+
+.points-negative {
+    color: var(--color-danger);
+    font-weight: 600;
+}
+
+.confirm-card {
+    max-width: 640px;
+}
+
+.confirm-card__text {
+    margin: 0 0 var(--space-4);
+    font-size: var(--text-sm);
+    color: var(--color-text-secondary);
+}
+
+.card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+}
+
+.card-actions form {
+    margin: 0;
 }

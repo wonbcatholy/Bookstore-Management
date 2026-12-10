@@ -1,0 +1,22 @@
+{% comment %}
+Reusable "previous / page x of y / next" pagination for list pages.
+
+Usage:
+    {% include "components/pagination.html" with page_obj=page_obj query_string=query_string label="Phân trang danh sách" only %}
+
+Parameters:
+    - page_obj (required): Django Page object.
+    - query_string (optional): URL-encoded filters without `page`, kept on every link.
+    - label (optional): aria-label of the <nav>.
+{% endcomment %}
+{% if page_obj.has_other_pages %}
+    <nav class="pagination" aria-label="{{ label|default:'Phân trang' }}">
+        {% if page_obj.has_previous %}
+            <a class="btn btn--secondary btn--sm" href="?{% if query_string %}{{ query_string }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">Trang trước</a>
+        {% endif %}
+        <span class="pagination__info">Trang {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span>
+        {% if page_obj.has_next %}
+            <a class="btn btn--secondary btn--sm" href="?{% if query_string %}{{ query_string }}&amp;{% endif %}page={{ page_obj.next_page_number }}">Trang sau</a>
+        {% endif %}
+    </nav>
+{% endif %}
