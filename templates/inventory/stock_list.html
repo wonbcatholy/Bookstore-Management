@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Tồn kho | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Tồn kho{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Số lượng tồn chỉ được cập nhật qua nhập sách, thanh toán và hoàn trả (CN-11).</p>
+{% endblock %}
+
+{% block content %}
+    <section class="card customer-search" aria-labelledby="stock-search-title">
+        <h2 id="stock-search-title" class="sr-only">Tra cứu tồn kho</h2>
+        <form method="get" class="customer-search__form" role="search">
+            {% include "components/form_field.html" with field=search_form.q extra_class="customer-search__keyword" only %}
+            {% include "components/form_field.html" with field=search_form.trang_thai_kinh_doanh extra_class="customer-search__status" only %}
+            {% include "components/form_field.html" with field=search_form.tinh_trang_ton extra_class="customer-search__status" only %}
+            <div class="customer-search__actions">
+                {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                {% if is_filtered %}
+                    {% url 'inventory:stock' as stock_url %}
+                    {% include "components/button.html" with label="Xóa bộ lọc" href=stock_url variant="secondary" only %}
+                {% endif %}
+            </div>
+        </form>
+    </section>
+
+    <section aria-labelledby="stock-results-title">
+        <h2 id="stock-results-title" class="customer-results__summary">
+            {% if is_filtered %}Tìm thấy {{ page_obj.paginator.count }} đầu sách phù hợp{% else %}Tổng số {{ page_obj.paginator.count }} đầu sách{% endif %}
+        </h2>
+
+        <div class="table-responsive" tabindex="0">
+            <table class="data-table data-table--striped">
+                <thead>
+                    <tr>
+                        <th scope="col">Mã sách</th>
+                        <th scope="col">Tên sách</th>
+                        <th scope="col">ISBN</th>
+                        <th scope="col">Trạng thái kinh doanh</th>
+                        <th scope="col" class="data-table__number">Số lượng tồn</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for book in books %}
+                        <tr>
+                            <td>{{ book.ma_sach }}</td>
+                            <td>{{ book.ten_sach }}</td>
+                            <td>{{ book.isbn }}</td>
+                            <td>{{ book.get_trang_thai_kinh_doanh_display }}</td>
+                            <td class="data-table__number">
+                                {% if book.ton_kho %}
+                                    {% if book.ton_kho.so_luong_ton == 0 %}
+                                        <span class="badge badge--muted">Hết hàng</span>
+                                    {% else %}
+                                        {{ book.ton_kho.so_luong_ton }}
+                                    {% endif %}
+                                {% else %}
+                                    <span class="badge badge--muted" title="Chưa có bản ghi tồn kho">Chưa xác định</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="5" class="data-table__empty">
+                                {% if is_filtered %}Không tìm thấy sách phù hợp. Vui lòng thay đổi điều kiện tra cứu.{% else %}Chưa có đầu sách nào.{% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        {% include "components/pagination.html" with page_obj=page_obj query_string=query_string label="Phân trang danh sách tồn kho" only %}
+    </section>
+{% endblock %}

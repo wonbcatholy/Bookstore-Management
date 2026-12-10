@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Xem trước hóa đơn{% endblock %}
+{% block page_title %}Xem trước hóa đơn{% endblock %}
+{% block page_actions %}<a class="btn btn--secondary" href="{% url 'sales:pos' %}">Quay lại giỏ</a>{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/pos.css' %}">{% endblock %}
+{% block content %}
+    <section class="card card-section" aria-labelledby="preview-details-title">
+        <h2 id="preview-details-title">Chi tiết hóa đơn</h2>
+        <div class="pos-selection">
+            <span>Khách hàng</span>
+            <strong>{{ cart.customer|default:"Khách lẻ" }}</strong>
+        </div>
+        <p class="pos-meta">Hóa đơn chưa được lưu.</p>
+        <form method="post">
+            {% csrf_token %}
+            <div class="table-responsive" tabindex="0">
+                <table class="data-table data-table--striped">
+                    <thead><tr><th scope="col">Sách</th><th scope="col">Số lượng</th><th scope="col">Đơn giá</th><th scope="col">Thành tiền</th></tr></thead>
+                    <tbody>
+                        {% for row in rows %}
+                            <tr>
+                                <th scope="row">{{ row.line.book_title }}</th>
+                                <td>{{ row.line.quantity }}</td>
+                                <td>
+                                    {% if row.current != row.line.unit_price %}
+                                        <label for="price-{{ row.line.pk }}">Giá đã thay đổi</label>
+                                        <select id="price-{{ row.line.pk }}" name="price_{{ row.line.pk }}">
+                                            <option value="old">Giữ giá cũ · {{ row.line.unit_price }} ₫</option>
+                                            <option value="{{ row.current }}" {% if row.price == row.current %}selected{% endif %}>Dùng giá mới · {{ row.current }} ₫</option>
+                                        </select>
+                                    {% else %}{{ row.price }} ₫{% endif %}
+                                </td>
+                                <td>{{ row.subtotal }} ₫</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="form-action-row pos-actions">
+                <p class="pos-total"><span>Tạm tính</span> <strong>{{ total }} ₫</strong></p>
+                {% if has_price_changes %}<button type="submit" class="btn btn--primary">Tính lại theo giá đã chọn</button>{% endif %}
+            </div>
+        </form>
+    </section>
+{% endblock %}
