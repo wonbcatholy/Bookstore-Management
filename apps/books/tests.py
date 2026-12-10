@@ -13,8 +13,11 @@ from django.utils import timezone
 
 from apps.accounts.roles import ADMIN, INVENTORY, SALES
 from apps.books import views as book_views
+from apps.books.forms import BookForm, CatalogChoiceIterator
 from apps.books.search import format_vnd, normalize_search_text
 from apps.books.services import (
+    MAX_BOOK_PRICE,
+    compute_book_delete_token,
     create_book,
     generate_next_book_code,
     get_delete_blockers,
@@ -904,6 +907,88 @@ class BookManagementServiceTests(TestCase):
         ):
             self.assertEqual(get_delete_blockers(book), ["tồn kho"])
 
+    def test_get_delete_blockers_checks_reverse_m2m_relations_without_duplicates(self):
+        book = Sach.objects.create(
+            ma_sach="S000011",
+            isbn="0306406152",
+            ten_sach="Sách kiểm tra M2M",
+            nam_xuat_ban=2024,
+            gia_ban_hien_hanh=95000,
+            nha_xuat_ban=self.publisher,
+        )
+
+        class AutoThrough:
+            pass
+
+        class ExplicitThrough:
+            _base_manager = SimpleNamespace(
+                filter=lambda **kwargs: SimpleNamespace(exists=lambda: kwargs.get("sach") == book)
+            )
+            _meta = SimpleNamespace(
+                verbose_name_plural="chi tiết khuyến mãi",
+                db_table="chi_tiet_khuyen_mai",
+            )
+
+        class PromotionAuto:
+            _base_manager = SimpleNamespace(
+                filter=lambda **kwargs: SimpleNamespace(exists=lambda: kwargs.get("books") == book)
+            )
+            _meta = SimpleNamespace(
+                verbose_name_plural="chương trình khuyến mãi",
+                db_table="khuyen_mai",
+            )
+
+        class PromotionExplicit:
+            _base_manager = SimpleNamespace(
+                filter=lambda **kwargs: SimpleNamespace(exists=lambda: kwargs.get("books") == book)
+            )
+            _meta = SimpleNamespace(
+                verbose_name_plural="khuyến mãi tường minh",
+                db_table="khuyen_mai_tuong_minh",
+            )
+
+        class OwnLinkModel:
+            _base_manager = SimpleNamespace(
+                filter=lambda **kwargs: SimpleNamespace(exists=lambda: True)
+            )
+            _meta = SimpleNamespace(verbose_name_plural="tác giả", db_table="tac_gia")
+
+        auto_m2m_rel = SimpleNamespace(
+            many_to_many=True,
+            through=AutoThrough,
+            related_model=PromotionAuto,
+            field=SimpleNamespace(name="books"),
+        )
+        explicit_fk_rel = SimpleNamespace(
+            many_to_many=False,
+            related_model=ExplicitThrough,
+            field=SimpleNamespace(name="sach"),
+        )
+        explicit_m2m_rel = SimpleNamespace(
+            many_to_many=True,
+            through=ExplicitThrough,
+            related_model=PromotionExplicit,
+            field=SimpleNamespace(name="books"),
+        )
+        own_m2m_rel = SimpleNamespace(
+            many_to_many=True,
+            through=SachTacGia,
+            related_model=OwnLinkModel,
+            field=SimpleNamespace(name="danh_sach_sach"),
+        )
+        original_relations = Sach._meta.related_objects
+        with patch.dict(
+            Sach._meta.__dict__,
+            {
+                "related_objects": original_relations
+                + (auto_m2m_rel, explicit_fk_rel, explicit_m2m_rel, own_m2m_rel)
+            },
+        ):
+            self.assertEqual(
+                get_delete_blockers(book),
+                ["chi tiết khuyến mãi", "chương trình khuyến mãi"],
+            )
+
 
 class BookManagementViewTests(TestCase):
     @classmethod
@@ -1459,9 +1544,14 @@ class BookManagementViewTests(TestCase):
     def test_delete_book_allowed_for_admin_and_superuser_with_audit_snapshot(self):
         self.client.force_login(self.admin_user)
         delete_url = reverse("books:delete", kwargs={"ma_sach": self.book_active.pk})
-        self.assertEqual(self.client.get(delete_url).status_code, 200)
+        get_res = self.client.get(delete_url)
+        self.assertEqual(get_res.status_code, 200)
+        token = get_res.context["confirm_token"]
+        self.assertContains(
+            get_res, f'<input type="hidden" name="confirm_token" value="{token}">'
+        )
 
-        res = self.client.post(delete_url, follow=True)
+        res = self.client.post(delete_url, {"confirm_token": token}, follow=True)
         self.assertRedirects(res, reverse("books:manage_list"))
         self.assertContains(res, "Xóa sách thành công")
         self.assertFalse(Sach.objects.filter(pk=self.book_active.pk).exists())
@@ -1482,15 +1572,61 @@ class BookManagementViewTests(TestCase):
         # Superuser without explicit group also has Admin delete access.
         self.client.force_login(self.super_user)
         slash_delete = reverse("books:delete", kwargs={"ma_sach": self.book_stopped.pk})
-        super_res = self.client.post(slash_delete)
+        slash_token = compute_book_delete_token(self.book_stopped)
+        super_res = self.client.post(slash_delete, {"confirm_token": slash_token})
         self.assertRedirects(
             super_res, reverse("books:manage_list"), fetch_redirect_response=False
         )
         self.assertFalse(Sach.objects.filter(pk=self.book_stopped.pk).exists())
 
+    def test_stale_delete_confirmation_cannot_delete_reused_book_code(self):
+        self.client.force_login(self.admin_user)
+        book_a = create_book(
+            ten_sach="Sách A sắp xóa",
+            isbn="978-0-306-40615-7",
+            nam_xuat_ban=2023,
+            gia_ban_hien_hanh=90000,
+            mo_ta="",
+            nha_xuat_ban=self.nxb_active,
+            authors=[self.tg_active],
+            categories=[self.tl_active],
+        )
+        delete_url = reverse("books:delete", kwargs={"ma_sach": book_a.ma_sach})
+        stale_token = self.client.get(delete_url).context["confirm_token"]
+
+        # First admin deletes book A.
+        first_res = self.client.post(delete_url, {"confirm_token": stale_token})
+        self.assertEqual(first_res.status_code, 302)
+
+        # A new book B is created and reuses book A's ma_sach.
+        book_b = create_book(
+            ten_sach="Sách B mã tái sử dụng",
+            isbn="0-306-40615-2",
+            nam_xuat_ban=2024,
+            gia_ban_hien_hanh=150000,
+            mo_ta="",
+            nha_xuat_ban=self.nxb_active_2,
+            authors=[self.tg_active_2],
+            categories=[self.tl_active_2],
+        )
+        self.assertEqual(book_b.ma_sach, book_a.ma_sach)
+
+        # Second admin submits the stale confirmation form (or omits the token).
+        for payload in ({"confirm_token": stale_token}, {}):
+            with self.subTest(payload=payload):
+                stale_res = self.client.post(delete_url, payload)
+                self.assertEqual(stale_res.status_code, 200)
+                self.assertContains(stale_res, "Thông tin sách đã thay đổi")
+                self.assertTrue(Sach.objects.filter(pk=book_b.pk, isbn=book_b.isbn).exists())
+
+        delete_logs = list(NhatKyThaoTac.objects.filter(hanh_dong="XOA"))
+        self.assertEqual(len(delete_logs), 1)
+        self.assertEqual(json.loads(delete_logs[0].du_lieu_truoc)["isbn"], book_a.isbn)
+
     def test_delete_book_blocked_by_related_records_and_db_constraints(self):
         self.client.force_login(self.admin_user)
         delete_url = reverse("books:delete", kwargs={"ma_sach": self.book_active.pk})
+        token = compute_book_delete_token(self.book_active)
 
         with patch("apps.books.views.get_delete_blockers", return_value=["tồn kho"]):
             get_res = self.client.get(delete_url)
@@ -1498,7 +1634,7 @@ class BookManagementViewTests(TestCase):
             self.assertContains(get_res, "Không thể xóa sách")
 
         with patch("apps.books.services.get_delete_blockers", return_value=["tồn kho"]):
-            post_res = self.client.post(delete_url)
+            post_res = self.client.post(delete_url, {"confirm_token": token})
             self.assertEqual(post_res.status_code, 200)
             self.assertContains(post_res, "Không thể xóa sách")
 
@@ -1508,7 +1644,7 @@ class BookManagementViewTests(TestCase):
         ):
             with self.subTest(exc=type(exc).__name__):
                 with patch.object(Sach, "delete", side_effect=exc):
-                    res = self.client.post(delete_url)
+                    res = self.client.post(delete_url, {"confirm_token": token})
                     self.assertEqual(res.status_code, 200)
                     self.assertContains(res, "Không thể xóa sách")
 
@@ -1572,11 +1708,12 @@ class BookManagementViewTests(TestCase):
         self.assertEqual(NhatKyThaoTac.objects.count(), 0)
 
         del_url = reverse("books:delete", kwargs={"ma_sach": self.book_active.pk})
+        del_token = compute_book_delete_token(self.book_active)
         with patch(
             "apps.books.services.record_audit_log",
             side_effect=DatabaseError("audit fail"),
         ):
-            del_res = self.client.post(del_url)
+            del_res = self.client.post(del_url, {"confirm_token": del_token})
         self.assertEqual(del_res.status_code, 200)
         self.assertContains(del_res, "Thao tác không thành công. Vui lòng thử lại.")
         self.assertNotContains(del_res, "Xóa sách thành công")
@@ -1629,4 +1766,128 @@ class BookManagementViewTests(TestCase):
             self.assertContains(res_stopped, edit_stopped)
             self.assertNotContains(res_stopped, disc_stopped)
             self.assertContains(res_stopped, del_stopped)
+
+    def test_catalog_database_error_during_create_and_update_get_or_post_returns_200(self):
+        self.client.force_login(self.admin_user)
+        create_url = reverse("books:create")
+        edit_url = reverse("books:update", kwargs={"ma_sach": self.book_active.pk})
+        initial_count = Sach.objects.count()
+        create_payload = self._valid_payload()
+        edit_payload = self._valid_payload(
+            ten_sach="Không được lưu", isbn=self.book_active.isbn
+        )
+
+        with patch.object(TacGia.objects, "order_by", side_effect=DatabaseError("down")):
+            for url, method, payload, expected_msg in (
+                (create_url, "get", None, "Không thể tải dữ liệu sách. Vui lòng thử lại."),
+                (create_url, "post", create_payload, "Thao tác không thành công. Vui lòng thử lại."),
+                (edit_url, "get", None, "Không thể tải dữ liệu sách. Vui lòng thử lại."),
+                (edit_url, "post", edit_payload, "Thao tác không thành công. Vui lòng thử lại."),
+            ):
+                with self.subTest(phase="load", url=url, method=method):
+                    res = (
+                        self.client.get(url)
+                        if method == "get"
+                        else self.client.post(url, payload)
+                    )
+                    self.assertEqual(res.status_code, 200)
+                    self.assertContains(res, expected_msg)
+
+        with (
+            patch.object(BookForm, "is_valid", side_effect=DatabaseError("validate fail")),
+            patch.object(CatalogChoiceIterator, "__iter__", side_effect=DatabaseError("render fail")),
+        ):
+            for url, payload in ((create_url, create_payload), (edit_url, edit_payload)):
+                with self.subTest(phase="validate_and_render", url=url):
+                    res = self.client.post(url, payload)
+                    self.assertEqual(res.status_code, 200)
+                    self.assertContains(
+                        res, "Thao tác không thành công. Vui lòng thử lại.", count=1
+                    )
+
+        self.assertEqual(Sach.objects.count(), initial_count)
+        self.book_active.refresh_from_db()
+        self.assertEqual(self.book_active.ten_sach, "Mắt biếc")
+
+    def test_management_list_pagination_preserves_filters_and_handles_bad_pages(self):
+        page_size = book_views.MANAGE_LIST_PAGE_SIZE
+        extra_total = page_size + 5
+        Sach.objects.bulk_create(
+            [
+                Sach(
+                    ma_sach=f"PG-{idx:03d}",
+                    isbn=f"9786045000{idx:03d}",
+                    ten_sach=f"Sách phân trang {idx:03d}",
+                    nam_xuat_ban=2024,
+                    gia_ban_hien_hanh=100000,
+                    nha_xuat_ban=self.nxb_active,
+                )
+                for idx in range(extra_total)
+            ]
+        )
+        self.client.force_login(self.admin_user)
+        manage_url = reverse("books:manage_list")
+
+        page1 = self.client.get(manage_url)
+        self.assertEqual(page1.status_code, 200)
+        self.assertEqual(len(page1.context["book_rows"]), page_size)
+        self.assertEqual(page1.context["result_count"], extra_total + 2)
+        self.assertContains(page1, "?page=2")
+
+        page2 = self.client.get(manage_url, {"page": "2"})
+        self.assertEqual(page2.status_code, 200)
+        self.assertEqual(len(page2.context["book_rows"]), 7)
+        codes_p1 = {row["ma_sach"] for row in page1.context["book_rows"]}
+        codes_p2 = {row["ma_sach"] for row in page2.context["book_rows"]}
+        self.assertTrue(codes_p1.isdisjoint(codes_p2))
+        self.assertEqual(len(codes_p1 | codes_p2), extra_total + 2)
+
+        filtered_p1 = self.client.get(
+            manage_url, {"q": "phan trang", "gia_tu": "90000", "ket_hop": "AND"}
+        )
+        self.assertEqual(filtered_p1.status_code, 200)
+        self.assertEqual(len(filtered_p1.context["book_rows"]), page_size)
+        self.assertEqual(filtered_p1.context["result_count"], extra_total)
+        next_url = filtered_p1.context["next_page_url"]
+        self.assertIn("q=phan+trang", next_url)
+        self.assertIn("gia_tu=90000", next_url)
+        self.assertIn("ket_hop=AND", next_url)
+        self.assertIn("page=2", next_url)
+
+        filtered_p2 = self.client.get(next_url)
+        self.assertEqual(filtered_p2.status_code, 200)
+        self.assertEqual(len(filtered_p2.context["book_rows"]), 5)
+
+        for raw_page, expected_page in (
+            ("abc", 1),
+            ("0", 1),
+            ("-3", 1),
+            ("999", 2),
+            ("9" * 5000, 1),
+        ):
+            with self.subTest(raw_page=raw_page[:10]):
+                res = self.client.get(manage_url, {"page": raw_page})
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(res.context["page_obj"].number, expected_page)
+
+    def test_oversized_integer_price_and_year_return_field_errors(self):
+        self.client.force_login(self.admin_user)
+        initial_count = Sach.objects.count()
+        cases = (
+            ("gia_ban_hien_hanh", "9" * 5000),
+            ("gia_ban_hien_hanh", "-" + "9" * 5000),
+            ("gia_ban_hien_hanh", "0" * 5000),
+            ("gia_ban_hien_hanh", str(MAX_BOOK_PRICE + 1)),
+            ("nam_xuat_ban", "9" * 5000),
+            ("nam_xuat_ban", "-" + "9" * 5000),
+            ("nam_xuat_ban", "0" * 5000),
+        )
+        for field, value in cases:
+            with self.subTest(field=field, length=len(value), prefix=value[:2]):
+                res = self.client.post(
+                    reverse("books:create"), self._valid_payload(**{field: value})
+                )
+                self.assertEqual(res.status_code, 200)
+                self.assertIn(field, res.context["form"].errors)
+        self.assertEqual(Sach.objects.count(), initial_count)
 
