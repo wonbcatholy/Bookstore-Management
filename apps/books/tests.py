@@ -19,6 +19,7 @@ from apps.books.search import format_vnd, normalize_search_text
 from apps.books.services import (
     MAX_BOOK_PRICE,
     compute_book_delete_token,
+    compute_book_identity_token,
     create_book,
     generate_next_book_code,
     get_delete_blockers,
@@ -1376,6 +1377,7 @@ class BookManagementViewTests(TestCase):
         self.assertNotContains(edit_get, self.tl_inactive_other.ten_the_loai)
         self.assertNotContains(edit_get, self.nxb_inactive_other.ten_nha_xuat_ban)
 
+        stopped_token = edit_get.context["form"]["book_token"].value()
         for field, value in (
             ("tac_gia", [self.tg_inactive_linked.pk, self.tg_inactive_other.pk]),
             ("the_loai", [self.tl_inactive_linked.pk, self.tl_inactive_other.pk]),
@@ -1383,6 +1385,7 @@ class BookManagementViewTests(TestCase):
         ):
             with self.subTest(mode="update_new_inactive", field=field):
                 payload = self._valid_payload(
+                    book_token=stopped_token,
                     isbn=self.book_stopped.isbn,
                     tac_gia=[self.tg_inactive_linked.pk],
                     the_loai=[self.tl_inactive_linked.pk],
@@ -1397,6 +1400,7 @@ class BookManagementViewTests(TestCase):
         keep_res = self.client.post(
             edit_url,
             self._valid_payload(
+                book_token=stopped_token,
                 ten_sach="Giữ danh mục cũ",
                 isbn=self.book_stopped.isbn,
                 tac_gia=[self.tg_inactive_linked.pk, self.tg_active.pk],
@@ -1417,10 +1421,11 @@ class BookManagementViewTests(TestCase):
     def test_update_active_book_and_duplicate_isbn_check(self):
         self.client.force_login(self.inv_user)
         edit_url = reverse("books:update", kwargs={"ma_sach": self.book_active.pk})
+        active_token = compute_book_identity_token(self.book_active.pk)
 
         dup_res = self.client.post(
             edit_url,
-            self._valid_payload(isbn="978-0-262-03384-8"),
+            self._valid_payload(book_token=active_token, isbn="978-0-262-03384-8"),
         )
         self.assertEqual(dup_res.status_code, 200)
         self.assertIn("isbn", dup_res.context["form"].errors)
@@ -1428,6 +1433,7 @@ class BookManagementViewTests(TestCase):
         ok_res = self.client.post(
             edit_url,
             self._valid_payload(
+                book_token=active_token,
                 ma_sach="HACKED",
                 ten_sach="Mắt biếc (Tái bản)",
                 isbn="978-0-14-044913-6",
@@ -1463,6 +1469,7 @@ class BookManagementViewTests(TestCase):
         post_res = self.client.post(
             edit_url,
             {
+                "book_token": get_res.context["form"]["book_token"].value(),
                 "ten_sach": "Sách ngừng bán (đã sửa mô tả)",
                 "isbn": self.book_stopped.isbn,
                 "nam_xuat_ban": "2021",
@@ -1491,10 +1498,13 @@ class BookManagementViewTests(TestCase):
         get_res = self.client.get(url)
         self.assertEqual(get_res.status_code, 200)
         self.assertTemplateUsed(get_res, "books/book_discontinue.html")
+        disc_token = get_res.context["form"]["book_token"].value()
 
         for bad_reason in ("", "    ", "x" * 256):
             with self.subTest(bad_reason=len(bad_reason)):
-                bad_res = self.client.post(url, {"ly_do": bad_reason})
+                bad_res = self.client.post(
+                    url, {"book_token": disc_token, "ly_do": bad_reason}
+                )
                 self.assertEqual(bad_res.status_code, 200)
                 self.assertIn("ly_do", bad_res.context["form"].errors)
 
@@ -1505,7 +1515,9 @@ class BookManagementViewTests(TestCase):
         )
         self.assertEqual(NhatKyThaoTac.objects.count(), 0)
 
-        ok_res = self.client.post(url, {"ly_do": "  Ngừng tái bản  "}, follow=True)
+        ok_res = self.client.post(
+            url, {"book_token": disc_token, "ly_do": "  Ngừng tái bản  "}, follow=True
+        )
         self.assertRedirects(ok_res, detail_url)
         self.book_active.refresh_from_db()
         self.assertEqual(
@@ -1536,7 +1548,7 @@ class BookManagementViewTests(TestCase):
         for method in ("get", "post"):
             with self.subTest(repeat_method=method):
                 repeat_res = getattr(self.client, method)(
-                    url, {"ly_do": "Lần hai"}, follow=True
+                    url, {"book_token": disc_token, "ly_do": "Lần hai"}, follow=True
                 )
                 self.assertRedirects(repeat_res, detail_url)
                 self.assertContains(repeat_res, "Sách đã ngừng kinh doanh")
@@ -1677,10 +1689,12 @@ class BookManagementViewTests(TestCase):
         self.assertEqual(Sach.objects.count(), before_count)
 
         edit_url = reverse("books:update", kwargs={"ma_sach": self.book_active.pk})
+        active_token = compute_book_identity_token(self.book_active.pk)
         with patch.object(m2m_manager_cls, "set", side_effect=DatabaseError("fail")):
             edit_res = self.client.post(
                 edit_url,
                 self._valid_payload(
+                    book_token=active_token,
                     ten_sach="Tên không được lưu",
                     isbn=self.book_active.isbn,
                     gia_ban_hien_hanh="500000",
@@ -1698,7 +1712,9 @@ class BookManagementViewTests(TestCase):
             "apps.books.services.record_audit_log",
             side_effect=DatabaseError("audit fail"),
         ):
-            disc_res = self.client.post(disc_url, {"ly_do": "Lỗi ghi log"})
+            disc_res = self.client.post(
+                disc_url, {"book_token": active_token, "ly_do": "Lỗi ghi log"}
+            )
         self.assertEqual(disc_res.status_code, 200)
         self.assertContains(disc_res, "Thao tác không thành công. Vui lòng thử lại.")
         self.book_active.refresh_from_db()
@@ -1775,7 +1791,9 @@ class BookManagementViewTests(TestCase):
         initial_count = Sach.objects.count()
         create_payload = self._valid_payload()
         edit_payload = self._valid_payload(
-            ten_sach="Không được lưu", isbn=self.book_active.isbn
+            book_token=compute_book_identity_token(self.book_active.pk),
+            ten_sach="Không được lưu",
+            isbn=self.book_active.isbn,
         )
 
         with patch.object(TacGia.objects, "order_by", side_effect=DatabaseError("down")):
@@ -2080,6 +2098,7 @@ class BookManagementViewTests(TestCase):
         edit_res = self.client.post(
             edit_url,
             self._valid_payload(
+                book_token=compute_book_identity_token(self.book_active.pk),
                 isbn=self.book_active.isbn,
                 tac_gia=[self.tg_active_2.pk, "", self.tg_active.pk],
                 the_loai=["", self.tl_active_2.pk, self.tl_active.pk, ""],
@@ -2129,6 +2148,7 @@ class BookManagementViewTests(TestCase):
         self.assertEqual(Sach.objects.count(), initial_count)
 
         edit_url = reverse("books:update", kwargs={"ma_sach": self.book_active.pk})
+        active_token = compute_book_identity_token(self.book_active.pk)
         for field_name, values, expected_prefix in (
             (
                 "tac_gia",
@@ -2145,6 +2165,7 @@ class BookManagementViewTests(TestCase):
                 res = self.client.post(
                     edit_url,
                     self._valid_payload(
+                        book_token=active_token,
                         isbn=self.book_active.isbn,
                         **{field_name: values},
                     ),
@@ -2159,5 +2180,165 @@ class BookManagementViewTests(TestCase):
         self.assertEqual(
             list(self.book_active.the_loai.values_list("pk", flat=True)),
             [self.tl_active.pk],
+        )
+
+    def test_malformed_and_non_ascii_tokens_return_stale_message_without_500(self):
+        self.client.force_login(self.admin_user)
+        delete_url = reverse("books:delete", kwargs={"ma_sach": self.book_active.pk})
+        edit_url = reverse("books:update", kwargs={"ma_sach": self.book_active.pk})
+        disc_url = reverse("books:discontinue", kwargs={"ma_sach": self.book_active.pk})
+
+        for bad_token in ("é", "tiếng Việt", "x" * 512, ""):
+            with self.subTest(action="delete", token_len=len(bad_token)):
+                res = self.client.post(delete_url, {"confirm_token": bad_token})
+                self.assertEqual(res.status_code, 200)
+                self.assertContains(res, "Thông tin sách đã thay đổi")
+            with self.subTest(action="update", token_len=len(bad_token)):
+                res = self.client.post(
+                    edit_url,
+                    self._valid_payload(
+                        book_token=bad_token,
+                        ten_sach="Không đổi",
+                        isbn=self.book_active.isbn,
+                    ),
+                )
+                self.assertEqual(res.status_code, 200)
+                self.assertContains(res, "Sách đã bị xóa hoặc được thay thế")
+            with self.subTest(action="discontinue", token_len=len(bad_token)):
+                res = self.client.post(
+                    disc_url, {"book_token": bad_token, "ly_do": "Không hợp lệ"}
+                )
+                self.assertEqual(res.status_code, 200)
+                self.assertContains(res, "Sách đã bị xóa hoặc được thay thế")
+
+        self.book_active.refresh_from_db()
+        self.assertEqual(self.book_active.ten_sach, "Mắt biếc")
+        self.assertEqual(
+            self.book_active.trang_thai_kinh_doanh,
+            TrangThaiKinhDoanh.DANG_KINH_DOANH,
+        )
+        self.assertEqual(NhatKyThaoTac.objects.count(), 0)
+
+    def test_stale_edit_and_discontinue_rejected_after_code_reuse_for_audited_and_orm_delete(
+        self,
+    ):
+        self.client.force_login(self.admin_user)
+
+        for via_view in (True, False):
+            with self.subTest(via_view=via_view):
+                book_a = create_book(
+                    ten_sach="Sách A gốc",
+                    isbn="978-0-306-40615-7",
+                    nam_xuat_ban=2023,
+                    gia_ban_hien_hanh=90000,
+                    mo_ta="",
+                    nha_xuat_ban=self.nxb_active,
+                    authors=[self.tg_active],
+                    categories=[self.tl_active],
+                )
+                code_a = book_a.ma_sach
+                edit_url = reverse("books:update", kwargs={"ma_sach": code_a})
+                disc_url = reverse("books:discontinue", kwargs={"ma_sach": code_a})
+                stale_edit_token = self.client.get(edit_url).context["form"][
+                    "book_token"
+                ].value()
+                stale_disc_token = self.client.get(disc_url).context["form"][
+                    "book_token"
+                ].value()
+
+                if via_view:
+                    del_url = reverse("books:delete", kwargs={"ma_sach": code_a})
+                    del_token = self.client.get(del_url).context["confirm_token"]
+                    self.assertEqual(
+                        self.client.post(del_url, {"confirm_token": del_token}).status_code,
+                        302,
+                    )
+                else:
+                    book_a.delete()
+
+                book_b = create_book(
+                    ten_sach="Sách B mới",
+                    isbn="0-306-40615-2",
+                    nam_xuat_ban=2024,
+                    gia_ban_hien_hanh=160000,
+                    mo_ta="Giữ nguyên.",
+                    nha_xuat_ban=self.nxb_active_2,
+                    authors=[self.tg_active_2],
+                    categories=[self.tl_active_2],
+                )
+                self.assertEqual(book_b.ma_sach, code_a)
+
+                stale_edit_res = self.client.post(
+                    edit_url,
+                    self._valid_payload(
+                        book_token=stale_edit_token,
+                        ten_sach="Ghi đè nhầm sách B",
+                        isbn=book_b.isbn,
+                        gia_ban_hien_hanh="50000",
+                    ),
+                )
+                self.assertEqual(stale_edit_res.status_code, 200)
+                self.assertContains(stale_edit_res, "Sách đã bị xóa hoặc được thay thế")
+
+                stale_disc_res = self.client.post(
+                    disc_url,
+                    {"book_token": stale_disc_token, "ly_do": "Ngừng nhầm sách B"},
+                )
+                self.assertEqual(stale_disc_res.status_code, 200)
+                self.assertContains(stale_disc_res, "Sách đã bị xóa hoặc được thay thế")
+
+                book_b.refresh_from_db()
+                self.assertEqual(book_b.ten_sach, "Sách B mới")
+                self.assertEqual(book_b.gia_ban_hien_hanh, 160000)
+                self.assertEqual(
+                    book_b.trang_thai_kinh_doanh,
+                    TrangThaiKinhDoanh.DANG_KINH_DOANH,
+                )
+                self.assertEqual(
+                    NhatKyThaoTac.objects.filter(hanh_dong="NGUNG_KINH_DOANH").count(),
+                    0,
+                )
+                book_b.delete()
+
+    def test_concurrent_field_edit_on_same_book_does_not_block_open_edit_or_discontinue(
+        self,
+    ):
+        self.client.force_login(self.admin_user)
+        edit_url = reverse("books:update", kwargs={"ma_sach": self.book_active.pk})
+        disc_url = reverse("books:discontinue", kwargs={"ma_sach": self.book_active.pk})
+
+        edit_token = self.client.get(edit_url).context["form"]["book_token"].value()
+        disc_token = self.client.get(disc_url).context["form"]["book_token"].value()
+
+        # Another session updates the same book's fields, including ISBN.
+        self.book_active.ten_sach = "Tên sửa xen giữa"
+        self.book_active.isbn = "9780306406157"
+        self.book_active.gia_ban_hien_hanh = 125000
+        self.book_active.save()
+
+        edit_res = self.client.post(
+            edit_url,
+            self._valid_payload(
+                book_token=edit_token,
+                ten_sach="Tên cập nhật hợp lệ sau đó",
+                isbn="0-306-40615-2",
+                gia_ban_hien_hanh="140000",
+            ),
+        )
+        self.assertEqual(edit_res.status_code, 302)
+        self.book_active.refresh_from_db()
+        self.assertEqual(self.book_active.ten_sach, "Tên cập nhật hợp lệ sau đó")
+        self.assertEqual(self.book_active.isbn, "0306406152")
+        self.assertEqual(self.book_active.gia_ban_hien_hanh, 140000)
+
+        disc_res = self.client.post(
+            disc_url,
+            {"book_token": disc_token, "ly_do": "Ngừng kinh doanh hợp lệ"},
+        )
+        self.assertEqual(disc_res.status_code, 302)
+        self.book_active.refresh_from_db()
+        self.assertEqual(
+            self.book_active.trang_thai_kinh_doanh,
+            TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
         )
 
