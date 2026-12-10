@@ -1,4 +1,4 @@
-"""Tests cho phân hệ khách hàng (CN12): model, phân quyền, tìm kiếm, thêm, sửa."""
+"""Tests phân hệ khách hàng (CN12) và điểm thân thiết (CN13)."""
 
 from io import StringIO
 
@@ -12,8 +12,15 @@ from django.urls import reverse
 
 from apps.accounts.roles import ADMIN, INVENTORY, SALES
 
+from . import services
 from .forms import KhachHangForm
-from .models import KhachHang, TrangThaiKhachHang
+from .models import (
+    KhachHang,
+    LichSuDiem,
+    LoaiPhatSinhDiem,
+    NguonPhatSinhDiem,
+    TrangThaiKhachHang,
+)
 
 User = get_user_model()
 
@@ -229,3 +236,252 @@ class KhachHangViewTests(TestCase):
         self.assertEqual(customers["url"], reverse("customers:list"))
         self.assertTrue(customers["is_active"])
         self.assertFalse(customers["is_placeholder"])
+
+
+class DiemServiceTests(TestCase):
+    """CN13: ghi nhận điểm nguyên tử, chống trùng, theo trạng thái khách hàng."""
+
+    def setUp(self):
+        self.kh = KhachHang.objects.create(ho_ten="Khách điểm", so_dien_thoai="0905000001")
+
+    def _diem(self):
+        self.kh.refresh_from_db()
+        return self.kh.diem_hien_tai
+
+    def test_tinh_diem_rounds_down_and_caps(self):
+        self.assertEqual(services.tinh_diem(259_000, 10_000), 25)
+        self.assertEqual(services.tinh_diem(9_999, 10_000), 0)
+        self.assertEqual(services.tinh_diem(1_000_000, 10_000, toi_da_moi_don=50), 50)
+        with self.assertRaises(services.DiemKhongHopLeError):
+            services.tinh_diem(100_000, 0)
+
+    def test_cong_diem_ban_hang_records_history(self):
+        ket_qua = services.cong_diem_ban_hang(
+            ma_khach_hang=self.kh.pk, ma_hoa_don="HD01", gia_tri_thanh_toan=250_000, so_tien_moi_diem=10_000
+        )
+        self.assertTrue(ket_qua.da_ghi_moi)
+        ls = ket_qua.lich_su
+        self.assertEqual((ls.diem_truoc, ls.so_diem_thay_doi, ls.diem_sau), (0, 25, 25))
+        self.assertEqual(ls.loai_phat_sinh, LoaiPhatSinhDiem.CONG)
+        self.assertEqual(ls.ma_nguon_phat_sinh, "HD01")
+        self.assertEqual(ls.tham_so_diem_ap_dung, 10_000)
+        self.assertEqual(self._diem(), 25)
+
+    def test_same_invoice_is_not_counted_twice(self):
+        kwargs = dict(ma_khach_hang=self.kh.pk, ma_hoa_don="HD02", gia_tri_thanh_toan=100_000, so_tien_moi_diem=10_000)
+        services.cong_diem_ban_hang(**kwargs)
+        lan_hai = services.cong_diem_ban_hang(**kwargs)
+        self.assertFalse(lan_hai.da_ghi_moi)
+        self.assertEqual(self._diem(), 10)
+        self.assertEqual(LichSuDiem.objects.count(), 1)
+
+    def test_zero_points_creates_no_entry(self):
+        self.assertIsNone(
+            services.cong_diem_ban_hang(
+                ma_khach_hang=self.kh.pk, ma_hoa_don="HD03", gia_tri_thanh_toan=5_000, so_tien_moi_diem=10_000
+            )
+        )
+        self.assertEqual(LichSuDiem.objects.count(), 0)
+
+    def test_inactive_customer_gets_no_new_points_but_can_be_deducted(self):
+        services.cong_diem_ban_hang(
+            ma_khach_hang=self.kh.pk, ma_hoa_don="HD04", gia_tri_thanh_toan=100_000, so_tien_moi_diem=10_000
+        )
+        services.ngung_hoat_dong_khach_hang(self.kh.pk, "Khách yêu cầu")
+        with self.assertRaises(services.KhachHangKhongHopLeError):
+            services.cong_diem_ban_hang(
+                ma_khach_hang=self.kh.pk, ma_hoa_don="HD05", gia_tri_thanh_toan=100_000, so_tien_moi_diem=10_000
+            )
+        services.tru_diem_huy_hoan_tra(
+            ma_khach_hang=self.kh.pk, ma_yeu_cau="YC01", so_diem_tru=4, tham_so_diem_ap_dung=10_000
+        )
+        self.assertEqual(self._diem(), 6)
+
+    def test_deduction_cannot_make_balance_negative(self):
+        with self.assertRaises(services.DiemKhongHopLeError):
+            services.tru_diem_huy_hoan_tra(
+                ma_khach_hang=self.kh.pk, ma_yeu_cau="YC02", so_diem_tru=1, tham_so_diem_ap_dung=10_000
+            )
+        self.assertEqual(LichSuDiem.objects.count(), 0)
+        self.assertEqual(self._diem(), 0)
+
+    def test_invalid_inputs_rejected(self):
+        base = dict(
+            ma_khach_hang=self.kh.pk,
+            nguon_phat_sinh=NguonPhatSinhDiem.HOA_DON,
+            ma_nguon_phat_sinh="HD09",
+            ma_khoa_chong_trung="K09",
+            tham_so_diem_ap_dung=10_000,
+        )
+        cases = [
+            dict(so_diem_thay_doi=0, loai_phat_sinh=LoaiPhatSinhDiem.CONG),
+            dict(so_diem_thay_doi=-5, loai_phat_sinh=LoaiPhatSinhDiem.CONG),
+            dict(so_diem_thay_doi=5, loai_phat_sinh=LoaiPhatSinhDiem.TRU),
+            dict(so_diem_thay_doi=5, loai_phat_sinh="SAI"),
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                with self.assertRaises(services.DiemKhongHopLeError):
+                    services.ghi_nhan_diem(**base, **case)
+        with self.assertRaises(services.KhachHangKhongHopLeError):
+            services.ghi_nhan_diem(**{**base, "ma_khach_hang": "KH9999"}, so_diem_thay_doi=5,
+                                   loai_phat_sinh=LoaiPhatSinhDiem.CONG)
+
+    def test_rollback_inside_outer_transaction(self):
+        """Lỗi của giao dịch nguồn (vd. thanh toán thất bại) phải hoàn tác cả điểm."""
+        with self.assertRaises(RuntimeError):
+            with transaction.atomic():
+                services.cong_diem_ban_hang(
+                    ma_khach_hang=self.kh.pk, ma_hoa_don="HD06", gia_tri_thanh_toan=100_000, so_tien_moi_diem=10_000
+                )
+                raise RuntimeError("thanh toán thất bại")
+        self.assertEqual(self._diem(), 0)
+        self.assertEqual(LichSuDiem.objects.count(), 0)
+
+    def test_database_enforces_point_formula(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                LichSuDiem.objects.create(
+                    khach_hang=self.kh, so_diem_thay_doi=5, loai_phat_sinh=LoaiPhatSinhDiem.CONG,
+                    nguon_phat_sinh=NguonPhatSinhDiem.HOA_DON, ma_nguon_phat_sinh="HD07",
+                    diem_truoc=0, diem_sau=6, ma_khoa_chong_trung="K07", tham_so_diem_ap_dung=1,
+                )
+
+
+class TrangThaiHoSoServiceTests(TestCase):
+    def setUp(self):
+        self.kh = KhachHang.objects.create(ho_ten="Khách", so_dien_thoai="0905000002")
+
+    def test_deactivate_requires_reason_and_rejects_twice(self):
+        with self.assertRaises(services.DiemKhongHopLeError):
+            services.ngung_hoat_dong_khach_hang(self.kh.pk, "   ")
+        services.ngung_hoat_dong_khach_hang(self.kh.pk, " Chuyển  đi ")
+        self.kh.refresh_from_db()
+        self.assertEqual(self.kh.trang_thai, TrangThaiKhachHang.NGUNG_HOAT_DONG)
+        self.assertEqual(self.kh.ly_do_ngung_hoat_dong, "Chuyển đi")
+        with self.assertRaises(services.TrangThaiKhongPhuHopError):
+            services.ngung_hoat_dong_khach_hang(self.kh.pk, "Lần hai")
+
+    def test_reactivate_clears_reason(self):
+        services.ngung_hoat_dong_khach_hang(self.kh.pk, "Lý do")
+        services.kich_hoat_lai_khach_hang(self.kh.pk)
+        self.kh.refresh_from_db()
+        self.assertTrue(self.kh.dang_hoat_dong)
+        self.assertIsNone(self.kh.ly_do_ngung_hoat_dong)
+        with self.assertRaises(services.TrangThaiKhongPhuHopError):
+            services.kich_hoat_lai_khach_hang(self.kh.pk)
+
+    def test_delete_blocked_when_referenced_and_not_auto_deactivated(self):
+        services.cong_diem_ban_hang(
+            ma_khach_hang=self.kh.pk, ma_hoa_don="HD10", gia_tri_thanh_toan=50_000, so_tien_moi_diem=10_000
+        )
+        with self.assertRaises(services.KhongTheXoaKhachHangError):
+            services.xoa_khach_hang(self.kh.pk)
+        self.kh.refresh_from_db()
+        self.assertTrue(self.kh.dang_hoat_dong)
+
+    def test_delete_customer_without_history(self):
+        services.xoa_khach_hang(self.kh.pk)
+        self.assertFalse(KhachHang.objects.filter(pk=self.kh.pk).exists())
+
+
+class AdminActionViewTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = _user("admin_act", ADMIN)
+        cls.sales = _user("sales_act", SALES)
+
+    def setUp(self):
+        self.kh = KhachHang.objects.create(ho_ten="Khách thao tác", so_dien_thoai="0905000003")
+
+    def test_sales_cannot_use_admin_actions(self):
+        self.client.force_login(self.sales)
+        for name in ("customers:deactivate", "customers:reactivate", "customers:delete"):
+            with self.subTest(name=name):
+                url = reverse(name, args=[self.kh.pk])
+                self.assertEqual(self.client.post(url, {"ly_do": "x"}).status_code, 403)
+        detail = self.client.get(reverse("customers:detail", args=[self.kh.pk]))
+        self.assertNotContains(detail, "Ngừng hoạt động</a>")
+        self.assertNotContains(detail, "Lịch sử mua hàng")
+
+    def test_admin_sees_actions_and_purchase_history_section(self):
+        self.client.force_login(self.admin)
+        detail = self.client.get(reverse("customers:detail", args=[self.kh.pk]))
+        self.assertContains(detail, reverse("customers:deactivate", args=[self.kh.pk]))
+        self.assertContains(detail, "Lịch sử mua hàng")
+
+    def test_deactivate_flow(self):
+        self.client.force_login(self.admin)
+        url = reverse("customers:deactivate", args=[self.kh.pk])
+        response = self.client.post(url, {"ly_do": ""})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["form"].errors["ly_do"])
+
+        response = self.client.post(url, {"ly_do": "Khách yêu cầu"})
+        self.assertRedirects(response, reverse("customers:detail", args=[self.kh.pk]))
+        self.kh.refresh_from_db()
+        self.assertFalse(self.kh.dang_hoat_dong)
+
+        response = self.client.post(reverse("customers:reactivate", args=[self.kh.pk]))
+        self.assertRedirects(response, reverse("customers:detail", args=[self.kh.pk]))
+        self.kh.refresh_from_db()
+        self.assertTrue(self.kh.dang_hoat_dong)
+
+    def test_reactivate_requires_post(self):
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(reverse("customers:reactivate", args=[self.kh.pk])).status_code, 405)
+
+    def test_delete_confirmation_and_blocked_delete(self):
+        self.client.force_login(self.admin)
+        url = reverse("customers:delete", args=[self.kh.pk])
+        self.assertContains(self.client.get(url), "Xác nhận xóa")
+
+        services.cong_diem_ban_hang(
+            ma_khach_hang=self.kh.pk, ma_hoa_don="HD11", gia_tri_thanh_toan=50_000, so_tien_moi_diem=10_000
+        )
+        response = self.client.post(url, follow=True)
+        self.assertContains(response, "Không thể xóa")
+        self.assertTrue(KhachHang.objects.filter(pk=self.kh.pk).exists())
+
+    def test_delete_success(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(reverse("customers:delete", args=[self.kh.pk]))
+        self.assertRedirects(response, reverse("customers:list"))
+        self.assertFalse(KhachHang.objects.filter(pk=self.kh.pk).exists())
+
+
+class LoyaltyViewTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.sales = _user("sales_loy", SALES)
+        cls.inventory = _user("inv_loy", INVENTORY)
+        cls.a = KhachHang.objects.create(ho_ten="Ít điểm", so_dien_thoai="0905000004")
+        cls.b = KhachHang.objects.create(ho_ten="Nhiều điểm", so_dien_thoai="0905000005")
+        services.cong_diem_ban_hang(
+            ma_khach_hang=cls.b.pk, ma_hoa_don="HD20", gia_tri_thanh_toan=300_000, so_tien_moi_diem=10_000
+        )
+
+    def test_loyalty_list_sorted_by_points(self):
+        self.client.force_login(self.sales)
+        response = self.client.get(reverse("customers:loyalty"))
+        self.assertEqual([c.pk for c in response.context["customers"]], [self.b.pk, self.a.pk])
+
+    def test_points_history_page(self):
+        self.client.force_login(self.sales)
+        response = self.client.get(reverse("customers:points", args=[self.b.pk]))
+        self.assertContains(response, "HD20")
+        self.assertContains(response, "+30")
+        empty = self.client.get(reverse("customers:points", args=[self.a.pk]))
+        self.assertContains(empty, "Chưa có lịch sử điểm")
+        self.assertEqual(self.client.get(reverse("customers:points", args=["KH9999"])).status_code, 404)
+
+    def test_inventory_staff_forbidden(self):
+        self.client.force_login(self.inventory)
+        self.assertEqual(self.client.get(reverse("customers:loyalty")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("customers:points", args=[self.a.pk])).status_code, 403)
+
+    def test_only_most_specific_sidebar_item_is_active(self):
+        self.client.force_login(self.sales)
+        response = self.client.get(reverse("customers:loyalty"))
+        active = [i["slug"] for s in response.context["nav_sections"] for i in s["items"] if i["is_active"]]
+        self.assertEqual(active, ["loyalty"])
