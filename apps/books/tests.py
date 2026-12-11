@@ -269,6 +269,10 @@ class SeedDataTests(TestCase):
             titles_by_name["Cho tôi xin một vé đi tuổi thơ"].trang_thai_kinh_doanh,
             TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
         )
+        self.assertGreaterEqual(
+            titles_by_name["You Don't Know JS Yet: Get Started"].nam_xuat_ban,
+            2020,
+        )
 
         # Inactive catalog entries exist and are linked to seeded books for AF-04 demos.
         self.assertTrue(
@@ -409,6 +413,134 @@ class SeedDataTests(TestCase):
             "TL-EXISTING",
             Sach.objects.get(ten_sach="Đắc nhân tâm").the_loai.values_list("pk", flat=True),
         )
+
+    def test_seed_data_reassigns_colliding_author_code_idempotently(self):
+        unrelated = TacGia.objects.create(
+            ma_tac_gia="TG003",
+            ten_tac_gia="Tác giả chiếm mã",
+        )
+
+        first_out = StringIO()
+        call_command("seed_data", stdout=first_out, no_color=True)
+
+        unrelated.refresh_from_db()
+        self.assertEqual(unrelated.ten_tac_gia, "Tác giả chiếm mã")
+        self.assertEqual(unrelated.danh_sach_sach.count(), 0)
+
+        tat_den = Sach.objects.get(ten_sach="Tắt đèn")
+        linked_authors = list(tat_den.tac_gia.all())
+        self.assertEqual(len(linked_authors), 1)
+        self.assertNotEqual(linked_authors[0].pk, "TG003")
+        self.assertEqual(linked_authors[0].ten_tac_gia, "Ngô Tất Tố")
+        self.assertIn("1 reassigned", first_out.getvalue())
+
+        first_counts = (
+            Sach.objects.count(),
+            TacGia.objects.count(),
+            TheLoai.objects.count(),
+            NhaXuatBan.objects.count(),
+            SachTacGia.objects.count(),
+            SachTheLoai.objects.count(),
+        )
+        second_out = StringIO()
+        call_command("seed_data", stdout=second_out, no_color=True)
+        second_counts = (
+            Sach.objects.count(),
+            TacGia.objects.count(),
+            TheLoai.objects.count(),
+            NhaXuatBan.objects.count(),
+            SachTacGia.objects.count(),
+            SachTheLoai.objects.count(),
+        )
+        self.assertEqual(second_counts, first_counts)
+        self.assertIn("books 0 created / 202 skipped", second_out.getvalue())
+
+    def test_seed_data_prefers_matching_author_name_when_code_collides(self):
+        unrelated = TacGia.objects.create(
+            ma_tac_gia="TG003",
+            ten_tac_gia="Tác giả khác",
+        )
+        existing_same = TacGia.objects.create(
+            ma_tac_gia="TG-EXISTING",
+            ten_tac_gia="  NGÔ   TẤT TỐ  ",
+        )
+
+        call_command("seed_data", stdout=StringIO(), no_color=True)
+
+        unrelated.refresh_from_db()
+        existing_same.refresh_from_db()
+        self.assertEqual(unrelated.ten_tac_gia, "Tác giả khác")
+        self.assertEqual(unrelated.danh_sach_sach.count(), 0)
+        self.assertEqual(existing_same.ten_tac_gia, "  NGÔ   TẤT TỐ  ")
+
+        tat_den = Sach.objects.get(ten_sach="Tắt đèn")
+        self.assertEqual(
+            list(tat_den.tac_gia.values_list("pk", flat=True)),
+            ["TG-EXISTING"],
+        )
+        self.assertFalse(TacGia.objects.filter(ten_tac_gia="Ngô Tất Tố").exists())
+
+    def test_seed_data_reassigns_colliding_publisher_and_category_codes_idempotently(self):
+        unrelated_pub = NhaXuatBan.objects.create(
+            ma_nha_xuat_ban="NXB03",
+            ten_nha_xuat_ban="NXB Chiếm mã",
+        )
+        unrelated_cat = TheLoai.objects.create(
+            ma_the_loai="TL06",
+            ten_the_loai="Thể loại Chiếm mã",
+        )
+        unrelated_tl02 = TheLoai.objects.create(
+            ma_the_loai="TL02",
+            ten_the_loai="Ẩm thực",
+        )
+
+        first_out = StringIO()
+        call_command("seed_data", stdout=first_out, no_color=True)
+
+        unrelated_pub.refresh_from_db()
+        unrelated_cat.refresh_from_db()
+        unrelated_tl02.refresh_from_db()
+        self.assertEqual(unrelated_pub.ten_nha_xuat_ban, "NXB Chiếm mã")
+        self.assertEqual(unrelated_pub.danh_sach_sach.count(), 0)
+        self.assertEqual(unrelated_cat.ten_the_loai, "Thể loại Chiếm mã")
+        self.assertEqual(unrelated_cat.danh_sach_sach.count(), 0)
+        self.assertEqual(unrelated_tl02.ten_the_loai, "Ẩm thực")
+
+        mat_biec = Sach.objects.select_related("nha_xuat_ban").get(ten_sach="Mắt biếc")
+        self.assertNotEqual(mat_biec.nha_xuat_ban_id, "NXB03")
+        self.assertEqual(mat_biec.nha_xuat_ban.ten_nha_xuat_ban, "NXB Trẻ")
+
+        dac_nhan_tam = Sach.objects.get(ten_sach="Đắc nhân tâm")
+        dnt_cats = dict(dac_nhan_tam.the_loai.values_list("pk", "ten_the_loai"))
+        self.assertNotIn("TL06", dnt_cats)
+        self.assertIn("Kỹ năng sống", dnt_cats.values())
+
+        clean_code = Sach.objects.get(ten_sach="Clean Code")
+        cc_cats = dict(clean_code.the_loai.values_list("pk", "ten_the_loai"))
+        self.assertNotIn("TL02", cc_cats)
+        self.assertEqual(list(cc_cats.values()), ["Công nghệ thông tin"])
+
+        self.assertIn("publishers 12 created (1 reassigned)", first_out.getvalue())
+        self.assertIn("categories 17 created (2 reassigned)", first_out.getvalue())
+
+        first_counts = (
+            Sach.objects.count(),
+            TacGia.objects.count(),
+            TheLoai.objects.count(),
+            NhaXuatBan.objects.count(),
+            SachTacGia.objects.count(),
+            SachTheLoai.objects.count(),
+        )
+        call_command("seed_data", stdout=StringIO(), no_color=True)
+        second_counts = (
+            Sach.objects.count(),
+            TacGia.objects.count(),
+            TheLoai.objects.count(),
+            NhaXuatBan.objects.count(),
+            SachTacGia.objects.count(),
+            SachTheLoai.objects.count(),
+        )
+        self.assertEqual(second_counts, first_counts)
 
 
 class BookSearchHelpersTests(TestCase):

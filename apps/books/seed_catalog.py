@@ -1811,7 +1811,7 @@ SEED_BOOKS: tuple[
         ("Kyle Simpson",),
         "NXB11",
         ("TL02",),
-        2018,
+        2020,
         245000,
         _STOPPED,
         "Giới thiệu cô đọng những cơ chế nền tảng thường bị hiểu nhầm của ngôn ngữ JavaScript.",
