@@ -136,6 +136,11 @@ def _build_back_url(
     return f"{base_url}?{query_string}" if query_string else base_url
 
 
+def _manage_detail_url(ma_sach: str) -> str:
+    """Detail URL opened from the management flow, where management actions are shown."""
+    return f"{reverse('books:detail', kwargs={'ma_sach': ma_sach})}?source=manage"
+
+
 def _build_page_url(base_url: str, return_query: str, page_number: int) -> str:
     params = QueryDict(return_query, mutable=True)
     params["page"] = str(page_number)
@@ -439,7 +444,6 @@ def book_manage_list(request):
     if request.method != "GET":
         return HttpResponseNotAllowed(["GET"])
 
-    can_delete = can_delete_books(user_roles)
     manage_list_url = reverse("books:manage_list")
     form, books, show_results, is_search, load_error, return_query, _active_sort = (
         _execute_book_search(request, user_roles, allow_sort=False)
@@ -471,21 +475,7 @@ def book_manage_list(request):
                     f"{reverse('books:detail', kwargs={'ma_sach': book.ma_sach})}"
                     f"?{detail_query}"
                 )
-                row = build_book_display(book, detail_url=detail_url)
-                row["edit_url"] = reverse(
-                    "books:update", kwargs={"ma_sach": book.ma_sach}
-                )
-                row["discontinue_url"] = (
-                    None
-                    if row["is_discontinued"]
-                    else reverse("books:discontinue", kwargs={"ma_sach": book.ma_sach})
-                )
-                row["delete_url"] = (
-                    reverse("books:delete", kwargs={"ma_sach": book.ma_sach})
-                    if can_delete
-                    else None
-                )
-                book_rows.append(row)
+                book_rows.append(build_book_display(book, detail_url=detail_url))
 
     context = {
         "form": form,
@@ -493,7 +483,6 @@ def book_manage_list(request):
         **pagination_context,
         "show_results": show_results,
         "is_search": is_search,
-        "can_delete": can_delete,
         "empty_message": NO_RESULTS_MESSAGE if is_search else EMPTY_SCOPE_MESSAGE,
         "load_error": load_error,
         "load_error_messages": _error_messages_list(load_error),
@@ -552,7 +541,7 @@ def book_create(request):
                 save_error_recorded = True
             else:
                 messages.success(request, CREATE_SUCCESS_MESSAGE)
-                return redirect("books:detail", ma_sach=book.ma_sach)
+                return redirect(_manage_detail_url(book.ma_sach))
 
     context = {
         "form": form,
@@ -595,7 +584,7 @@ def book_update(request, ma_sach: str):
     book_display = build_book_display(book)
     existing_author_pks = [author.pk for author in book.tac_gia.all()]
     existing_category_pks = [category.pk for category in book.the_loai.all()]
-    detail_url = reverse("books:detail", kwargs={"ma_sach": book.ma_sach})
+    detail_url = _manage_detail_url(book.ma_sach)
 
     try:
         current_token = compute_book_identity_token(book.pk)
@@ -641,9 +630,7 @@ def book_update(request, ma_sach: str):
                 "book": build_book_display(refreshed),
                 "is_edit": True,
                 "stock_placeholder": STOCK_PLACEHOLDER,
-                "cancel_url": reverse(
-                    "books:detail", kwargs={"ma_sach": refreshed.ma_sach}
-                ),
+                "cancel_url": _manage_detail_url(refreshed.ma_sach),
                 "load_error": "",
                 "load_error_messages": [],
             },
@@ -712,7 +699,7 @@ def book_update(request, ma_sach: str):
                 save_error_recorded = True
             else:
                 messages.success(request, UPDATE_SUCCESS_MESSAGE)
-                return redirect("books:detail", ma_sach=updated_book.ma_sach)
+                return redirect(_manage_detail_url(updated_book.ma_sach))
 
     context = {
         "form": form,
@@ -758,7 +745,7 @@ def book_discontinue(request, ma_sach: str):
     if book is None:
         return _render_book_not_found(request, ma_sach, manage_list_url)
 
-    detail_url = reverse("books:detail", kwargs={"ma_sach": book.ma_sach})
+    detail_url = _manage_detail_url(book.ma_sach)
     is_post = request.method == "POST"
     try:
         current_token = compute_book_identity_token(book.pk)
@@ -786,9 +773,7 @@ def book_discontinue(request, ma_sach: str):
             refreshed = get_books_base_queryset().filter(pk=ma_sach).first()
             if refreshed is None:
                 return _render_book_not_found(request, ma_sach, manage_list_url)
-            refreshed_detail = reverse(
-                "books:detail", kwargs={"ma_sach": refreshed.ma_sach}
-            )
+            refreshed_detail = _manage_detail_url(refreshed.ma_sach)
             if is_discontinued(refreshed):
                 return render(
                     request,
@@ -900,7 +885,7 @@ def book_delete(request, ma_sach: str):
     if book is None:
         return _render_book_not_found(request, ma_sach, manage_list_url)
 
-    detail_url = reverse("books:detail", kwargs={"ma_sach": book.ma_sach})
+    detail_url = _manage_detail_url(book.ma_sach)
     is_blocked = False
     save_error_recorded = False
     if request.method == "POST":
@@ -1003,13 +988,17 @@ def book_delete(request, ma_sach: str):
 @require_http_methods(["GET"])
 def book_detail(request, ma_sach: str):
     user_roles = _require_book_access(request)
-    can_manage = can_manage_books(user_roles)
-    can_delete = can_delete_books(user_roles)
+    has_manage_role = can_manage_books(user_roles)
     back_url = _build_back_url(
         request.GET,
-        can_manage=can_manage,
+        can_manage=has_manage_role,
         allow_status=can_view_discontinued(user_roles),
     )
+    # Management actions are only offered when the detail page is opened from
+    # the book management flow (CN07); from book search (CN06) it is read-only.
+    opened_from_manage = request.GET.get("source") == "manage"
+    can_manage = has_manage_role and opened_from_manage
+    can_delete = can_delete_books(user_roles) and opened_from_manage
 
     try:
         book = get_books_base_queryset().filter(pk=ma_sach).first()
