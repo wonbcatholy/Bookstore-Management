@@ -49,6 +49,99 @@ class _FallbackSortChoiceField(forms.ChoiceField):
         return normalized if self.valid_value(normalized) else SORT_DEFAULT
 
 
+class _CategoryMultipleChoiceField(forms.MultipleChoiceField):
+    """MultipleChoiceField ignoring blank values and deduplicating while keeping order."""
+
+    def to_python(self, value) -> list[str]:
+        items = super().to_python(value)
+        return list(dict.fromkeys(item for item in items if item != ""))
+
+
+class CategoryMultiSelectWidget(forms.CheckboxSelectMultiple):
+    """Compact ``<details>`` dropdown of category checkboxes usable without JavaScript."""
+
+    template_name = "books/category_multiselect.html"
+
+    def __init__(
+        self,
+        *args,
+        empty_label: str = "Tất cả",
+        count_suffix: str = "thể loại",
+        **kwargs,
+    ):
+        self.empty_label = empty_label
+        self.count_suffix = count_suffix
+        super().__init__(*args, **kwargs)
+
+    def use_required_attribute(self, initial) -> bool:
+        return False
+
+    def render(self, name, value, attrs=None, renderer=None):
+        attrs = attrs or {}
+        base_id = attrs.get("id") or f"id_{name}"
+        label_id = f"{base_id}_label"
+
+        if value is None:
+            selected_set: set[str] = set()
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            selected_set = {
+                str(item) for item in value if item is not None and str(item) != ""
+            }
+        else:
+            single = str(value)
+            selected_set = {single} if single != "" else set()
+
+        options = []
+        selected_labels: list[str] = []
+        for index, (opt_val, opt_label) in enumerate(self.choices):
+            val_str = str(opt_val)
+            label_str = str(opt_label)
+            is_selected = val_str in selected_set
+            if is_selected:
+                selected_labels.append(label_str)
+            options.append(
+                {
+                    "id": f"{base_id}_{index}",
+                    "value": val_str,
+                    "label": label_str,
+                    "selected": is_selected,
+                }
+            )
+
+        selected_count = len(selected_labels)
+        if selected_count == 0:
+            summary_text = self.empty_label
+            summary_title = self.empty_label
+        elif selected_count == 1:
+            summary_text = selected_labels[0]
+            summary_title = selected_labels[0]
+        else:
+            summary_text = f"{selected_count} {self.count_suffix}"
+            summary_title = ", ".join(selected_labels)
+
+        is_invalid = attrs.get("aria-invalid") == "true"
+        described_by = attrs.get("aria-describedby", "")
+        if is_invalid and not described_by:
+            described_by = f"{base_id}_error"
+
+        context = {
+            "widget": {
+                "name": name,
+                "id": base_id,
+                "label_id": label_id,
+                "described_by": described_by,
+                "is_invalid": is_invalid,
+                "empty_label": self.empty_label,
+                "count_suffix": self.count_suffix,
+                "summary_text": summary_text,
+                "summary_title": summary_title,
+                "selected_count": selected_count,
+                "options": options,
+            }
+        }
+        return mark_safe(render_to_string(self.template_name, context))
+
+
 class BookSearchForm(forms.Form):
     """Read-only GET filter form for searching books by keyword, category, and price."""
 
@@ -67,12 +160,14 @@ class BookSearchForm(forms.Form):
             "max_length": f"Từ khóa tìm kiếm không được vượt quá {MAX_KEYWORD_LENGTH} ký tự.",
         },
     )
-    the_loai = forms.ChoiceField(
+    the_loai = _CategoryMultipleChoiceField(
         label="Thể loại",
         required=False,
-        choices=(("", "Tất cả"),),
+        choices=(),
+        widget=CategoryMultiSelectWidget(),
         error_messages={
             "invalid_choice": "Thể loại đã chọn không tồn tại.",
+            "invalid_list": "Thể loại đã chọn không tồn tại.",
         },
     )
     gia_tu = forms.IntegerField(
@@ -140,7 +235,7 @@ class BookSearchForm(forms.Form):
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
-        self.fields["the_loai"].choices = [("", "Tất cả"), *category_choices]
+        self.fields["the_loai"].choices = list(category_choices)
         if not include_status:
             self.fields.pop(STATUS_PARAM_NAME, None)
         if not include_sort:
@@ -184,7 +279,7 @@ class BookSearchForm(forms.Form):
         """Convert validated form data into a ``BookSearchCriteria`` instance."""
         return BookSearchCriteria(
             raw_keyword=self.cleaned_data.get("q", ""),
-            the_loai=self.cleaned_data.get("the_loai", ""),
+            the_loai=tuple(self.cleaned_data.get("the_loai") or ()),
             gia_tu=self.cleaned_data.get("gia_tu"),
             gia_den=self.cleaned_data.get("gia_den"),
             trang_thai=self.cleaned_data.get(STATUS_PARAM_NAME, ""),

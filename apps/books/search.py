@@ -80,7 +80,7 @@ class BookSearchCriteria:
     """Validated search parameters for filtering visible books."""
 
     raw_keyword: str = ""
-    the_loai: str = ""
+    the_loai: tuple[str, ...] = ()
     gia_tu: int | None = None
     gia_den: int | None = None
     trang_thai: str = ""
@@ -202,9 +202,10 @@ def matches_book(
             )
 
     if criteria.has_category:
+        selected_categories = frozenset(criteria.the_loai)
         checks.append(
             any(
-                category.ma_the_loai == criteria.the_loai
+                category.ma_the_loai in selected_categories
                 for category in book.the_loai.all()
             )
         )

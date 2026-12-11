@@ -181,4 +181,156 @@
             listEl.remove();
         }
     });
+
+    var multiselectNodes = document.querySelectorAll("[data-category-multiselect]");
+    if (multiselectNodes.length > 0) {
+        var multiselectInstances = [];
+
+        var initCategoryMultiselect = function (details) {
+            var trigger = details.querySelector("[data-multiselect-trigger]");
+            var summary = details.querySelector("[data-multiselect-summary]");
+            var actions = details.querySelector("[data-multiselect-actions]");
+            var clearBtn = details.querySelector("[data-multiselect-clear]");
+            var labelId = details.getAttribute("data-label-id");
+            var labelEl = labelId ? document.getElementById(labelId) : null;
+            var emptyLabel = details.getAttribute("data-empty-label") || "Tất cả";
+            var countSuffix = details.getAttribute("data-count-suffix") || "thể loại";
+
+            function getCheckboxes() {
+                return details.querySelectorAll('input[type="checkbox"][data-multiselect-checkbox]');
+            }
+
+            function updateSummary() {
+                if (!summary) {
+                    return;
+                }
+                var checkboxes = getCheckboxes();
+                var selectedLabels = [];
+                for (var i = 0; i < checkboxes.length; i += 1) {
+                    if (checkboxes[i].checked) {
+                        selectedLabels.push(checkboxes[i].getAttribute("data-label") || "");
+                    }
+                }
+                var text = emptyLabel;
+                var titleText = emptyLabel;
+                if (selectedLabels.length === 1) {
+                    text = selectedLabels[0];
+                    titleText = selectedLabels[0];
+                } else if (selectedLabels.length > 1) {
+                    text = selectedLabels.length + " " + countSuffix;
+                    titleText = selectedLabels.join(", ");
+                }
+                summary.textContent = text;
+                if (trigger) {
+                    trigger.setAttribute("title", titleText);
+                }
+                if (clearBtn) {
+                    clearBtn.disabled = selectedLabels.length === 0;
+                }
+            }
+
+            if (actions) {
+                actions.hidden = false;
+            }
+            updateSummary();
+
+            details.addEventListener("change", function (event) {
+                if (event.target && event.target.matches("[data-multiselect-checkbox]")) {
+                    updateSummary();
+                }
+            });
+
+            if (clearBtn) {
+                clearBtn.addEventListener("click", function () {
+                    var checkboxes = getCheckboxes();
+                    for (var i = 0; i < checkboxes.length; i += 1) {
+                        checkboxes[i].checked = false;
+                    }
+                    updateSummary();
+                    if (checkboxes.length > 0) {
+                        checkboxes[0].focus();
+                    } else if (trigger) {
+                        trigger.focus();
+                    }
+                });
+            }
+
+            if (labelEl) {
+                labelEl.addEventListener("click", function () {
+                    details.open = !details.open;
+                    if (trigger) {
+                        trigger.focus();
+                    }
+                });
+            }
+
+            details.addEventListener("toggle", function () {
+                if (!details.open) {
+                    return;
+                }
+                for (var i = 0; i < multiselectInstances.length; i += 1) {
+                    var other = multiselectInstances[i].details;
+                    if (other !== details && other.open) {
+                        other.open = false;
+                    }
+                }
+            });
+
+            details.addEventListener("keydown", function (event) {
+                if (event.key === "Escape" && details.open) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    details.open = false;
+                    if (trigger) {
+                        trigger.focus();
+                    }
+                } else if (event.key === "ArrowDown" && event.target === trigger) {
+                    event.preventDefault();
+                    details.open = true;
+                    var checkboxes = getCheckboxes();
+                    if (checkboxes.length > 0) {
+                        checkboxes[0].focus();
+                    }
+                }
+            });
+
+            details.addEventListener("focusout", function (event) {
+                if (details.open && event.relatedTarget && !details.contains(event.relatedTarget)) {
+                    details.open = false;
+                }
+            });
+
+            multiselectInstances.push({
+                details: details,
+                labelEl: labelEl,
+                updateSummary: updateSummary,
+            });
+        };
+
+        for (var idx = 0; idx < multiselectNodes.length; idx += 1) {
+            initCategoryMultiselect(multiselectNodes[idx]);
+        }
+
+        document.addEventListener("click", function (event) {
+            for (var i = 0; i < multiselectInstances.length; i += 1) {
+                var instance = multiselectInstances[i];
+                if (!instance.details.open) {
+                    continue;
+                }
+                var clickedLabel = instance.labelEl && instance.labelEl.contains(event.target);
+                if (!instance.details.contains(event.target) && !clickedLabel) {
+                    instance.details.open = false;
+                }
+            }
+        });
+
+        window.addEventListener("pageshow", function (event) {
+            if (!event.persisted) {
+                return;
+            }
+            for (var i = 0; i < multiselectInstances.length; i += 1) {
+                multiselectInstances[i].updateSummary();
+            }
+        });
+    }
 })();

@@ -62,6 +62,7 @@ from apps.books.services import (
 from apps.common.context_processors import get_request_user_roles
 
 SEARCH_PARAM_NAMES: tuple[str, ...] = tuple(BookSearchForm.base_fields.keys())
+MULTI_VALUE_SEARCH_PARAMS: frozenset[str] = frozenset({"the_loai"})
 MANAGE_LIST_PAGE_SIZE = 20
 
 
@@ -100,6 +101,11 @@ def _build_return_query(
 ) -> str:
     preserved = QueryDict(mutable=True)
     for key in param_names:
+        if key in MULTI_VALUE_SEARCH_PARAMS and hasattr(params, "getlist"):
+            values = [v for v in params.getlist(key) if v is not None and v != ""]
+            if values:
+                preserved.setlist(key, values)
+            continue
         value = params.get(key)
         if value is not None and value != "":
             preserved[key] = value
@@ -250,7 +256,14 @@ def _execute_book_search(
     try:
         category_choices = get_category_choices()
     except DatabaseError:
-        initial = {key: request.GET.get(key, "") for key in param_names}
+        initial = {
+            key: (
+                [v for v in request.GET.getlist(key) if v != ""]
+                if key in MULTI_VALUE_SEARCH_PARAMS
+                else request.GET.get(key, "")
+            )
+            for key in param_names
+        }
         if not initial["ket_hop"]:
             initial["ket_hop"] = COMBINE_AND
         form = BookSearchForm(
