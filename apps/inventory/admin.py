@@ -1,6 +1,33 @@
 from django.contrib import admin
 
-from .models import TonKho
+from .models import NhaCungCap, TonKho
+
+
+@admin.register(NhaCungCap)
+class NhaCungCapAdmin(admin.ModelAdmin):
+    """Chỉ xem: mọi thao tác thêm/sửa/xóa nhà cung cấp đi qua nghiệp vụ CN09."""
+
+    list_display = (
+        "ma_nha_cung_cap",
+        "ten_nha_cung_cap",
+        "so_dien_thoai",
+        "email",
+        "ma_so_thue",
+        "trang_thai_hop_tac",
+    )
+    list_filter = ("trang_thai_hop_tac",)
+    search_fields = ("ma_nha_cung_cap", "ten_nha_cung_cap", "so_dien_thoai", "ma_so_thue")
+    ordering = ("ma_nha_cung_cap",)
+    actions = None
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(TonKho)

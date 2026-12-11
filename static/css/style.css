@@ -806,6 +806,7 @@ code {
 }
 
 .form-control-wrap input:disabled,
+.form-control-wrap input[readonly],
 .form-control-wrap select:disabled,
 .form-control-wrap textarea:disabled {
     background-color: var(--color-surface-muted);

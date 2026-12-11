@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block title %}Xóa nhà cung cấp | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}Xóa nhà cung cấp{% endblock %}
+
+{% block page_subtitle %}
+    {% if supplier %}
+        <p class="page-head__subtitle">Mã nhà cung cấp: <code>{{ supplier.code }}</code></p>
+    {% endif %}
+{% endblock %}
+
+{% block page_actions %}
+    {% include "components/button.html" with label="Quay lại" href=cancel_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    {% if load_error %}
+        {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
+    {% elif supplier %}
+        <section class="card book-detail-card" aria-label="Xác nhận xóa nhà cung cấp">
+            {% if blocked_messages %}
+                {% include "components/messages.html" with messages=blocked_messages dismissible=False only %}
+            {% elif not is_blocked %}
+                <div class="alert alert--warning" role="alert">
+                    <div class="alert__body">
+                        <p class="alert__text">
+                            Hành động này sẽ xóa vĩnh viễn nhà cung cấp khỏi hệ thống và ghi lại bản chụp vào nhật ký thao tác.
+                            Bạn có chắc chắn muốn xóa nhà cung cấp này?
+                        </p>
+                    </div>
+                </div>
+            {% endif %}
+
+            <dl class="book-detail-list">
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Mã nhà cung cấp</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--mono">{{ supplier.code }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Trạng thái hợp tác</dt>
+                    <dd class="book-detail-list__value">
+                        <span class="badge {% if supplier.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
+                            {{ supplier.status_label }}
+                        </span>
+                    </dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Tên nhà cung cấp</dt>
+                    <dd class="book-detail-list__value">{{ supplier.name }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Số điện thoại</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--mono">{{ supplier.phone }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Email</dt>
+                    <dd class="book-detail-list__value">{% if supplier.email %}{{ supplier.email }}{% else %}—{% endif %}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Mã số thuế</dt>
+                    <dd class="book-detail-list__value{% if supplier.tax_code %} book-detail-list__value--mono{% endif %}">{% if supplier.tax_code %}{{ supplier.tax_code }}{% else %}—{% endif %}</dd>
+                </div>
+                <div class="book-detail-list__item book-detail-list__item--full">
+                    <dt class="book-detail-list__term">Địa chỉ</dt>
+                    <dd class="book-detail-list__value">{{ supplier.address }}</dd>
+                </div>
+            </dl>
+
+            <form method="post" class="ui-form">
+                {% csrf_token %}
+                <input type="hidden" name="confirm_token" value="{{ confirm_token }}">
+                <div class="ui-form__actions">
+                    {% include "components/button.html" with label="Xác nhận xóa" type="submit" variant="danger" disabled=is_blocked only %}
+                    {% include "components/button.html" with label="Hủy" href=cancel_url variant="secondary" only %}
+                </div>
+            </form>
+        </section>
+    {% endif %}
+{% endblock %}

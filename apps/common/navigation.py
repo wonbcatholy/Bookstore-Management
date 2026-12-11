@@ -120,6 +120,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Nhà cung cấp",
                 srs="CN-09",
                 roles=frozenset({ADMIN, INVENTORY}),
+                url_name="inventory:supplier_list",
             ),
             MenuItem(
                 slug="imports",
