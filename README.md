@@ -153,10 +153,21 @@ Tạo `.env` từ `.env.example` (Windows dùng `Copy-Item .env.example .env`; m
 
 ```bash
 python manage.py migrate
+python manage.py seed_data        # dữ liệu mẫu: 202 sách, tác giả, thể loại, NXB
+python manage.py seed_demo_users  # (tùy chọn) tài khoản demo, xem mục 12
 python manage.py runserver
 ```
 
 **Lưu ý:** `venv` và `.env` không được đẩy lên Git. Mỗi thành viên tự tạo chúng trên máy của mình. `requirements.txt` là danh sách thư viện để mọi người cài cùng bộ dependency.
+
+### Sau mỗi lần pull code mới
+
+```bash
+python manage.py migrate    # nếu có migration mới
+python manage.py seed_data  # bổ sung dữ liệu mẫu mới
+```
+
+`db.sqlite3` không được commit nên dữ liệu không tự đồng bộ qua Git. `seed_data` chạy lại nhiều lần an toàn: chỉ thêm bản ghi còn thiếu, không xóa/sửa dữ liệu đã nhập, và bỏ qua sách trùng mã hoặc ISBN.
 
 ## 6. Quy tắc Git đề xuất cho nhóm
 
@@ -266,7 +277,7 @@ python manage.py migrate
 - `python is not recognized`: Python chưa được cài hoặc chưa thêm vào PATH.
 - `TemplateDoesNotExist`: kiểm tra tên file trong `templates/` và `DIRS` trong `config/settings.py`.
 - `Port is already in use`: chạy `python manage.py runserver 8001`.
-- Máy mới không có dữ liệu SQLite cũ: đây là bình thường vì database local không được commit; chạy `migrate` để tạo database mới. Nếu cần dữ liệu mẫu chung, nhóm nên tạo fixture hoặc seed data riêng.
+- Máy mới không có dữ liệu SQLite cũ: đây là bình thường vì database local không được commit; chạy `migrate` để tạo database mới, rồi chạy `python manage.py seed_data` để có dữ liệu mẫu chung.
 
 ## 10. Phạm vi của bộ khung này
 
@@ -320,7 +331,7 @@ python manage.py migrate
 python manage.py seed_data
 ```
 
-The command can be executed multiple times without duplicating the original sample records.
+Creates the 2 original sample books (`S01`, `S02`) plus 200 realistic books (`S000001`–`S000200`) with authors, categories, and publishers, including 20 discontinued books and a few inactive catalog items (2 authors, 1 category, 1 publisher) for AF-04 demos. Re-running the command is safe: it only adds missing records, does not modify existing entries, and skips books whose code or ISBN already exists.
 
 ### Create Administrator
 
