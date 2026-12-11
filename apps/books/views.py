@@ -20,6 +20,7 @@ from apps.books.search import (
     NO_RESULTS_MESSAGE,
     SORT_DEFAULT,
     SORT_PARAM_NAME,
+    STATUS_PARAM_NAME,
     STOCK_PLACEHOLDER,
     BookSearchCriteria,
     build_book_display,
@@ -61,10 +62,16 @@ from apps.books.services import (
 from apps.common.context_processors import get_request_user_roles
 
 SEARCH_PARAM_NAMES: tuple[str, ...] = tuple(BookSearchForm.base_fields.keys())
-FILTER_PARAM_NAMES: tuple[str, ...] = tuple(
-    key for key in SEARCH_PARAM_NAMES if key != SORT_PARAM_NAME
-)
 MANAGE_LIST_PAGE_SIZE = 20
+
+
+def _get_search_param_names(*, allow_sort: bool, allow_status: bool) -> tuple[str, ...]:
+    return tuple(
+        key
+        for key in SEARCH_PARAM_NAMES
+        if (allow_sort or key != SORT_PARAM_NAME)
+        and (allow_status or key != STATUS_PARAM_NAME)
+    )
 
 
 def _require_book_access(request) -> set[str]:
@@ -99,11 +106,16 @@ def _build_return_query(
     return preserved.urlencode()
 
 
-def _build_back_url(params, *, can_manage: bool = False) -> str:
+def _build_back_url(
+    params, *, can_manage: bool = False, allow_status: bool = False
+) -> str:
     if can_manage and params.get("source") == "manage":
         base_url = reverse("books:manage_list")
+        param_names = _get_search_param_names(
+            allow_sort=False, allow_status=allow_status
+        )
         preserved = QueryDict(
-            _build_return_query(params, param_names=FILTER_PARAM_NAMES),
+            _build_return_query(params, param_names=param_names),
             mutable=True,
         )
         page = params.get("page")
@@ -112,7 +124,10 @@ def _build_back_url(params, *, can_manage: bool = False) -> str:
         query_string = preserved.urlencode()
     else:
         base_url = reverse("books:search")
-        query_string = _build_return_query(params)
+        param_names = _get_search_param_names(
+            allow_sort=True, allow_status=allow_status
+        )
+        query_string = _build_return_query(params, param_names=param_names)
     return f"{base_url}?{query_string}" if query_string else base_url
 
 
@@ -220,7 +235,10 @@ def _execute_book_search(
     defer_unfiltered_queryset: bool = False,
     allow_sort: bool = False,
 ):
-    param_names = SEARCH_PARAM_NAMES if allow_sort else FILTER_PARAM_NAMES
+    allow_status = can_view_discontinued(user_roles)
+    param_names = _get_search_param_names(
+        allow_sort=allow_sort, allow_status=allow_status
+    )
     is_submitted = any(key in request.GET for key in param_names)
     books = []
     show_results = False
@@ -239,6 +257,7 @@ def _execute_book_search(
             category_choices=[],
             initial=initial,
             include_sort=allow_sort,
+            include_status=allow_status,
         )
         load_error = LOAD_ERROR_MESSAGE
         return (
@@ -256,6 +275,7 @@ def _execute_book_search(
             data=request.GET,
             category_choices=category_choices,
             include_sort=allow_sort,
+            include_status=allow_status,
         )
         if form.is_valid():
             criteria = form.to_criteria()
@@ -271,6 +291,7 @@ def _execute_book_search(
             category_choices=category_choices,
             initial=initial,
             include_sort=allow_sort,
+            include_status=allow_status,
         )
         criteria = BookSearchCriteria()
 
@@ -938,7 +959,11 @@ def book_detail(request, ma_sach: str):
     user_roles = _require_book_access(request)
     can_manage = can_manage_books(user_roles)
     can_delete = can_delete_books(user_roles)
-    back_url = _build_back_url(request.GET, can_manage=can_manage)
+    back_url = _build_back_url(
+        request.GET,
+        can_manage=can_manage,
+        allow_status=can_view_discontinued(user_roles),
+    )
 
     try:
         book = get_books_base_queryset().filter(pk=ma_sach).first()

@@ -1,6 +1,6 @@
 """Query scoping, normalization, filtering, and presentation helpers for CN06 book search."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import unicodedata
 
 from django.db.models import Prefetch, QuerySet
@@ -52,6 +52,12 @@ COMBINE_MODE_CHOICES: tuple[tuple[str, str], ...] = (
     (COMBINE_OR, "Bất kỳ (OR)"),
 )
 
+STATUS_PARAM_NAME = "trang_thai"
+STATUS_FILTER_CHOICES: tuple[tuple[str, str], ...] = (
+    ("", "Tất cả trạng thái"),
+    *TrangThaiKinhDoanh.choices,
+)
+
 STOCK_PLACEHOLDER = "—"
 EMPTY_FIELD_PLACEHOLDER = "—"
 
@@ -77,6 +83,7 @@ class BookSearchCriteria:
     the_loai: str = ""
     gia_tu: int | None = None
     gia_den: int | None = None
+    trang_thai: str = ""
     ket_hop: str = COMBINE_AND
     sap_xep: str = SORT_DEFAULT
 
@@ -97,8 +104,17 @@ class BookSearchCriteria:
         return self.gia_tu is not None or self.gia_den is not None
 
     @property
+    def has_status(self) -> bool:
+        return bool(self.trang_thai)
+
+    @property
     def has_conditions(self) -> bool:
-        return self.has_keyword or self.has_category or self.has_price_range
+        return (
+            self.has_keyword
+            or self.has_category
+            or self.has_price_range
+            or self.has_status
+        )
 
     @property
     def has_custom_sort(self) -> bool:
@@ -164,6 +180,9 @@ def matches_book(
     normalized_keyword: str | None = None,
 ) -> bool:
     """Evaluate validated search criteria against a prefetched ``Sach`` instance."""
+    if criteria.has_status and book.trang_thai_kinh_doanh != criteria.trang_thai:
+        return False
+
     checks: list[bool] = []
 
     if criteria.has_keyword:
@@ -225,8 +244,12 @@ def query_books(
     limit: int | None = DEFAULT_LIST_LIMIT,
 ) -> list[Sach]:
     """Return visible books in the requested order, capped by ``limit`` when unfiltered."""
+    if criteria.has_status and not can_view_discontinued(user_roles):
+        criteria = replace(criteria, trang_thai="")
     sort_key = criteria.sap_xep if criteria.sap_xep in SORT_LABELS else SORT_DEFAULT
     queryset = get_scoped_books_queryset(user_roles)
+    if criteria.has_status:
+        queryset = queryset.filter(trang_thai_kinh_doanh=criteria.trang_thai)
     db_ordering = DB_SORT_ORDERINGS.get(sort_key)
     if db_ordering is not None and db_ordering != DEFAULT_BOOK_ORDERING:
         queryset = queryset.order_by(*db_ordering)

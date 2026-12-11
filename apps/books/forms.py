@@ -16,6 +16,8 @@ from apps.books.search import (
     SORT_CHOICES,
     SORT_DEFAULT,
     SORT_PARAM_NAME,
+    STATUS_FILTER_CHOICES,
+    STATUS_PARAM_NAME,
     BookSearchCriteria,
     is_discontinued,
 )
@@ -105,6 +107,14 @@ class BookSearchForm(forms.Form):
             "min_value": "Giá đến không được nhỏ hơn 0.",
         },
     )
+    trang_thai = forms.ChoiceField(
+        label="Trạng thái",
+        required=False,
+        choices=STATUS_FILTER_CHOICES,
+        error_messages={
+            "invalid_choice": "Trạng thái kinh doanh đã chọn không hợp lệ.",
+        },
+    )
     ket_hop = forms.ChoiceField(
         label="Kết hợp điều kiện",
         required=False,
@@ -121,9 +131,18 @@ class BookSearchForm(forms.Form):
         initial=SORT_DEFAULT,
     )
 
-    def __init__(self, *args, category_choices=(), include_sort: bool = True, **kwargs):
+    def __init__(
+        self,
+        *args,
+        category_choices=(),
+        include_sort: bool = True,
+        include_status: bool = True,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         self.fields["the_loai"].choices = [("", "Tất cả thể loại"), *category_choices]
+        if not include_status:
+            self.fields.pop(STATUS_PARAM_NAME, None)
         if not include_sort:
             self.fields.pop(SORT_PARAM_NAME, None)
 
@@ -168,6 +187,7 @@ class BookSearchForm(forms.Form):
             the_loai=self.cleaned_data.get("the_loai", ""),
             gia_tu=self.cleaned_data.get("gia_tu"),
             gia_den=self.cleaned_data.get("gia_den"),
+            trang_thai=self.cleaned_data.get(STATUS_PARAM_NAME, ""),
             ket_hop=self.cleaned_data.get("ket_hop") or COMBINE_AND,
             sap_xep=self.cleaned_data.get(SORT_PARAM_NAME, SORT_DEFAULT),
         )
