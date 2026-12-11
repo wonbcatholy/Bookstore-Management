@@ -15,6 +15,36 @@ DEFAULT_LIST_LIMIT = 20
 # Stand-in for "most recently added" until Sach includes a creation timestamp.
 DEFAULT_BOOK_ORDERING: tuple[str, ...] = ("-ma_sach",)
 
+SORT_PARAM_NAME = "sap_xep"
+SORT_DEFAULT = ""
+SORT_CODE_ASC = "ma_asc"
+SORT_TITLE_ASC = "ten_asc"
+SORT_TITLE_DESC = "ten_desc"
+SORT_PRICE_ASC = "gia_asc"
+SORT_PRICE_DESC = "gia_desc"
+SORT_YEAR_DESC = "nam_desc"
+SORT_YEAR_ASC = "nam_asc"
+
+SORT_CHOICES: tuple[tuple[str, str], ...] = (
+    (SORT_DEFAULT, "Mới thêm gần nhất"),
+    (SORT_CODE_ASC, "Mã sách tăng dần"),
+    (SORT_TITLE_ASC, "Tên sách A → Z"),
+    (SORT_TITLE_DESC, "Tên sách Z → A"),
+    (SORT_PRICE_ASC, "Giá bán thấp → cao"),
+    (SORT_PRICE_DESC, "Giá bán cao → thấp"),
+    (SORT_YEAR_DESC, "Năm xuất bản mới → cũ"),
+    (SORT_YEAR_ASC, "Năm xuất bản cũ → mới"),
+)
+SORT_LABELS: dict[str, str] = dict(SORT_CHOICES)
+DB_SORT_ORDERINGS: dict[str, tuple[str, ...]] = {
+    SORT_DEFAULT: DEFAULT_BOOK_ORDERING,
+    SORT_CODE_ASC: ("ma_sach",),
+    SORT_PRICE_ASC: ("gia_ban_hien_hanh", "ma_sach"),
+    SORT_PRICE_DESC: ("-gia_ban_hien_hanh", "ma_sach"),
+    SORT_YEAR_DESC: ("-nam_xuat_ban", "ma_sach"),
+    SORT_YEAR_ASC: ("nam_xuat_ban", "ma_sach"),
+}
+
 COMBINE_AND = "AND"
 COMBINE_OR = "OR"
 COMBINE_MODE_CHOICES: tuple[tuple[str, str], ...] = (
@@ -48,6 +78,7 @@ class BookSearchCriteria:
     gia_tu: int | None = None
     gia_den: int | None = None
     ket_hop: str = COMBINE_AND
+    sap_xep: str = SORT_DEFAULT
 
     @property
     def normalized_keyword(self) -> str:
@@ -68,6 +99,10 @@ class BookSearchCriteria:
     @property
     def has_conditions(self) -> bool:
         return self.has_keyword or self.has_category or self.has_price_range
+
+    @property
+    def has_custom_sort(self) -> bool:
+        return self.sap_xep != SORT_DEFAULT and self.sap_xep in SORT_LABELS
 
 
 def can_access_books(user_roles: set[str]) -> bool:
@@ -168,21 +203,47 @@ def matches_book(
     return all(checks)
 
 
+def get_sort_label(sort_key: str) -> str:
+    """Return the Vietnamese display label for ``sort_key``, falling back to default."""
+    return SORT_LABELS.get(sort_key, SORT_LABELS[SORT_DEFAULT])
+
+
+def _sort_books_by_title(books: list[Sach], *, reverse: bool) -> list[Sach]:
+    """Sort books by normalized Vietnamese title, breaking ties by ``ma_sach`` ascending."""
+    ordered = sorted(books, key=lambda book: book.ma_sach)
+    ordered.sort(
+        key=lambda book: normalize_search_text(book.ten_sach),
+        reverse=reverse,
+    )
+    return ordered
+
+
 def query_books(
     user_roles: set[str],
     criteria: BookSearchCriteria,
     *,
     limit: int | None = DEFAULT_LIST_LIMIT,
 ) -> list[Sach]:
-    """Return visible books, capped by ``limit`` when unfiltered, or all matches."""
+    """Return visible books in the requested order, capped by ``limit`` when unfiltered."""
+    sort_key = criteria.sap_xep if criteria.sap_xep in SORT_LABELS else SORT_DEFAULT
     queryset = get_scoped_books_queryset(user_roles)
+    db_ordering = DB_SORT_ORDERINGS.get(sort_key)
+    if db_ordering is not None and db_ordering != DEFAULT_BOOK_ORDERING:
+        queryset = queryset.order_by(*db_ordering)
+
     if not criteria.has_conditions:
-        if limit is None:
-            return list(queryset)
-        return list(queryset[:limit])
+        if db_ordering is not None:
+            return list(queryset) if limit is None else list(queryset[:limit])
+        books = _sort_books_by_title(
+            list(queryset), reverse=(sort_key == SORT_TITLE_DESC)
+        )
+        return books if limit is None else books[:limit]
 
     needle = criteria.normalized_keyword
-    return [book for book in queryset if matches_book(book, criteria, needle)]
+    books = [book for book in queryset if matches_book(book, criteria, needle)]
+    if db_ordering is None:
+        books = _sort_books_by_title(books, reverse=(sort_key == SORT_TITLE_DESC))
+    return books
 
 
 def is_discontinued(book: Sach) -> bool:

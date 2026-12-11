@@ -18,6 +18,8 @@ from apps.books.search import (
     EMPTY_SCOPE_MESSAGE,
     LOAD_ERROR_MESSAGE,
     NO_RESULTS_MESSAGE,
+    SORT_DEFAULT,
+    SORT_PARAM_NAME,
     STOCK_PLACEHOLDER,
     BookSearchCriteria,
     build_book_display,
@@ -26,6 +28,7 @@ from apps.books.search import (
     get_books_base_queryset,
     get_category_choices,
     get_scoped_books_queryset,
+    get_sort_label,
     is_discontinued,
     query_books,
 )
@@ -58,6 +61,9 @@ from apps.books.services import (
 from apps.common.context_processors import get_request_user_roles
 
 SEARCH_PARAM_NAMES: tuple[str, ...] = tuple(BookSearchForm.base_fields.keys())
+FILTER_PARAM_NAMES: tuple[str, ...] = tuple(
+    key for key in SEARCH_PARAM_NAMES if key != SORT_PARAM_NAME
+)
 MANAGE_LIST_PAGE_SIZE = 20
 
 
@@ -82,9 +88,11 @@ def _require_book_delete_access(request) -> set[str]:
     return user_roles
 
 
-def _build_return_query(params) -> str:
+def _build_return_query(
+    params, *, param_names: tuple[str, ...] = SEARCH_PARAM_NAMES
+) -> str:
     preserved = QueryDict(mutable=True)
-    for key in SEARCH_PARAM_NAMES:
+    for key in param_names:
         value = params.get(key)
         if value is not None and value != "":
             preserved[key] = value
@@ -94,7 +102,10 @@ def _build_return_query(params) -> str:
 def _build_back_url(params, *, can_manage: bool = False) -> str:
     if can_manage and params.get("source") == "manage":
         base_url = reverse("books:manage_list")
-        preserved = QueryDict(_build_return_query(params), mutable=True)
+        preserved = QueryDict(
+            _build_return_query(params, param_names=FILTER_PARAM_NAMES),
+            mutable=True,
+        )
         page = params.get("page")
         if page:
             preserved["page"] = page
@@ -207,42 +218,65 @@ def _execute_book_search(
     *,
     limit: int | None = DEFAULT_LIST_LIMIT,
     defer_unfiltered_queryset: bool = False,
+    allow_sort: bool = False,
 ):
-    is_submitted = any(key in request.GET for key in SEARCH_PARAM_NAMES)
+    param_names = SEARCH_PARAM_NAMES if allow_sort else FILTER_PARAM_NAMES
+    is_submitted = any(key in request.GET for key in param_names)
     books = []
     show_results = False
     is_search = False
+    active_sort = SORT_DEFAULT
     load_error = ""
     return_query = ""
 
     try:
         category_choices = get_category_choices()
     except DatabaseError:
-        initial = {key: request.GET.get(key, "") for key in SEARCH_PARAM_NAMES}
+        initial = {key: request.GET.get(key, "") for key in param_names}
         if not initial["ket_hop"]:
             initial["ket_hop"] = COMBINE_AND
-        form = BookSearchForm(category_choices=[], initial=initial)
+        form = BookSearchForm(
+            category_choices=[],
+            initial=initial,
+            include_sort=allow_sort,
+        )
         load_error = LOAD_ERROR_MESSAGE
-        return form, books, show_results, is_search, load_error, return_query
+        return (
+            form,
+            books,
+            show_results,
+            is_search,
+            load_error,
+            return_query,
+            active_sort,
+        )
 
     if is_submitted:
-        form = BookSearchForm(data=request.GET, category_choices=category_choices)
+        form = BookSearchForm(
+            data=request.GET,
+            category_choices=category_choices,
+            include_sort=allow_sort,
+        )
         if form.is_valid():
             criteria = form.to_criteria()
-            return_query = (
-                _build_return_query(form.data) if criteria.has_conditions else ""
-            )
+            if criteria.has_conditions or (allow_sort and criteria.has_custom_sort):
+                return_query = _build_return_query(form.data, param_names=param_names)
         else:
             criteria = None
     else:
+        initial = {"ket_hop": COMBINE_AND}
+        if allow_sort:
+            initial[SORT_PARAM_NAME] = SORT_DEFAULT
         form = BookSearchForm(
             category_choices=category_choices,
-            initial={"ket_hop": COMBINE_AND},
+            initial=initial,
+            include_sort=allow_sort,
         )
         criteria = BookSearchCriteria()
 
     if criteria is not None:
         is_search = criteria.has_conditions
+        active_sort = criteria.sap_xep if allow_sort else SORT_DEFAULT
         try:
             if defer_unfiltered_queryset and not criteria.has_conditions:
                 books = get_scoped_books_queryset(user_roles)
@@ -255,15 +289,15 @@ def _execute_book_search(
         else:
             show_results = True
 
-    return form, books, show_results, is_search, load_error, return_query
+    return form, books, show_results, is_search, load_error, return_query, active_sort
 
 
 @login_required
 @require_http_methods(["GET"])
 def book_search(request):
     user_roles = _require_book_access(request)
-    form, books, show_results, is_search, load_error, return_query = (
-        _execute_book_search(request, user_roles)
+    form, books, show_results, is_search, load_error, return_query, active_sort = (
+        _execute_book_search(request, user_roles, allow_sort=True)
     )
 
     book_rows: list[dict] = []
@@ -279,6 +313,8 @@ def book_search(request):
         "result_count": len(book_rows),
         "show_results": show_results,
         "is_search": is_search,
+        "has_custom_sort": active_sort != SORT_DEFAULT,
+        "sort_label": get_sort_label(active_sort),
         "default_limit": DEFAULT_LIST_LIMIT,
         "empty_message": NO_RESULTS_MESSAGE if is_search else EMPTY_SCOPE_MESSAGE,
         "load_error": load_error,
@@ -295,12 +331,13 @@ def book_manage_list(request):
 
     can_delete = can_delete_books(user_roles)
     manage_list_url = reverse("books:manage_list")
-    form, books, show_results, is_search, load_error, return_query = (
+    form, books, show_results, is_search, load_error, return_query, _active_sort = (
         _execute_book_search(
             request,
             user_roles,
             limit=None,
             defer_unfiltered_queryset=True,
+            allow_sort=False,
         )
     )
 

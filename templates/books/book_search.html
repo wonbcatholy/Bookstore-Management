@@ -18,6 +18,7 @@
                 {% include "components/form_field.html" with field=form.gia_tu only %}
                 {% include "components/form_field.html" with field=form.gia_den only %}
                 {% include "components/form_field.html" with field=form.ket_hop only %}
+                {% include "components/form_field.html" with field=form.sap_xep only %}
             </div>
             <div class="ui-form__actions">
                 {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
@@ -34,6 +35,8 @@
                 <p class="book-results-card__summary">
                     {% if is_search %}
                         Tìm thấy <strong>{{ result_count }}</strong> sách phù hợp.
+                    {% elif has_custom_sort %}
+                        Hiển thị <strong>{{ result_count }}</strong> sách (tối đa {{ default_limit }} sách) theo thứ tự: {{ sort_label }}.
                     {% else %}
                         Hiển thị <strong>{{ result_count }}</strong> sách mới nhất (tối đa {{ default_limit }} sách).
                     {% endif %}

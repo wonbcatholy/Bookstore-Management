@@ -13,6 +13,9 @@ from apps.books.models import NhaXuatBan, Sach, TacGia, TheLoai, TrangThaiSuDung
 from apps.books.search import (
     COMBINE_AND,
     COMBINE_MODE_CHOICES,
+    SORT_CHOICES,
+    SORT_DEFAULT,
+    SORT_PARAM_NAME,
     BookSearchCriteria,
     is_discontinued,
 )
@@ -32,6 +35,14 @@ from apps.books.services import (
 MAX_KEYWORD_LENGTH = 255
 MAX_RAW_ISBN_LENGTH = 64
 STRICT_INT_PATTERN = re.compile(r"^-?[0-9]+$")
+
+
+class _FallbackSortChoiceField(forms.ChoiceField):
+    """ChoiceField that falls back to the default sort key for unrecognized values."""
+
+    def to_python(self, value) -> str:
+        normalized = super().to_python(value)
+        return normalized if self.valid_value(normalized) else SORT_DEFAULT
 
 
 class BookSearchForm(forms.Form):
@@ -101,10 +112,18 @@ class BookSearchForm(forms.Form):
             "invalid_choice": "Kiểu kết hợp điều kiện không hợp lệ (chỉ chấp nhận AND hoặc OR).",
         },
     )
+    sap_xep = _FallbackSortChoiceField(
+        label="Sắp xếp",
+        required=False,
+        choices=SORT_CHOICES,
+        initial=SORT_DEFAULT,
+    )
 
-    def __init__(self, *args, category_choices=(), **kwargs):
+    def __init__(self, *args, category_choices=(), include_sort: bool = True, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["the_loai"].choices = [("", "Tất cả thể loại"), *category_choices]
+        if not include_sort:
+            self.fields.pop(SORT_PARAM_NAME, None)
 
     def clean_ket_hop(self) -> str:
         value = self.cleaned_data.get("ket_hop")
@@ -113,6 +132,14 @@ class BookSearchForm(forms.Form):
             mutable_data["ket_hop"] = COMBINE_AND
             self.data = mutable_data
             return COMBINE_AND
+        return value
+
+    def clean_sap_xep(self) -> str:
+        value = self.cleaned_data.get(SORT_PARAM_NAME, SORT_DEFAULT)
+        if self.data.get(SORT_PARAM_NAME, SORT_DEFAULT) != value:
+            mutable_data = self.data.copy()
+            mutable_data[SORT_PARAM_NAME] = value
+            self.data = mutable_data
         return value
 
     def clean(self) -> dict:
@@ -140,6 +167,7 @@ class BookSearchForm(forms.Form):
             gia_tu=self.cleaned_data.get("gia_tu"),
             gia_den=self.cleaned_data.get("gia_den"),
             ket_hop=self.cleaned_data.get("ket_hop") or COMBINE_AND,
+            sap_xep=self.cleaned_data.get(SORT_PARAM_NAME, SORT_DEFAULT),
         )
 
 
