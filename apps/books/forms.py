@@ -13,6 +13,11 @@ from apps.books.models import NhaXuatBan, Sach, TacGia, TheLoai, TrangThaiSuDung
 from apps.books.search import (
     COMBINE_AND,
     COMBINE_MODE_CHOICES,
+    SORT_CHOICES,
+    SORT_DEFAULT,
+    SORT_PARAM_NAME,
+    STATUS_FILTER_CHOICES,
+    STATUS_PARAM_NAME,
     BookSearchCriteria,
     is_discontinued,
 )
@@ -32,6 +37,16 @@ from apps.books.services import (
 MAX_KEYWORD_LENGTH = 255
 MAX_RAW_ISBN_LENGTH = 64
 STRICT_INT_PATTERN = re.compile(r"^-?[0-9]+$")
+# Spinner step for price inputs (VND); typed values need not be multiples of it.
+PRICE_INPUT_STEP = "10000"
+
+
+class _FallbackSortChoiceField(forms.ChoiceField):
+    """ChoiceField that falls back to the default sort key for unrecognized values."""
+
+    def to_python(self, value) -> str:
+        normalized = super().to_python(value)
+        return normalized if self.valid_value(normalized) else SORT_DEFAULT
 
 
 class BookSearchForm(forms.Form):
@@ -55,7 +70,7 @@ class BookSearchForm(forms.Form):
     the_loai = forms.ChoiceField(
         label="Thể loại",
         required=False,
-        choices=(("", "Tất cả thể loại"),),
+        choices=(("", "Tất cả"),),
         error_messages={
             "invalid_choice": "Thể loại đã chọn không tồn tại.",
         },
@@ -68,7 +83,7 @@ class BookSearchForm(forms.Form):
             attrs={
                 "placeholder": "VD: 50000",
                 "min": "0",
-                "step": "1",
+                "step": PRICE_INPUT_STEP,
             }
         ),
         error_messages={
@@ -84,12 +99,20 @@ class BookSearchForm(forms.Form):
             attrs={
                 "placeholder": "VD: 200000",
                 "min": "0",
-                "step": "1",
+                "step": PRICE_INPUT_STEP,
             }
         ),
         error_messages={
             "invalid": "Giá đến phải là số nguyên hợp lệ.",
             "min_value": "Giá đến không được nhỏ hơn 0.",
+        },
+    )
+    trang_thai = forms.ChoiceField(
+        label="Trạng thái",
+        required=False,
+        choices=STATUS_FILTER_CHOICES,
+        error_messages={
+            "invalid_choice": "Trạng thái kinh doanh đã chọn không hợp lệ.",
         },
     )
     ket_hop = forms.ChoiceField(
@@ -101,10 +124,27 @@ class BookSearchForm(forms.Form):
             "invalid_choice": "Kiểu kết hợp điều kiện không hợp lệ (chỉ chấp nhận AND hoặc OR).",
         },
     )
+    sap_xep = _FallbackSortChoiceField(
+        label="Sắp xếp",
+        required=False,
+        choices=SORT_CHOICES,
+        initial=SORT_DEFAULT,
+    )
 
-    def __init__(self, *args, category_choices=(), **kwargs):
+    def __init__(
+        self,
+        *args,
+        category_choices=(),
+        include_sort: bool = True,
+        include_status: bool = True,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
-        self.fields["the_loai"].choices = [("", "Tất cả thể loại"), *category_choices]
+        self.fields["the_loai"].choices = [("", "Tất cả"), *category_choices]
+        if not include_status:
+            self.fields.pop(STATUS_PARAM_NAME, None)
+        if not include_sort:
+            self.fields.pop(SORT_PARAM_NAME, None)
 
     def clean_ket_hop(self) -> str:
         value = self.cleaned_data.get("ket_hop")
@@ -113,6 +153,14 @@ class BookSearchForm(forms.Form):
             mutable_data["ket_hop"] = COMBINE_AND
             self.data = mutable_data
             return COMBINE_AND
+        return value
+
+    def clean_sap_xep(self) -> str:
+        value = self.cleaned_data.get(SORT_PARAM_NAME, SORT_DEFAULT)
+        if self.data.get(SORT_PARAM_NAME, SORT_DEFAULT) != value:
+            mutable_data = self.data.copy()
+            mutable_data[SORT_PARAM_NAME] = value
+            self.data = mutable_data
         return value
 
     def clean(self) -> dict:
@@ -139,7 +187,9 @@ class BookSearchForm(forms.Form):
             the_loai=self.cleaned_data.get("the_loai", ""),
             gia_tu=self.cleaned_data.get("gia_tu"),
             gia_den=self.cleaned_data.get("gia_den"),
+            trang_thai=self.cleaned_data.get(STATUS_PARAM_NAME, ""),
             ket_hop=self.cleaned_data.get("ket_hop") or COMBINE_AND,
+            sap_xep=self.cleaned_data.get(SORT_PARAM_NAME, SORT_DEFAULT),
         )
 
 
@@ -471,7 +521,7 @@ class BookForm(forms.Form):
             attrs={
                 "placeholder": "VD: 120000",
                 "min": "1",
-                "step": "1",
+                "step": PRICE_INPUT_STEP,
             }
         ),
         error_messages={
@@ -595,6 +645,9 @@ class BookForm(forms.Form):
         self.fields["nam_xuat_ban"].widget.attrs["max"] = str(
             timezone.localdate().year
         )
+        # Anchor the price spinner at 0 so arrows land on round amounts
+        # (10.000, 20.000, ...); clean() still rejects prices below 1.
+        self.fields["gia_ban_hien_hanh"].widget.attrs["min"] = "0"
 
         if instance is not None:
             self.fields["book_token"] = forms.CharField(

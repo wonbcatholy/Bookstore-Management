@@ -14,14 +14,18 @@
         <form method="get" action="{{ book_search_url }}" class="ui-form" novalidate>
             <div class="book-search-grid">
                 {% include "components/form_field.html" with field=form.q extra_class="book-search-grid__keyword" only %}
-                {% include "components/form_field.html" with field=form.the_loai only %}
-                {% include "components/form_field.html" with field=form.gia_tu only %}
-                {% include "components/form_field.html" with field=form.gia_den only %}
-                {% include "components/form_field.html" with field=form.ket_hop only %}
-            </div>
-            <div class="ui-form__actions">
-                {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
-                {% include "components/button.html" with label="Xóa điều kiện" href=book_search_url variant="secondary" only %}
+                {% include "components/form_field.html" with field=form.the_loai extra_class="book-search-grid__category" only %}
+                {% include "components/form_field.html" with field=form.gia_tu extra_class="book-search-grid__price" only %}
+                {% include "components/form_field.html" with field=form.gia_den extra_class="book-search-grid__price" only %}
+                {% if "trang_thai" in form.fields %}
+                    {% include "components/form_field.html" with field=form.trang_thai only %}
+                {% endif %}
+                {% include "components/form_field.html" with field=form.ket_hop extra_class="book-search-grid__combine" only %}
+                {% include "components/form_field.html" with field=form.sap_xep extra_class="book-search-grid__sort" only %}
+                <div class="ui-form__actions book-search-grid__actions">
+                    {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                    {% include "components/button.html" with label="Xóa điều kiện" href=book_search_url variant="secondary" only %}
+                </div>
             </div>
         </form>
     </section>
@@ -34,6 +38,8 @@
                 <p class="book-results-card__summary">
                     {% if is_search %}
                         Tìm thấy <strong>{{ result_count }}</strong> sách phù hợp.
+                    {% elif has_custom_sort %}
+                        Hiển thị <strong>{{ result_count }}</strong> sách (tối đa {{ default_limit }} sách) theo thứ tự: {{ sort_label }}.
                     {% else %}
                         Hiển thị <strong>{{ result_count }}</strong> sách mới nhất (tối đa {{ default_limit }} sách).
                     {% endif %}
@@ -46,8 +52,9 @@
                         <tr>
                             <th scope="col">Mã sách</th>
                             <th scope="col">Tên sách</th>
-                            <th scope="col">Tác giả</th>
+                            <th scope="col" class="book-table__authors">Tác giả</th>
                             <th scope="col">Thể loại</th>
+                            <th scope="col" class="book-table__center">Năm XB</th>
                             <th scope="col" class="book-table__num">Giá bán</th>
                             <th scope="col" class="book-table__center">Số lượng tồn</th>
                             <th scope="col">Trạng thái</th>
@@ -62,8 +69,9 @@
                                 <td class="book-table__wrap">
                                     <a href="{{ row.detail_url }}" class="book-table__link book-table__title">{{ row.ten_sach }}</a>
                                 </td>
-                                <td class="book-table__wrap">{{ row.tac_gia_display }}</td>
+                                <td class="book-table__wrap book-table__authors">{{ row.tac_gia_display }}</td>
                                 <td class="book-table__wrap">{{ row.the_loai_display }}</td>
+                                <td class="book-table__center book-table__year">{{ row.nam_xuat_ban }}</td>
                                 <td class="book-table__num">{{ row.gia_ban_display }}</td>
                                 <td class="book-table__center">{{ row.ton_kho_display }}</td>
                                 <td>
@@ -74,7 +82,7 @@
                             </tr>
                         {% empty %}
                             <tr>
-                                <td colspan="7" class="data-table__empty">{{ empty_message }}</td>
+                                <td colspan="8" class="data-table__empty">{{ empty_message }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>
