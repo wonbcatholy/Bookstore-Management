@@ -31,6 +31,7 @@ TAX_CODE_LOCKED_HELP_TEXT = (
 )
 
 _email_validator = EmailValidator(message=INVALID_EMAIL_MESSAGE)
+_UNSET: object = object()
 
 
 class SupplierFilterForm(forms.Form):
@@ -181,13 +182,42 @@ class SupplierForm(forms.Form):
         if self.tax_code_locked:
             self.lock_tax_code_field()
 
-    def lock_tax_code_field(self) -> None:
+    def _sync_locked_tax_code_value(self, stored_tax_code: str | None) -> None:
+        stored_display = stored_tax_code or ""
+        self.initial["ma_so_thue"] = stored_display
+        if self.is_bound:
+            mutable_data = self.data.copy()
+            mutable_data[self.add_prefix("ma_so_thue")] = stored_display
+            self.data = mutable_data
+
+    def lock_tax_code_field(
+        self,
+        *,
+        stored_tax_code=_UNSET,
+        reset_bound_value: bool = False,
+    ) -> None:
         """Render the tax-code input read-only with an explanatory hint."""
         self.tax_code_locked = True
         field = self.fields["ma_so_thue"]
         field.widget.attrs["readonly"] = "readonly"
         field.widget.attrs["aria-readonly"] = "true"
         field.help_text = TAX_CODE_LOCKED_HELP_TEXT
+        if stored_tax_code is not _UNSET and self.instance is not None:
+            self.instance.ma_so_thue = stored_tax_code
+        if reset_bound_value:
+            resolved = (
+                (self.instance.ma_so_thue if self.instance is not None else None)
+                if stored_tax_code is _UNSET
+                else stored_tax_code
+            )
+            self._sync_locked_tax_code_value(resolved)
+
+    def full_clean(self) -> None:
+        try:
+            super().full_clean()
+        finally:
+            if self.tax_code_locked and self.instance is not None and self.is_bound:
+                self._sync_locked_tax_code_value(self.instance.ma_so_thue)
 
     def clean_so_dien_thoai(self) -> str:
         normalized = normalize_phone(self.cleaned_data["so_dien_thoai"])

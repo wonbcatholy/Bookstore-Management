@@ -104,6 +104,15 @@ class DuplicateTaxCodeError(SupplierServiceError):
 class TaxCodeLockedError(SupplierServiceError):
     """Raised when modifying ``ma_so_thue`` on a supplier referenced by business data."""
 
+    def __init__(
+        self,
+        message: str = TAX_CODE_LOCKED_MESSAGE,
+        *,
+        current_tax_code: str | None = None,
+    ):
+        super().__init__(message)
+        self.current_tax_code = current_tax_code
+
 
 class SupplierInvalidStatusTransitionError(SupplierServiceError):
     """Raised when discontinuing an inactive supplier or reactivating an active one."""
@@ -607,7 +616,10 @@ def update_supplier(
             if not tokens_match(compute_supplier_identity_token(code), expected_token):
                 raise SupplierStaleError(SUPPLIER_STALE_MESSAGE)
             if clean_tax_code != current.ma_so_thue and has_business_references(current):
-                raise TaxCodeLockedError(TAX_CODE_LOCKED_MESSAGE)
+                raise TaxCodeLockedError(
+                    TAX_CODE_LOCKED_MESSAGE,
+                    current_tax_code=current.ma_so_thue,
+                )
             if clean_tax_code is not None and is_tax_code_duplicate(
                 clean_tax_code, exclude_code=code
             ):

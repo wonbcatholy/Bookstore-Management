@@ -568,7 +568,11 @@ def supplier_update(request, code: str):
             except SupplierStaleError:
                 return _render_stale_update()
             except TaxCodeLockedError as exc:
-                form.lock_tax_code_field()
+                supplier.ma_so_thue = exc.current_tax_code
+                form.lock_tax_code_field(
+                    stored_tax_code=exc.current_tax_code,
+                    reset_bound_value=True,
+                )
                 form.add_error("ma_so_thue", str(exc))
             except DuplicateTaxCodeError as exc:
                 form.add_error("ma_so_thue", str(exc))
