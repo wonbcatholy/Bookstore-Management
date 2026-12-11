@@ -12,6 +12,11 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.accounts.roles import ADMIN, INVENTORY, SALES
+from apps.common.navigation import (
+    MENU_SECTIONS,
+    PLACEHOLDER_ITEMS_BY_SLUG,
+    get_placeholder_item,
+)
 from apps.common.views import NO_ROLE_WARNING
 
 User = get_user_model()
@@ -53,7 +58,7 @@ class PublicAndRedirectTests(TestCase):
     def test_anonymous_redirected_to_login_for_protected_urls(self):
         protected_urls = [
             reverse("dashboard"),
-            reverse("module_placeholder", kwargs={"slug": "books"}),
+            reverse("module_placeholder", kwargs={"slug": "catalog"}),
             reverse("module_placeholder", kwargs={"slug": "pos"}),
             reverse("module_placeholder", kwargs={"slug": "nonexistent"}),
             reverse("ui_kit"),
@@ -273,7 +278,7 @@ class RoleBasedNavigationTests(TestCase):
         self.assertContains(dash_res, 'aria-current="page"', count=1)
         self.assertContains(dash_res, "sidebar-link--active", count=1)
 
-        books_res = self.client.get(reverse("module_placeholder", kwargs={"slug": "books"}))
+        books_res = self.client.get(reverse("books:manage_list"))
         self.assertContains(books_res, 'aria-current="page"', count=1)
         active_items = [
             item["slug"]
@@ -389,7 +394,7 @@ class RoleBasedNavigationTests(TestCase):
         # Same 3 queries: session, user, and one cached group-membership query.
         with self.assertNumQueries(3) as ctx:
             response = self.client.get(
-                reverse("module_placeholder", kwargs={"slug": "books"})
+                reverse("module_placeholder", kwargs={"slug": "suppliers"})
             )
 
         self.assertEqual(response.status_code, 200)
@@ -416,13 +421,14 @@ class ModulePlaceholderTests(TestCase):
     def test_disallowed_placeholder_returns_403(self):
         cases = [
             (self.sales_user, "returns"),
-            (self.sales_user, "books"),
-            (self.sales_user, "user-accounts"),
+            (self.sales_user, "suppliers"),
+            (self.sales_user, "reports"),
             (self.admin_user, "pos"),
-            (self.admin_user, "my-attendance"),
             (self.inv_user, "invoices"),
             (self.inv_user, "returns"),
             (self.no_role_user, "book-search"),
+            (self.inv_user, "customers"),
+            (self.no_role_user, "stock"),
         ]
         for user, slug in cases:
             with self.subTest(user=user.username, slug=slug):
@@ -439,10 +445,10 @@ class ModulePlaceholderTests(TestCase):
         )
         self.client.force_login(superuser)
         allowed = self.client.get(
-            reverse("module_placeholder", kwargs={"slug": "user-accounts"})
+            reverse("module_placeholder", kwargs={"slug": "reports"})
         )
         self.assertEqual(allowed.status_code, 200)
-        self.assertContains(allowed, "CN-02")
+        self.assertContains(allowed, "CN-18")
 
         disallowed = self.client.get(
             reverse("module_placeholder", kwargs={"slug": "pos"})
@@ -451,10 +457,33 @@ class ModulePlaceholderTests(TestCase):
 
     def test_unknown_and_dashboard_slug_return_404(self):
         self.client.force_login(self.admin_user)
-        for slug in ("khong-ton-tai", "dashboard"):
+        for slug in ("khong-ton-tai", "dashboard", "books"):
             with self.subTest(slug=slug):
                 response = self.client.get(
                     reverse("module_placeholder", kwargs={"slug": slug})
+                )
+                self.assertEqual(response.status_code, 404)
+
+    def test_wired_menu_items_reverse_and_return_404_as_placeholders(self):
+        wired_items = [
+            item
+            for section in MENU_SECTIONS
+            for item in section.items
+            if item.url_name is not None
+        ]
+        self.assertTrue(
+            {"my-attendance", "attendance", "employees", "user-accounts", "roles"}.issubset(
+                {item.slug for item in wired_items}
+            )
+        )
+        self.client.force_login(self.admin_user)
+        for item in wired_items:
+            with self.subTest(slug=item.slug, url_name=item.url_name):
+                self.assertNotIn(item.slug, PLACEHOLDER_ITEMS_BY_SLUG)
+                self.assertIsNone(get_placeholder_item(item.slug))
+                self.assertTrue(item.get_url().startswith("/"))
+                response = self.client.get(
+                    reverse("module_placeholder", kwargs={"slug": item.slug})
                 )
                 self.assertEqual(response.status_code, 404)
 
@@ -650,7 +679,7 @@ class ErrorPagesTests(TestCase):
     def test_403_renders_with_vietnamese_text_and_dashboard_link(self):
         user = _create_user_with_roles("err_sales", roles=(SALES,))
         self.client.force_login(user)
-        res = self.client.get(reverse("module_placeholder", kwargs={"slug": "roles"}))
+        res = self.client.get(reverse("module_placeholder", kwargs={"slug": "reports"}))
         self.assertEqual(res.status_code, 403)
         self.assertTemplateUsed(res, "403.html")
         self.assertContains(res, "Không có quyền truy cập", status_code=403)
@@ -663,3 +692,64 @@ class ErrorPagesTests(TestCase):
         self.assertIn(reverse("dashboard"), html_403)
         self.assertIn("Không tìm thấy trang", html_404)
         self.assertIn(reverse("dashboard"), html_404)
+
+
+class AuditLogModelAndAdminTests(TestCase):
+    def setUp(self):
+        self.admin_user = _create_user_with_roles(
+            "audit_admin", roles=(ADMIN,), is_staff=True, is_superuser=True
+        )
+
+    def test_record_audit_log_persists_json_and_protects_user(self):
+        import json
+
+        from django.db.models.deletion import ProtectedError
+
+        from apps.common.models import NhatKyThaoTac, record_audit_log
+
+        entry = record_audit_log(
+            loai_doi_tuong="Sach",
+            ma_doi_tuong="S000001",
+            hanh_dong="NGUNG_KINH_DOANH",
+            ly_do="Hết bản quyền",
+            du_lieu_truoc={"trang_thai_kinh_doanh": "DANG_KINH_DOANH"},
+            du_lieu_sau={"trang_thai_kinh_doanh": "NGUNG_KINH_DOANH"},
+            tai_khoan=self.admin_user,
+        )
+        self.assertEqual(NhatKyThaoTac._meta.db_table, "nhat_ky_thao_tac")
+        self.assertTrue(entry.ma_nhat_ky.startswith("NK"))
+        self.assertEqual(
+            json.loads(entry.du_lieu_truoc),
+            {"trang_thai_kinh_doanh": "DANG_KINH_DOANH"},
+        )
+        self.assertEqual(
+            json.loads(entry.du_lieu_sau),
+            {"trang_thai_kinh_doanh": "NGUNG_KINH_DOANH"},
+        )
+        self.assertEqual(entry.tai_khoan_id, self.admin_user.pk)
+        self.assertIsNotNone(entry.thoi_diem)
+
+        second = record_audit_log(
+            loai_doi_tuong="Sach",
+            ma_doi_tuong="S000002",
+            hanh_dong="XOA",
+            tai_khoan=self.admin_user,
+        )
+        self.assertNotEqual(entry.ma_nhat_ky, second.ma_nhat_ky)
+
+        with self.assertRaises(ProtectedError):
+            self.admin_user.delete()
+
+    def test_audit_log_registered_read_only_in_admin(self):
+        from django.contrib import admin
+        from django.test import RequestFactory
+
+        from apps.common.models import NhatKyThaoTac
+
+        self.assertIn(NhatKyThaoTac, admin.site._registry)
+        model_admin = admin.site._registry[NhatKyThaoTac]
+        request = RequestFactory().get("/admin/")
+        request.user = self.admin_user
+        self.assertFalse(model_admin.has_add_permission(request))
+        self.assertFalse(model_admin.has_change_permission(request))
+        self.assertFalse(model_admin.has_delete_permission(request))

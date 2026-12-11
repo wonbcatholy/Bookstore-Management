@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}{% if is_edit %}Cập nhật sách{% else %}Thêm sách{% endif %} | Quản lý sách | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}{% if is_edit %}Cập nhật sách{% else %}Thêm sách mới{% endif %}{% endblock %}
+
+{% block page_subtitle %}
+    {% if is_edit and book %}
+        <p class="page-head__subtitle">Mã sách: <code>{{ book.ma_sach }}</code></p>
+    {% else %}
+        <p class="page-head__subtitle">Mã sách sẽ được hệ thống tự động sinh khi lưu thành công.</p>
+    {% endif %}
+{% endblock %}
+
+{% block page_actions %}
+    {% include "components/button.html" with label="Quay lại" href=cancel_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    {% if load_error %}
+        {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
+    {% elif form %}
+        <section class="card book-detail-card" aria-label="{% if is_edit %}Biểu mẫu cập nhật sách{% else %}Biểu mẫu thêm sách{% endif %}">
+            {% if is_edit and book and book.is_discontinued %}
+                <div class="alert alert--info" role="status">
+                    <div class="alert__body">
+                        <p class="alert__text">Sách đã ngừng kinh doanh: chỉ được cập nhật mô tả.</p>
+                    </div>
+                </div>
+            {% endif %}
+            <dl class="book-detail-list">
+                {% if is_edit and book %}
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">Mã sách</dt>
+                        <dd class="book-detail-list__value book-detail-list__value--mono">{{ book.ma_sach }}</dd>
+                    </div>
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">Trạng thái kinh doanh</dt>
+                        <dd class="book-detail-list__value">
+                            <span class="badge {% if book.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
+                                {{ book.trang_thai_label }}
+                            </span>
+                        </dd>
+                    </div>
+                {% endif %}
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Số lượng tồn</dt>
+                    <dd class="book-detail-list__value">
+                        {{ stock_placeholder }}
+                        {% if not is_edit %}
+                            <span class="book-detail-list__empty">(mặc định 0, chỉ đọc)</span>
+                        {% endif %}
+                    </dd>
+                </div>
+            </dl>
+
+            {% if is_edit %}
+                {% include "components/form.html" with form=form method="post" novalidate=True submit_label="Lưu thay đổi" cancel_href=cancel_url cancel_label="Hủy" %}
+            {% else %}
+                {% include "components/form.html" with form=form method="post" novalidate=True submit_label="Thêm sách" cancel_href=cancel_url cancel_label="Hủy" %}
+            {% endif %}
+        </section>
+    {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+    <script src="{% static 'js/catalog_picker.js' %}" defer></script>
+{% endblock %}

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}{% if is_edit %}Cập nhật{% else %}Thêm{% endif %} {{ spec.label_lower }} | Danh mục sách | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}{% if is_edit %}Cập nhật {{ spec.label_lower }}{% else %}Thêm {{ spec.label_lower }}{% endif %}{% endblock %}
+
+{% block page_subtitle %}
+    {% if is_edit and item %}
+        <p class="page-head__subtitle">{{ spec.code_label }}: <code>{{ item.code }}</code></p>
+    {% else %}
+        <p class="page-head__subtitle">{{ spec.code_label }} sẽ được hệ thống tự động sinh khi lưu thành công.</p>
+    {% endif %}
+{% endblock %}
+
+{% block page_actions %}
+    {% include "components/button.html" with label="Quay lại" href=cancel_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    {% if load_error %}
+        {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
+    {% elif form %}
+        <section class="card book-detail-card" aria-label="{% if is_edit %}Biểu mẫu cập nhật{% else %}Biểu mẫu thêm{% endif %} {{ spec.label_lower }}">
+            {% if is_edit and item %}
+                <dl class="book-detail-list">
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">{{ spec.code_label }}</dt>
+                        <dd class="book-detail-list__value book-detail-list__value--mono">{{ item.code }}</dd>
+                    </div>
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">Trạng thái sử dụng</dt>
+                        <dd class="book-detail-list__value">
+                            <span class="badge {% if item.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
+                                {{ item.status_label }}
+                            </span>
+                        </dd>
+                    </div>
+                </dl>
+            {% endif %}
+
+            {% if is_edit %}
+                {% include "components/form.html" with form=form method="post" novalidate=True submit_label="Lưu thay đổi" cancel_href=cancel_url cancel_label="Hủy" %}
+            {% else %}
+                {% with submit_text="Thêm "|add:spec.label_lower %}
+                    {% include "components/form.html" with form=form method="post" novalidate=True submit_label=submit_text cancel_href=cancel_url cancel_label="Hủy" %}
+                {% endwith %}
+            {% endif %}
+        </section>
+    {% endif %}
+{% endblock %}

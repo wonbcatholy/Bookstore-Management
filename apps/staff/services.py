@@ -1,0 +1,176 @@
+"""Nghiệp vụ CN04 (hồ sơ nhân viên) và CN05 (chấm công). View chỉ gọi hàm ở đây."""
+import re
+from datetime import date, datetime
+
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from django.db import transaction
+from django.utils import timezone
+
+from apps.common import audit
+from apps.common.exceptions import BusinessError
+
+from .models import Attendance, AttendanceHistory, Employee
+
+PHONE_RE = re.compile(r"^0\d{9}$")        # SĐT Việt Nam 10 số
+CCCD_RE = re.compile(r"^(\d{9}|\d{12})$")  # CMND 9 số hoặc CCCD 12 số
+
+
+# ============================================================ CN04: HỒ SƠ NHÂN VIÊN
+def _clean_employee(data, instance=None):
+    full_name = (data.get("full_name") or "").strip()
+    phone = (data.get("phone") or "").strip()
+    citizen_id = (data.get("citizen_id") or "").strip() or None   # rỗng -> None (để UNIQUE không bị trùng "")
+    email = (data.get("email") or "").strip()
+    address = (data.get("address") or "").strip()
+    hire_date = data.get("hire_date")
+
+    if not full_name or not phone or not hire_date:
+        raise BusinessError("Vui lòng nhập đủ Họ tên, SĐT và Ngày vào làm.")
+    if not PHONE_RE.match(phone):
+        raise BusinessError("SĐT phải gồm 10 chữ số và bắt đầu bằng 0.")
+    if citizen_id and not CCCD_RE.match(citizen_id):
+        raise BusinessError("CCCD phải gồm 9 hoặc 12 chữ số.")
+    if email:
+        try:
+            validate_email(email)
+        except ValidationError:
+            raise BusinessError("Email không hợp lệ.")
+
+    others = Employee.objects.exclude(pk=instance.pk) if instance else Employee.objects.all()
+    if others.filter(phone=phone).exists():
+        raise BusinessError("SĐT đã thuộc về nhân viên khác.")
+    if citizen_id and others.filter(citizen_id=citizen_id).exists():
+        raise BusinessError("CCCD đã thuộc về nhân viên khác.")
+    return dict(full_name=full_name, phone=phone, citizen_id=citizen_id,
+                email=email, address=address, hire_date=hire_date)
+
+
+@transaction.atomic
+def create_employee(actor, data):
+    clean = _clean_employee(data)
+    emp = Employee.objects.create(**clean)          # status mặc định = Đang làm việc, chưa tạo TK
+    audit.log(actor, "employee.create", f"employee:{emp.pk}", f"{emp.code} {emp.full_name}")
+    return emp
+
+
+@transaction.atomic
+def update_employee(actor, emp, data):
+    clean = _clean_employee(data, instance=emp)
+    changes = [f"{k}: {getattr(emp, k)!r} -> {v!r}" for k, v in clean.items() if getattr(emp, k) != v]
+    for k, v in clean.items():
+        setattr(emp, k, v)
+    emp.save()
+    audit.log(actor, "employee.update", f"employee:{emp.pk}", "; ".join(changes))
+    return emp
+
+
+@transaction.atomic
+def stop_employee(actor, emp, reason, stop_date):
+    """Ngừng hoạt động nhân viên + tự khóa tài khoản liên kết, trong 1 transaction.
+    Nếu khóa tài khoản lỗi (vd đây là Admin cuối cùng) -> rollback cả hai."""
+    from apps.accounts import services as account_services   # import trễ để tránh vòng lặp import
+
+    emp = Employee.objects.select_for_update().get(pk=emp.pk)
+    reason = (reason or "").strip()
+    if emp.status != Employee.WORKING:
+        raise BusinessError("Nhân viên này đã ngừng hoạt động.")
+    if not reason or not stop_date:
+        raise BusinessError("Vui lòng nhập lý do và ngày nghỉ.")
+    if stop_date < emp.hire_date:
+        raise BusinessError("Ngày nghỉ không được trước ngày vào làm.")
+
+    emp.status = Employee.STOPPED
+    emp.stop_reason = reason
+    emp.stop_date = stop_date
+    emp.save(update_fields=["status", "stop_reason", "stop_date"])
+
+    user = emp.user
+    if user and user.is_active:
+        account_services.lock_account(actor, user, f"Nhân viên ngừng hoạt động: {reason}")
+    audit.log(actor, "employee.stop", f"employee:{emp.pk}", f"{reason} (nghỉ từ {stop_date})")
+    return emp
+
+
+# ============================================================ CN05: CHẤM CÔNG
+def _employee_of(user):
+    emp = Employee.objects.filter(user=user).first()
+    if not emp or emp.status != Employee.WORKING:
+        raise BusinessError("Tài khoản chưa liên kết với hồ sơ nhân viên đang làm việc.")
+    return emp
+
+
+def _now():
+    now = timezone.localtime()                      # LUÔN lấy giờ server, không tin giờ máy khách
+    return now.date(), now.time().replace(microsecond=0)
+
+
+@transaction.atomic
+def check_in(user):
+    emp = _employee_of(user)
+    today, now_t = _now()
+    _, created = Attendance.objects.get_or_create(
+        employee=emp, work_date=today, defaults={"check_in": now_t})
+    if not created:
+        raise BusinessError("Hôm nay bạn đã vào ca rồi.")
+    return now_t
+
+
+@transaction.atomic
+def check_out(user):
+    emp = _employee_of(user)
+    today, now_t = _now()
+    att = Attendance.objects.select_for_update().filter(employee=emp, work_date=today).first()
+    if not att or not att.check_in:
+        raise BusinessError("Hôm nay bạn chưa vào ca nên chưa thể ra ca.")
+    if att.check_out:
+        raise BusinessError("Hôm nay bạn đã ra ca rồi.")
+    att.check_out = now_t
+    att.save(update_fields=["check_out"])
+    return now_t
+
+
+def default_range():
+    today = timezone.localdate()
+    return today.replace(day=1), today              # mặc định: đầu tháng -> hôm nay
+
+
+def attendance_queryset(employee=None, date_from=None, date_to=None):
+    qs = Attendance.objects.select_related("employee")
+    if employee:
+        qs = qs.filter(employee=employee)
+    if date_from:
+        qs = qs.filter(work_date__gte=date_from)
+    if date_to:
+        qs = qs.filter(work_date__lte=date_to)
+    return qs
+
+
+@transaction.atomic
+def adjust_attendance(actor, employee, work_date, check_in_t, check_out_t, reason):
+    """Admin bổ sung/điều chỉnh. Có hiệu lực ngay và luôn ghi lịch sử."""
+    reason = (reason or "").strip()
+    if not (employee and work_date and check_in_t and check_out_t and reason):
+        raise BusinessError("Vui lòng nhập đủ nhân viên, ngày, giờ vào, giờ ra và lý do.")
+    if work_date > timezone.localdate():
+        raise BusinessError("Không được chấm công cho ngày trong tương lai.")
+    if check_in_t >= check_out_t:
+        raise BusinessError("Giờ vào phải nhỏ hơn giờ ra.")
+
+    att = Attendance.objects.select_for_update().filter(employee=employee, work_date=work_date).first()
+    old_in = old_out = None
+    if att:
+        old_in, old_out = att.check_in, att.check_out
+        att.check_in, att.check_out = check_in_t, check_out_t
+        att.save(update_fields=["check_in", "check_out"])
+    else:
+        att = Attendance.objects.create(
+            employee=employee, work_date=work_date, check_in=check_in_t, check_out=check_out_t)
+
+    AttendanceHistory.objects.create(
+        attendance=att, old_check_in=old_in, old_check_out=old_out,
+        new_check_in=check_in_t, new_check_out=check_out_t,
+        edited_by=actor, reason=reason)
+    audit.log(actor, "attendance.adjust", f"attendance:{att.pk}",
+              f"{employee.code} {work_date}: {old_in}-{old_out} -> {check_in_t}-{check_out_t}. Lý do: {reason}")
+    return att

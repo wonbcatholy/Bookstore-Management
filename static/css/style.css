@@ -537,6 +537,18 @@ code {
     border: 1px solid var(--color-border);
 }
 
+.badge--success {
+    background-color: var(--color-success-bg);
+    color: var(--color-success);
+    border: 1px solid var(--color-success-border);
+}
+
+.badge--danger {
+    background-color: var(--color-danger-bg);
+    color: var(--color-danger);
+    border: 1px solid var(--color-danger-border);
+}
+
 /* ==========================================================================
    Component: Buttons
    ========================================================================== */
@@ -791,6 +803,14 @@ code {
 .form-control-wrap textarea {
     resize: vertical;
     min-height: 84px;
+}
+
+.form-control-wrap input:disabled,
+.form-control-wrap select:disabled,
+.form-control-wrap textarea:disabled {
+    background-color: var(--color-surface-muted);
+    color: var(--color-text-muted);
+    cursor: not-allowed;
 }
 
 .form-control-wrap input:focus,
@@ -1103,6 +1123,575 @@ code {
     border-radius: var(--radius-md);
 }
 
+/* Book lookup & detail pages (CN06) */
+/* Filter bar: all fields and actions on one row, wrapping on narrow screens.
+   Flex bases are sized so the widest variant (search page for Admin/Inventory:
+   7 fields + 2 buttons) still fits the 1200px content width. */
+.book-search-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3) var(--space-2);
+    align-items: flex-end;
+}
+
+.book-search-grid > .form-group {
+    flex: 1 1 110px;
+    min-width: 0;
+}
+
+.book-search-grid > .book-search-grid__keyword {
+    flex: 3 1 130px;
+}
+
+.book-search-grid > .book-search-grid__category {
+    flex-basis: 120px;
+}
+
+.book-search-grid > .book-search-grid__price {
+    flex-basis: 90px;
+}
+
+.book-search-grid > .book-search-grid__combine {
+    flex-basis: 125px;
+}
+
+.book-search-grid > .book-search-grid__sort {
+    flex-basis: 170px;
+}
+
+.book-search-grid__actions {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    padding-top: 0;
+}
+
+/* Multi-select category dropdown inside the compact filter bar */
+.category-multiselect {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+}
+
+.category-multiselect__trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1);
+    width: 100%;
+    min-width: 0;
+    padding: 0.55rem 0.65rem 0.55rem 0.75rem;
+    font-family: inherit;
+    font-size: var(--text-sm);
+    line-height: 1.5;
+    color: var(--color-text);
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+    transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.category-multiselect__trigger::-webkit-details-marker {
+    display: none;
+}
+
+.category-multiselect__trigger::after {
+    content: "";
+    flex: 0 0 auto;
+    width: 0.45rem;
+    height: 0.45rem;
+    border-right: 1.5px solid var(--color-text-secondary);
+    border-bottom: 1.5px solid var(--color-text-secondary);
+    transform: translateY(-1px) rotate(45deg);
+    transition: transform var(--transition-fast);
+}
+
+.category-multiselect[open] > .category-multiselect__trigger {
+    border-color: var(--color-primary);
+}
+
+.category-multiselect[open] > .category-multiselect__trigger::after {
+    transform: translateY(2px) rotate(-135deg);
+}
+
+.category-multiselect__trigger:focus {
+    outline: none;
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 3px rgba(24, 49, 83, 0.14);
+}
+
+.form-group--error .category-multiselect__trigger {
+    border-color: var(--color-danger);
+    background-color: #fffafa;
+}
+
+.form-group--error .category-multiselect__trigger:focus {
+    border-color: var(--color-danger);
+    box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.14);
+}
+
+.category-multiselect__value {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.category-multiselect:not([open]) > .category-multiselect__panel {
+    display: none;
+}
+
+.category-multiselect__panel {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 60;
+    min-width: max(100%, 220px);
+    max-width: min(320px, calc(100vw - 2rem));
+    max-height: 280px;
+    overflow-y: auto;
+    padding: var(--space-1);
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+}
+
+.category-multiselect__actions {
+    position: sticky;
+    top: calc(var(--space-1) * -1);
+    z-index: 1;
+    display: flex;
+    justify-content: flex-end;
+    margin: calc(var(--space-1) * -1) calc(var(--space-1) * -1) var(--space-1);
+    padding: 0.35rem var(--space-2);
+    background-color: var(--color-surface);
+    border-bottom: 1px solid var(--color-border);
+}
+
+.category-multiselect__actions[hidden] {
+    display: none;
+}
+
+.category-multiselect__clear {
+    padding: 0.1rem 0.35rem;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-primary);
+    font-family: inherit;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.category-multiselect__clear:hover:not(:disabled) {
+    background-color: var(--color-primary-soft);
+    text-decoration: underline;
+}
+
+.category-multiselect__clear:disabled {
+    color: var(--color-text-muted);
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.category-multiselect__list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.category-multiselect__option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0.4rem 0.55rem;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-sm);
+    line-height: 1.35;
+    color: var(--color-text);
+    cursor: pointer;
+    user-select: none;
+}
+
+.category-multiselect__option:hover,
+.category-multiselect__option:has(input:focus-visible) {
+    background-color: var(--color-primary-soft);
+    color: var(--color-primary);
+}
+
+.category-multiselect__option input[type="checkbox"] {
+    flex: 0 0 auto;
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    accent-color: var(--color-primary);
+    cursor: pointer;
+}
+
+.category-multiselect__option input[type="checkbox"]:focus:not(:focus-visible) {
+    box-shadow: none;
+}
+
+.category-multiselect__option-label {
+    min-width: 0;
+    word-break: break-word;
+}
+
+.category-multiselect__empty {
+    margin: 0;
+    padding: 0.5rem 0.6rem;
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+    font-style: italic;
+}
+
+.book-results-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.book-results-card__summary {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-text-secondary);
+}
+
+.book-table__code {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+}
+
+.book-table__link {
+    text-decoration: none;
+    color: var(--color-primary);
+}
+
+.book-table__link:hover {
+    text-decoration: underline;
+    color: var(--color-primary-hover);
+}
+
+.book-table__title {
+    font-weight: 600;
+}
+
+.book-table__wrap {
+    white-space: normal !important;
+    min-width: 160px;
+}
+
+/* Author names wrap within a narrower column to leave room for other columns. */
+.book-table__wrap.book-table__authors {
+    min-width: 120px;
+    width: 160px;
+    max-width: 180px;
+}
+
+.book-table__year {
+    font-variant-numeric: tabular-nums;
+}
+
+.book-table__num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.book-table__center {
+    text-align: center;
+}
+
+.book-table__actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.book-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-1);
+}
+
+.book-pagination__ellipsis {
+    padding: 0 var(--space-1);
+    color: var(--color-text-muted);
+    font-size: var(--text-sm);
+}
+
+/* Repeatable searchable catalog picker (CN07 author/category rows) */
+.catalog-picker {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.catalog-picker__rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.catalog-picker__row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.catalog-picker__row-main {
+    display: flex;
+    align-items: stretch;
+    gap: var(--space-2);
+}
+
+.catalog-picker__control {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.catalog-picker__remove {
+    flex: 0 0 auto;
+    min-width: 38px;
+    font-size: 1.1rem;
+    line-height: 1;
+}
+
+.catalog-picker__remove[hidden],
+.catalog-picker__add[hidden] {
+    display: none;
+}
+
+.catalog-picker__row-error[hidden] {
+    display: none;
+}
+
+.catalog-picker__footer {
+    display: flex;
+    align-items: center;
+}
+
+.catalog-combobox {
+    position: relative;
+}
+
+.form-control-wrap .catalog-combobox__input {
+    padding-right: 2.25rem;
+}
+
+.catalog-picker__row--error .catalog-combobox__input {
+    border-color: var(--color-danger);
+    background-color: #fffafa;
+}
+
+.catalog-combobox__clear {
+    position: absolute;
+    top: 50%;
+    right: 0.4rem;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-text-muted);
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.catalog-combobox__clear:hover {
+    color: var(--color-text);
+    background-color: var(--color-surface-muted);
+}
+
+.catalog-combobox__clear[hidden] {
+    display: none;
+}
+
+.catalog-combobox__listbox {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 50;
+    list-style: none;
+    margin: 0;
+    padding: var(--space-1);
+    max-height: 220px;
+    overflow-y: auto;
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+}
+
+.catalog-combobox__listbox[hidden] {
+    display: none;
+}
+
+.catalog-combobox__option {
+    padding: 0.5rem 0.65rem;
+    min-height: 36px;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-sm);
+    color: var(--color-text);
+    cursor: pointer;
+    user-select: none;
+}
+
+.catalog-combobox__option.is-active,
+.catalog-combobox__option:hover:not(.is-disabled) {
+    background-color: var(--color-primary-soft);
+    color: var(--color-primary);
+}
+
+.catalog-combobox__option.is-selected {
+    font-weight: 600;
+}
+
+.catalog-combobox__option.is-disabled {
+    color: var(--color-text-muted);
+    cursor: not-allowed;
+    font-style: italic;
+}
+
+.catalog-combobox__empty {
+    padding: 0.55rem 0.65rem;
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+    font-style: italic;
+}
+
+.book-detail-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+.book-detail-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--color-border);
+}
+
+.book-detail-card__title {
+    margin: 0;
+    font-size: var(--text-lg);
+    color: var(--color-primary);
+}
+
+.book-detail-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4) var(--space-6);
+    margin: 0;
+}
+
+.book-detail-list__item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.book-detail-list__item--full {
+    grid-column: 1 / -1;
+}
+
+.book-detail-list__term {
+    font-size: var(--text-xs);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--color-text-muted);
+}
+
+.book-detail-list__value {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-text);
+    word-break: break-word;
+}
+
+.book-detail-list__value--mono {
+    font-family: var(--font-mono);
+}
+
+.book-detail-list__value--price {
+    font-weight: 700;
+    color: var(--color-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.book-detail-list__empty {
+    color: var(--color-text-muted);
+    font-style: italic;
+}
+
+/* Book catalog management tabs (CN08) */
+.catalog-tabs {
+    border-bottom: 1px solid var(--color-border);
+}
+
+.catalog-tabs__list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    list-style: none;
+    margin: 0 0 -1px;
+    padding: 0;
+}
+
+.catalog-tabs__link {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.65rem var(--space-4);
+    border: 1px solid transparent;
+    border-bottom: 2px solid transparent;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--color-text-secondary);
+    text-decoration: none;
+    transition: color var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.catalog-tabs__link:hover {
+    color: var(--color-primary);
+    background-color: var(--color-primary-soft);
+}
+
+.catalog-tabs__link--active {
+    color: var(--color-primary);
+    background-color: var(--color-surface);
+    border-color: var(--color-border) var(--color-border) var(--color-primary);
+}
+
+.book-search-grid > .catalog-search-grid__status {
+    flex: 1 1 180px;
+}
+
+.catalog-table__desc {
+    max-width: 340px;
+}
+
 /* ==========================================================================
    Standalone Pages: Login & Error Pages (403 / 404)
    ========================================================================== */
@@ -1256,8 +1845,13 @@ code {
         padding: var(--space-4);
     }
 
-    .uikit-two-col {
+    .uikit-two-col,
+    .book-detail-list {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .book-search-grid > .book-search-grid__keyword {
+        flex-basis: 100%;
     }
 }
 

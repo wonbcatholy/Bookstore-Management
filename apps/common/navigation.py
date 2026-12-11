@@ -99,18 +99,21 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Tra cứu sách",
                 srs="CN-06",
                 roles=frozenset({ADMIN, SALES, INVENTORY}),
+                url_name="books:search",
             ),
             MenuItem(
                 slug="books",
                 label="Quản lý sách",
                 srs="CN-07",
                 roles=frozenset({ADMIN, INVENTORY}),
+                url_name="books:manage_list",
             ),
             MenuItem(
                 slug="catalog",
                 label="Danh mục sách",
                 srs="CN-08",
                 roles=frozenset({ADMIN, INVENTORY}),
+                url_name="books:catalog_index",
             ),
             MenuItem(
                 slug="suppliers",
@@ -141,18 +144,21 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Chấm công cá nhân",
                 srs="CN-05",
                 roles=frozenset({SALES, INVENTORY}),
+                url_name="staff:attendance_me",
             ),
             MenuItem(
                 slug="attendance",
                 label="Quản lý chấm công",
                 srs="CN-05",
                 roles=frozenset({ADMIN}),
+                url_name="staff:attendance_manage",
             ),
             MenuItem(
                 slug="employees",
                 label="Nhân viên",
                 srs="CN-04",
                 roles=frozenset({ADMIN}),
+                url_name="staff:employee_list",
             ),
         ),
     ),
@@ -164,12 +170,14 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Tài khoản",
                 srs="CN-02",
                 roles=frozenset({ADMIN}),
+                url_name="accounts:user_list",
             ),
             MenuItem(
                 slug="roles",
                 label="Vai trò và phân quyền",
                 srs="CN-03",
                 roles=frozenset({ADMIN}),
+                url_name="accounts:role_list",
             ),
             MenuItem(
                 slug="reports",
@@ -214,19 +222,23 @@ def build_navigation_menu(user_roles: set[str], current_path: str = "") -> list[
     Sections containing no visible items are omitted.
     """
     visible_sections: list[dict] = []
+    max_active_len = 0
     for section in MENU_SECTIONS:
         visible_items = []
         for item in section.items:
             if not item.is_allowed(user_roles):
                 continue
             url = item.get_url()
+            matches = _is_path_active(url, current_path)
+            if matches and len(url) > max_active_len:
+                max_active_len = len(url)
             visible_items.append(
                 {
                     "slug": item.slug,
                     "label": item.label,
                     "srs": item.srs,
                     "url": url,
-                    "is_active": _is_path_active(url, current_path),
+                    "is_active": matches,
                     "is_placeholder": item.url_name is None,
                 }
             )
@@ -237,17 +249,10 @@ def build_navigation_menu(user_roles: set[str], current_path: str = "") -> list[
                     "items": visible_items,
                 }
             )
-
-    # Nested URLs (e.g. /customers/ and /customers/loyalty/): keep only the most
-    # specific active item so a single sidebar entry is highlighted.
-    active_items = [
-        item
-        for section in visible_sections
-        for item in section["items"]
-        if item["is_active"]
-    ]
-    if len(active_items) > 1:
-        best = max(active_items, key=lambda item: len(item["url"]))
-        for item in active_items:
-            item["is_active"] = item is best
+    if max_active_len:
+        for section in visible_sections:
+            for item in section["items"]:
+                item["is_active"] = (
+                    item["is_active"] and len(item["url"]) == max_active_len
+                )
     return visible_sections
