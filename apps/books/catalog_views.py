@@ -25,12 +25,16 @@ from apps.books.catalog_services import (
     SAVE_ERROR_MESSAGE,
     STATUS_AUDIT_ACTION_LABELS,
     CatalogDeleteBlockedError,
+    CatalogDeleteStaleError,
     CatalogInvalidStatusTransitionError,
     CatalogSpec,
+    CatalogStaleError,
     DuplicateCatalogNameError,
     build_catalog_display,
     can_manage_catalog,
     can_view_catalog,
+    compute_catalog_delete_token,
+    compute_catalog_identity_token,
     create_catalog_item,
     delete_catalog_item,
     discontinue_catalog_item,
@@ -44,6 +48,7 @@ from apps.books.catalog_services import (
     is_item_discontinued,
     query_catalog_items,
     reactivate_catalog_item,
+    tokens_match,
     update_catalog_item,
 )
 from apps.books.models import TrangThaiSuDung
@@ -436,10 +441,79 @@ def catalog_update(request, group: str, code: str):
         return _render_not_found(request, spec, code, cancel_url)
 
     item_code = get_item_code(spec, item)
+    try:
+        current_token = compute_catalog_identity_token(spec, item_code)
+    except DatabaseError:
+        if is_post:
+            messages.error(request, SAVE_ERROR_MESSAGE)
+            load_error = ""
+        else:
+            load_error = CATALOG_LOAD_ERROR_MESSAGE
+        return render(
+            request,
+            "books/catalog/form.html",
+            {
+                "spec": spec,
+                "form": None,
+                "item": build_catalog_display(spec, item),
+                "is_edit": True,
+                "cancel_url": cancel_url,
+                "load_error": load_error,
+                "load_error_messages": _error_messages_list(load_error),
+            },
+        )
+
+    def _render_stale_update():
+        messages.error(request, spec.stale_message)
+        try:
+            refreshed = get_catalog_item(spec, code)
+            if refreshed is None:
+                return _render_not_found(request, spec, code, cancel_url)
+            fresh_token = compute_catalog_identity_token(
+                spec, get_item_code(spec, refreshed)
+            )
+            fresh_form = CatalogItemForm(
+                spec=spec,
+                instance=refreshed,
+                catalog_token=fresh_token,
+            )
+        except DatabaseError:
+            return render(
+                request,
+                "books/catalog/form.html",
+                {
+                    "spec": spec,
+                    "form": None,
+                    "item": None,
+                    "is_edit": True,
+                    "cancel_url": cancel_url,
+                    "load_error": "",
+                    "load_error_messages": [],
+                },
+            )
+        return render(
+            request,
+            "books/catalog/form.html",
+            {
+                "spec": spec,
+                "form": fresh_form,
+                "item": build_catalog_display(spec, refreshed),
+                "is_edit": True,
+                "cancel_url": cancel_url,
+                "load_error": "",
+                "load_error_messages": [],
+            },
+        )
+
+    expected_token = request.POST.get("catalog_token", "").strip() if is_post else ""
+    if is_post and not tokens_match(current_token, expected_token):
+        return _render_stale_update()
+
     form = CatalogItemForm(
         data=request.POST if is_post else None,
         spec=spec,
         instance=item,
+        catalog_token=current_token,
     )
 
     if is_post:
@@ -456,9 +530,12 @@ def catalog_update(request, group: str, code: str):
                     item_code,
                     ten=form.cleaned_data["ten"],
                     mo_ta=form.cleaned_data["mo_ta"],
+                    expected_token=expected_token,
                 )
             except spec.model.DoesNotExist:
                 return _render_not_found(request, spec, code, cancel_url)
+            except CatalogStaleError:
+                return _render_stale_update()
             except DuplicateCatalogNameError as exc:
                 form.add_error("ten", str(exc))
             except DatabaseError:
@@ -526,18 +603,77 @@ def _handle_catalog_status_change(
         ctx.update(overrides)
         return ctx
 
+    def _render_stale_status():
+        messages.error(request, spec.stale_message)
+        try:
+            refreshed = get_catalog_item(spec, code)
+            if refreshed is None:
+                return _render_not_found(request, spec, code, cancel_url)
+            refreshed_code = get_item_code(spec, refreshed)
+            refreshed_count = get_linked_book_count(spec, refreshed)
+            refreshed_already = (
+                is_item_discontinued(refreshed)
+                if discontinue
+                else not is_item_discontinued(refreshed)
+            )
+            fresh_form = None
+            if not refreshed_already:
+                fresh_token = compute_catalog_identity_token(spec, refreshed_code)
+                fresh_form = CatalogStatusChangeForm(
+                    action_label_lower=action_label_lower,
+                    spec=spec,
+                    catalog_token=fresh_token,
+                )
+        except DatabaseError:
+            return render(
+                request,
+                "books/catalog/status_confirm.html",
+                _base_context(),
+            )
+        return render(
+            request,
+            "books/catalog/status_confirm.html",
+            _base_context(
+                item=build_catalog_display(spec, refreshed),
+                linked_book_count=refreshed_count,
+                form=fresh_form,
+            ),
+        )
+
+    expected_token = request.POST.get("catalog_token", "").strip() if is_post else ""
     try:
         item = get_catalog_item(spec, code)
         if item is None:
             return _render_not_found(request, spec, code, cancel_url)
         item_code = get_item_code(spec, item)
         detail_url = _catalog_detail_url(spec, item_code, return_query)
-        already_in_target_state = (
-            is_item_discontinued(item) if discontinue else not is_item_discontinued(item)
+        current_token = compute_catalog_identity_token(spec, item_code)
+    except DatabaseError:
+        if is_post:
+            messages.error(request, SAVE_ERROR_MESSAGE)
+            load_error = ""
+        else:
+            load_error = CATALOG_LOAD_ERROR_MESSAGE
+        return render(
+            request,
+            "books/catalog/status_confirm.html",
+            _base_context(
+                load_error=load_error,
+                load_error_messages=_error_messages_list(load_error),
+            ),
         )
-        if already_in_target_state:
-            messages.warning(request, already_message)
-            return redirect(detail_url)
+
+    if is_post and not tokens_match(current_token, expected_token):
+        return _render_stale_status()
+
+    already_in_target_state = (
+        is_item_discontinued(item) if discontinue else not is_item_discontinued(item)
+    )
+    if already_in_target_state:
+        messages.warning(request, already_message)
+        return redirect(detail_url)
+
+    try:
         linked_book_count = get_linked_book_count(spec, item)
     except DatabaseError:
         if is_post:
@@ -559,6 +695,7 @@ def _handle_catalog_status_change(
             data=request.POST,
             action_label_lower=action_label_lower,
             spec=spec,
+            catalog_token=current_token,
         )
         if form.is_valid():
             try:
@@ -567,9 +704,12 @@ def _handle_catalog_status_change(
                     item_code,
                     reason=form.cleaned_data["ly_do"],
                     user=request.user,
+                    expected_token=expected_token,
                 )
             except spec.model.DoesNotExist:
                 return _render_not_found(request, spec, code, cancel_url)
+            except CatalogStaleError:
+                return _render_stale_status()
             except CatalogInvalidStatusTransitionError as exc:
                 messages.warning(request, str(exc))
                 return redirect(detail_url)
@@ -582,6 +722,7 @@ def _handle_catalog_status_change(
         form = CatalogStatusChangeForm(
             action_label_lower=action_label_lower,
             spec=spec,
+            catalog_token=current_token,
         )
 
     return render(
@@ -619,9 +760,10 @@ def catalog_delete(request, group: str, code: str):
     list_back_url = _catalog_list_url(spec, return_query)
     is_post = request.method == "POST"
 
-    def _error_response():
+    def _error_response(*, record_save_error: bool = True):
         if is_post:
-            messages.error(request, SAVE_ERROR_MESSAGE)
+            if record_save_error:
+                messages.error(request, SAVE_ERROR_MESSAGE)
             load_error = ""
         else:
             load_error = CATALOG_LOAD_ERROR_MESSAGE
@@ -631,6 +773,7 @@ def catalog_delete(request, group: str, code: str):
             {
                 "spec": spec,
                 "item": None,
+                "confirm_token": "",
                 "linked_book_count": 0,
                 "is_blocked": False,
                 "blocked_messages": [],
@@ -652,38 +795,47 @@ def catalog_delete(request, group: str, code: str):
     is_blocked = False
     blocked_message = ""
     linked_book_count = 0
+    save_error_recorded = False
 
     if is_post:
+        expected_token = request.POST.get("confirm_token", "").strip()
         try:
-            delete_catalog_item(spec, item_code, user=request.user)
+            delete_catalog_item(
+                spec,
+                item_code,
+                user=request.user,
+                expected_token=expected_token,
+            )
         except spec.model.DoesNotExist:
             return _render_not_found(request, spec, code, list_back_url)
+        except CatalogDeleteStaleError as exc:
+            messages.error(request, str(exc))
+            save_error_recorded = True
+            try:
+                refreshed = get_catalog_item(spec, code)
+                if refreshed is None:
+                    return _render_not_found(request, spec, code, list_back_url)
+                item = refreshed
+                blockers = get_catalog_delete_blockers(spec, item)
+                is_blocked = blockers.is_blocked
+                linked_book_count = blockers.book_count
+            except DatabaseError:
+                return _error_response(record_save_error=False)
         except CatalogDeleteBlockedError as exc:
             is_blocked = True
             blocked_message = str(exc)
             linked_book_count = exc.blockers.book_count
             messages.error(request, blocked_message)
+            save_error_recorded = True
         except DatabaseError:
             messages.error(request, SAVE_ERROR_MESSAGE)
+            save_error_recorded = True
             try:
                 blockers = get_catalog_delete_blockers(spec, item)
                 is_blocked = blockers.is_blocked
                 linked_book_count = blockers.book_count
             except DatabaseError:
-                return render(
-                    request,
-                    "books/catalog/delete.html",
-                    {
-                        "spec": spec,
-                        "item": None,
-                        "linked_book_count": 0,
-                        "is_blocked": False,
-                        "blocked_messages": [],
-                        "cancel_url": list_back_url,
-                        "load_error": "",
-                        "load_error_messages": [],
-                    },
-                )
+                return _error_response(record_save_error=False)
         else:
             messages.success(request, spec.delete_success_message)
             return redirect(list_back_url)
@@ -697,12 +849,18 @@ def catalog_delete(request, group: str, code: str):
         if is_blocked:
             blocked_message = blockers.format_message(spec)
 
+    try:
+        confirm_token = compute_catalog_delete_token(spec, item)
+    except DatabaseError:
+        return _error_response(record_save_error=not save_error_recorded)
+
     return render(
         request,
         "books/catalog/delete.html",
         {
             "spec": spec,
             "item": build_catalog_display(spec, item),
+            "confirm_token": confirm_token,
             "linked_book_count": linked_book_count,
             "is_blocked": is_blocked,
             "blocked_messages": (

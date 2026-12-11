@@ -67,6 +67,7 @@
 
             <form method="post" class="ui-form">
                 {% csrf_token %}
+                <input type="hidden" name="confirm_token" value="{{ confirm_token }}">
                 <div class="ui-form__actions">
                     {% include "components/button.html" with label="Xác nhận xóa" type="submit" variant="danger" disabled=is_blocked only %}
                     {% include "components/button.html" with label="Hủy" href=cancel_url variant="secondary" only %}

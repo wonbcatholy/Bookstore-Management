@@ -80,18 +80,32 @@ class CatalogItemForm(forms.Form):
         ),
     )
 
-    def __init__(self, *args, spec: CatalogSpec, instance=None, **kwargs):
+    def __init__(
+        self,
+        *args,
+        spec: CatalogSpec,
+        instance=None,
+        catalog_token: str = "",
+        **kwargs,
+    ):
         self.spec = spec
         self.instance = instance
         if instance is not None:
             initial = {
                 "ten": get_item_name(spec, instance),
                 "mo_ta": instance.mo_ta or "",
+                "catalog_token": catalog_token,
             }
             initial.update(kwargs.get("initial") or {})
             kwargs["initial"] = initial
 
         super().__init__(*args, **kwargs)
+        if instance is not None:
+            self.fields["catalog_token"] = forms.CharField(
+                required=False,
+                widget=forms.HiddenInput(),
+                initial=catalog_token,
+            )
         name_field = self.fields["ten"]
         name_field.label = spec.name_label
         name_field.widget.attrs["placeholder"] = f"Nhập {spec.name_label.lower()}..."
@@ -128,6 +142,7 @@ class CatalogItemForm(forms.Form):
 class CatalogStatusChangeForm(forms.Form):
     """Confirmation form capturing a required reason for discontinue or re-activate."""
 
+    catalog_token = forms.CharField(required=False, widget=forms.HiddenInput())
     ly_do = forms.CharField(
         label="Lý do",
         required=True,
@@ -141,7 +156,18 @@ class CatalogStatusChangeForm(forms.Form):
         ),
     )
 
-    def __init__(self, *args, action_label_lower: str, spec: CatalogSpec, **kwargs):
+    def __init__(
+        self,
+        *args,
+        action_label_lower: str,
+        spec: CatalogSpec,
+        catalog_token: str = "",
+        **kwargs,
+    ):
+        if catalog_token:
+            initial = {"catalog_token": catalog_token}
+            initial.update(kwargs.get("initial") or {})
+            kwargs["initial"] = initial
         super().__init__(*args, **kwargs)
         reason_field = self.fields["ly_do"]
         reason_field.label = f"Lý do {action_label_lower}"
