@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}{{ action_title }} {{ spec.label_lower }} | Danh mục sách | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}{{ action_title }} {{ spec.label_lower }}{% endblock %}
+
+{% block page_subtitle %}
+    {% if item %}
+        <p class="page-head__subtitle">{{ spec.code_label }}: <code>{{ item.code }}</code></p>
+    {% endif %}
+{% endblock %}
+
+{% block page_actions %}
+    {% include "components/button.html" with label="Quay lại" href=cancel_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    {% if load_error %}
+        {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
+    {% elif item and form %}
+        <section class="card book-detail-card" aria-label="Xác nhận {{ action_label_lower }} {{ spec.label_lower }}">
+            <div class="alert {% if is_discontinue %}alert--warning{% else %}alert--info{% endif %}" role="alert">
+                <div class="alert__body">
+                    <p class="alert__text">
+                        {% if is_discontinue %}
+                            Sau khi xác nhận, {{ spec.label_lower }} sẽ chuyển sang trạng thái <strong>Ngừng sử dụng</strong>.
+                            Các sách đang liên kết và trạng thái kinh doanh của sách sẽ giữ nguyên,
+                            nhưng không thể gắn mới {{ spec.label_lower }} này cho sách.
+                            Thao tác sẽ được ghi vào nhật ký hệ thống.
+                        {% else %}
+                            Sau khi xác nhận, {{ spec.label_lower }} sẽ chuyển lại sang trạng thái <strong>Đang sử dụng</strong>
+                            và có thể được chọn lại khi thêm hoặc cập nhật sách.
+                            Thao tác sẽ được ghi vào nhật ký hệ thống.
+                        {% endif %}
+                    </p>
+                </div>
+            </div>
+
+            <dl class="book-detail-list">
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">{{ spec.code_label }}</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--mono">{{ item.code }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Số sách liên kết</dt>
+                    <dd class="book-detail-list__value">{{ linked_book_count }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">{{ spec.name_label }}</dt>
+                    <dd class="book-detail-list__value">{{ item.name }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Trạng thái hiện tại</dt>
+                    <dd class="book-detail-list__value">
+                        <span class="badge {% if item.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
+                            {{ item.status_label }}
+                        </span>
+                    </dd>
+                </div>
+            </dl>
+
+            {% with submit_text="Xác nhận "|add:action_label_lower %}
+                {% include "components/form.html" with form=form method="post" novalidate=True submit_label=submit_text submit_variant=submit_variant cancel_href=cancel_url cancel_label="Hủy" %}
+            {% endwith %}
+        </section>
+    {% endif %}
+{% endblock %}
