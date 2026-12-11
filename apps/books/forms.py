@@ -49,7 +49,7 @@ class _FallbackSortChoiceField(forms.ChoiceField):
         return normalized if self.valid_value(normalized) else SORT_DEFAULT
 
 
-class _CategoryMultipleChoiceField(forms.MultipleChoiceField):
+class _FilterMultipleChoiceField(forms.MultipleChoiceField):
     """MultipleChoiceField ignoring blank values and deduplicating while keeping order."""
 
     def to_python(self, value) -> list[str]:
@@ -160,7 +160,7 @@ class BookSearchForm(forms.Form):
             "max_length": f"Từ khóa tìm kiếm không được vượt quá {MAX_KEYWORD_LENGTH} ký tự.",
         },
     )
-    the_loai = _CategoryMultipleChoiceField(
+    the_loai = _FilterMultipleChoiceField(
         label="Thể loại",
         required=False,
         choices=(),
@@ -202,12 +202,14 @@ class BookSearchForm(forms.Form):
             "min_value": "Giá đến không được nhỏ hơn 0.",
         },
     )
-    trang_thai = forms.ChoiceField(
+    trang_thai = _FilterMultipleChoiceField(
         label="Trạng thái",
         required=False,
         choices=STATUS_FILTER_CHOICES,
+        widget=CategoryMultiSelectWidget(count_suffix="trạng thái"),
         error_messages={
             "invalid_choice": "Trạng thái kinh doanh đã chọn không hợp lệ.",
+            "invalid_list": "Trạng thái kinh doanh đã chọn không hợp lệ.",
         },
     )
     ket_hop = forms.ChoiceField(
@@ -282,7 +284,7 @@ class BookSearchForm(forms.Form):
             the_loai=tuple(self.cleaned_data.get("the_loai") or ()),
             gia_tu=self.cleaned_data.get("gia_tu"),
             gia_den=self.cleaned_data.get("gia_den"),
-            trang_thai=self.cleaned_data.get(STATUS_PARAM_NAME, ""),
+            trang_thai=tuple(self.cleaned_data.get(STATUS_PARAM_NAME) or ()),
             ket_hop=self.cleaned_data.get("ket_hop") or COMBINE_AND,
             sap_xep=self.cleaned_data.get(SORT_PARAM_NAME, SORT_DEFAULT),
         )

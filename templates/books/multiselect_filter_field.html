@@ -1,0 +1,13 @@
+<div class="form-group{% if field.errors %} form-group--error{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}">
+    <span class="form-label"{% if field.auto_id %} id="{{ field.auto_id }}_label"{% endif %}>{{ field.label }}</span>
+    <div class="form-control-wrap">
+        {{ field }}
+    </div>
+    {% if field.errors %}
+        <ul class="form-errors"{% if field.auto_id %} id="{{ field.auto_id }}_error"{% endif %} role="alert">
+            {% for error in field.errors %}
+                <li>{{ error }}</li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+</div>

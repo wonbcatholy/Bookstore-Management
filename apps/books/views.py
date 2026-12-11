@@ -62,7 +62,7 @@ from apps.books.services import (
 from apps.common.context_processors import get_request_user_roles
 
 SEARCH_PARAM_NAMES: tuple[str, ...] = tuple(BookSearchForm.base_fields.keys())
-MULTI_VALUE_SEARCH_PARAMS: frozenset[str] = frozenset({"the_loai"})
+MULTI_VALUE_SEARCH_PARAMS: frozenset[str] = frozenset({"the_loai", STATUS_PARAM_NAME})
 MANAGE_LIST_PAGE_SIZE = 20
 
 

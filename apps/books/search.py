@@ -53,10 +53,7 @@ COMBINE_MODE_CHOICES: tuple[tuple[str, str], ...] = (
 )
 
 STATUS_PARAM_NAME = "trang_thai"
-STATUS_FILTER_CHOICES: tuple[tuple[str, str], ...] = (
-    ("", "Tất cả"),
-    *TrangThaiKinhDoanh.choices,
-)
+STATUS_FILTER_CHOICES: tuple[tuple[str, str], ...] = tuple(TrangThaiKinhDoanh.choices)
 
 STOCK_PLACEHOLDER = "—"
 EMPTY_FIELD_PLACEHOLDER = "—"
@@ -83,7 +80,7 @@ class BookSearchCriteria:
     the_loai: tuple[str, ...] = ()
     gia_tu: int | None = None
     gia_den: int | None = None
-    trang_thai: str = ""
+    trang_thai: tuple[str, ...] = ()
     ket_hop: str = COMBINE_AND
     sap_xep: str = SORT_DEFAULT
 
@@ -180,7 +177,7 @@ def matches_book(
     normalized_keyword: str | None = None,
 ) -> bool:
     """Evaluate validated search criteria against a prefetched ``Sach`` instance."""
-    if criteria.has_status and book.trang_thai_kinh_doanh != criteria.trang_thai:
+    if criteria.has_status and book.trang_thai_kinh_doanh not in criteria.trang_thai:
         return False
 
     checks: list[bool] = []
@@ -246,11 +243,11 @@ def query_books(
 ) -> list[Sach]:
     """Return visible books in the requested order, capped by ``limit`` when unfiltered."""
     if criteria.has_status and not can_view_discontinued(user_roles):
-        criteria = replace(criteria, trang_thai="")
+        criteria = replace(criteria, trang_thai=())
     sort_key = criteria.sap_xep if criteria.sap_xep in SORT_LABELS else SORT_DEFAULT
     queryset = get_scoped_books_queryset(user_roles)
     if criteria.has_status:
-        queryset = queryset.filter(trang_thai_kinh_doanh=criteria.trang_thai)
+        queryset = queryset.filter(trang_thai_kinh_doanh__in=criteria.trang_thai)
     db_ordering = DB_SORT_ORDERINGS.get(sort_key)
     if db_ordering is not None and db_ordering != DEFAULT_BOOK_ORDERING:
         queryset = queryset.order_by(*db_ordering)
