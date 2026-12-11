@@ -972,7 +972,8 @@ class BookSearchViewTests(TestCase):
                 self.assertFalse(res.context["show_results"])
                 self.assertIn(error_field, res.context["form"].errors)
                 for key, value in params.items():
-                    self.assertEqual(res.context["form"][key].value(), value)
+                    expected = [value] if key == "the_loai" else value
+                    self.assertEqual(res.context["form"][key].value(), expected)
                 self.assertNotContains(res, "<table")
 
         # 255 characters after stripping whitespace is valid.
@@ -1826,6 +1827,387 @@ class BookSearchViewTests(TestCase):
                     "sap_xep": "ten_asc",
                 },
             )
+
+    def _parse_category_multiselect(self, response) -> dict:
+        class _Parser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.checkboxes: dict[str, bool] = {}
+                self.trigger_attrs: dict[str, str] = {}
+                self.group_attrs: dict[str, str] = {}
+                self.label_text: list[str] = []
+                self.summary_text: list[str] = []
+                self._in_summary = False
+                self._in_label = False
+
+            def handle_starttag(self, tag, attrs):
+                attr_map = {k: ("" if v is None else v) for k, v in attrs}
+                if tag == "summary" and "data-multiselect-trigger" in attr_map:
+                    self.trigger_attrs = attr_map
+                elif tag == "div" and "data-multiselect-panel" in attr_map:
+                    self.group_attrs = attr_map
+                elif tag == "span" and "data-multiselect-summary" in attr_map:
+                    self._in_summary = True
+                elif tag == "span" and attr_map.get("id") == "id_the_loai_label":
+                    self._in_label = True
+                elif (
+                    tag == "input"
+                    and attr_map.get("type") == "checkbox"
+                    and attr_map.get("name") == "the_loai"
+                ):
+                    self.checkboxes[attr_map["value"]] = "checked" in attr_map
+
+            def handle_endtag(self, tag):
+                if tag == "span":
+                    self._in_summary = False
+                    self._in_label = False
+
+            def handle_data(self, data):
+                if self._in_summary:
+                    self.summary_text.append(data)
+                if self._in_label:
+                    self.label_text.append(data)
+
+        parser = _Parser()
+        parser.feed(response.content.decode("utf-8"))
+        return {
+            "checkboxes": parser.checkboxes,
+            "checked": {code for code, is_checked in parser.checkboxes.items() if is_checked},
+            "trigger_attrs": parser.trigger_attrs,
+            "group_attrs": parser.group_attrs,
+            "label": "".join(parser.label_text).strip(),
+            "summary": "".join(parser.summary_text).strip(),
+        }
+
+    def test_multi_category_union_deduplication_and_single_legacy_value(self):
+        tl_kh = TheLoai.objects.create(ma_the_loai="TL-KH", ten_the_loai="Khoa học")
+        book_kh = Sach.objects.create(
+            ma_sach="BK-005",
+            isbn="9786041000005",
+            ten_sach="Vũ trụ học",
+            nam_xuat_ban=2024,
+            gia_ban_hien_hanh=180000,
+            nha_xuat_ban=self.nxb_tre,
+        )
+        book_kh.tac_gia.add(self.tg_carnegie)
+        book_kh.the_loai.add(tl_kh)
+
+        self.client.force_login(self.admin_user)
+        for url_name in ("books:search", "books:manage_list"):
+            with self.subTest(url_name=url_name, case="union"):
+                res = self.client.get(reverse(url_name), {"the_loai": ["TL-KN", "TL-KH"]})
+                self.assertEqual(res.status_code, 200)
+                self.assertTrue(res.context["is_search"])
+                self.assertEqual(self._result_codes(res), ["BK-005", "BK-003", "BK-002"])
+
+            with self.subTest(url_name=url_name, case="overlap_no_duplicate_book"):
+                res = self.client.get(reverse(url_name), {"the_loai": ["TL-VH", "TL-CU"]})
+                self.assertEqual(self._result_codes(res), ["BK-004", "BK-001"])
+
+            with self.subTest(url_name=url_name, case="duplicate_param_harmless"):
+                res = self.client.get(reverse(url_name), {"the_loai": ["TL-CU", "TL-CU"]})
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(res.context["form"].errors, {})
+                self.assertEqual(self._result_codes(res), ["BK-001"])
+
+            with self.subTest(url_name=url_name, case="single_legacy_value"):
+                res = self.client.get(reverse(url_name), {"the_loai": "TL-KN"})
+                self.assertTrue(res.context["is_search"])
+                self.assertEqual(self._result_codes(res), ["BK-003", "BK-002"])
+
+            with self.subTest(url_name=url_name, case="blank_entries_ignored"):
+                res = self.client.get(reverse(url_name), {"the_loai": ["", "TL-CU", ""]})
+                self.assertEqual(res.context["form"].errors, {})
+                self.assertEqual(self._result_codes(res), ["BK-001"])
+
+    def test_multi_category_combines_as_single_condition_under_and_and_or(self):
+        tl_kh = TheLoai.objects.create(ma_the_loai="TL-KH", ten_the_loai="Khoa học")
+        book_kh = Sach.objects.create(
+            ma_sach="BK-005",
+            isbn="9786041000005",
+            ten_sach="Vũ trụ học",
+            nam_xuat_ban=2024,
+            gia_ban_hien_hanh=180000,
+            nha_xuat_ban=self.nxb_tre,
+        )
+        book_kh.tac_gia.add(self.tg_carnegie)
+        book_kh.the_loai.add(tl_kh)
+
+        self.client.force_login(self.admin_user)
+        for url_name in ("books:search", "books:manage_list"):
+            with self.subTest(url_name=url_name, mode="and"):
+                res = self.client.get(
+                    reverse(url_name),
+                    {"q": "carnegie", "the_loai": ["TL-KN", "TL-CU"], "ket_hop": "AND"},
+                )
+                self.assertEqual(self._result_codes(res), ["BK-002"])
+
+            with self.subTest(url_name=url_name, mode="or"):
+                res = self.client.get(
+                    reverse(url_name),
+                    {"q": "vu tru", "the_loai": ["TL-CU", "TL-KN"], "ket_hop": "OR"},
+                )
+                self.assertEqual(
+                    self._result_codes(res), ["BK-005", "BK-003", "BK-002", "BK-001"]
+                )
+
+    def test_multi_category_search_is_not_capped_at_20(self):
+        extra = [
+            Sach(
+                ma_sach=f"MC-{idx:03d}",
+                isbn=f"9786043400{idx:03d}",
+                ten_sach=f"Sách nhiều thể loại {idx:03d}",
+                nam_xuat_ban=2024,
+                gia_ban_hien_hanh=90000,
+                nha_xuat_ban=self.nxb_tre,
+            )
+            for idx in range(1, 25)
+        ]
+        Sach.objects.bulk_create(extra)
+        SachTheLoai.objects.bulk_create(
+            [
+                SachTheLoai(
+                    sach=book,
+                    the_loai=self.tl_vh if idx % 2 == 0 else self.tl_kn,
+                )
+                for idx, book in enumerate(extra)
+            ]
+        )
+        self.client.force_login(self.admin_user)
+        res = self.client.get(
+            reverse("books:search"), {"the_loai": ["TL-VH", "TL-KN"]}
+        )
+        self.assertTrue(res.context["is_search"])
+        self.assertEqual(len(self._result_codes(res)), 28)
+
+    def test_multi_category_unknown_code_shows_error_without_500(self):
+        self.client.force_login(self.admin_user)
+        cases = (
+            (["UNKNOWN"], set(), "Tất cả"),
+            (["TL-VH", "UNKNOWN"], {"TL-VH"}, "Văn học"),
+        )
+        for url_name in ("books:search", "books:manage_list"):
+            for values, expected_checked, expected_summary in cases:
+                with self.subTest(url_name=url_name, values=values):
+                    with patch("apps.books.views.query_books") as mock_query:
+                        res = self.client.get(reverse(url_name), {"the_loai": values})
+                    mock_query.assert_not_called()
+                    self.assertEqual(res.status_code, 200)
+                    self.assertFalse(res.context["show_results"])
+                    self.assertEqual(
+                        res.context["form"].errors.get("the_loai"),
+                        ["Thể loại đã chọn không tồn tại."],
+                    )
+                    self.assertContains(res, 'id="id_the_loai_error"')
+                    self.assertContains(res, "Thể loại đã chọn không tồn tại.")
+                    widget = self._parse_category_multiselect(res)
+                    self.assertEqual(widget["checked"], expected_checked)
+                    self.assertEqual(widget["summary"], expected_summary)
+                    self.assertEqual(widget["trigger_attrs"].get("aria-invalid"), "true")
+                    self.assertEqual(
+                        widget["trigger_attrs"].get("aria-describedby"),
+                        "id_the_loai_error",
+                    )
+
+    def test_multi_category_preserved_in_back_and_pagination_links(self):
+        self.client.force_login(self.admin_user)
+        search_res = self.client.get(
+            reverse("books:search"),
+            {
+                "q": "nguyen",
+                "the_loai": ["TL-VH", "TL-CU"],
+                "ket_hop": "OR",
+                "sap_xep": "gia_asc",
+            },
+        )
+        detail_url = search_res.context["book_rows"][0]["detail_url"]
+        detail_query = parse_qs(urlparse(detail_url).query)
+        self.assertEqual(detail_query.get("the_loai"), ["TL-VH", "TL-CU"])
+        self.assertEqual(detail_query.get("sap_xep"), ["gia_asc"])
+
+        detail_res = self.client.get(detail_url)
+        back_url = detail_res.context["back_url"]
+        self.assertTrue(back_url.startswith("/books/?"))
+        self.assertEqual(
+            parse_qs(urlparse(back_url).query).get("the_loai"), ["TL-VH", "TL-CU"]
+        )
+
+        swapped_res = self.client.get(
+            reverse("books:search"),
+            {"the_loai": ["TL-VH", "TL-KN"], "gia_tu": "200000", "gia_den": "80000"},
+        )
+        swapped_query = parse_qs(
+            urlparse(swapped_res.context["book_rows"][0]["detail_url"]).query
+        )
+        self.assertEqual(swapped_query.get("the_loai"), ["TL-VH", "TL-KN"])
+        self.assertEqual(swapped_query.get("gia_tu"), ["80000"])
+        self.assertEqual(swapped_query.get("gia_den"), ["200000"])
+
+        extra = [
+            Sach(
+                ma_sach=f"MP-{idx:03d}",
+                isbn=f"9786043500{idx:03d}",
+                ten_sach=f"Sách phân trang TL {idx:03d}",
+                nam_xuat_ban=2024,
+                gia_ban_hien_hanh=85000,
+                nha_xuat_ban=self.nxb_tre,
+            )
+            for idx in range(1, 21)
+        ]
+        Sach.objects.bulk_create(extra)
+        SachTheLoai.objects.bulk_create(
+            [
+                SachTheLoai(
+                    sach=book,
+                    the_loai=self.tl_vh if idx % 2 == 0 else self.tl_kn,
+                )
+                for idx, book in enumerate(extra)
+            ]
+        )
+
+        page1 = self.client.get(
+            reverse("books:manage_list"),
+            {"the_loai": ["TL-VH", "TL-KN"]},
+        )
+        next_url = page1.context["next_page_url"]
+        next_query = parse_qs(urlparse(next_url).query)
+        self.assertEqual(next_query.get("the_loai"), ["TL-VH", "TL-KN"])
+        self.assertEqual(next_query.get("page"), ["2"])
+
+        page2_item = next(
+            item for item in page1.context["page_items"] if item.get("number") == 2
+        )
+        self.assertEqual(
+            parse_qs(urlparse(page2_item["url"]).query).get("the_loai"),
+            ["TL-VH", "TL-KN"],
+        )
+
+        page2 = self.client.get(next_url)
+        self.assertEqual(len(self._result_codes(page2)), 4)
+        prev_query = parse_qs(urlparse(page2.context["prev_page_url"]).query)
+        self.assertEqual(prev_query.get("the_loai"), ["TL-VH", "TL-KN"])
+        self.assertEqual(prev_query.get("page"), ["1"])
+
+        manage_detail_url = page2.context["book_rows"][0]["detail_url"]
+        manage_detail_query = parse_qs(urlparse(manage_detail_url).query)
+        self.assertEqual(manage_detail_query.get("the_loai"), ["TL-VH", "TL-KN"])
+        self.assertEqual(manage_detail_query.get("source"), ["manage"])
+        self.assertEqual(manage_detail_query.get("page"), ["2"])
+
+        manage_detail_res = self.client.get(manage_detail_url)
+        manage_back_url = manage_detail_res.context["back_url"]
+        self.assertTrue(manage_back_url.startswith("/books/manage/?"))
+        manage_back_query = parse_qs(urlparse(manage_back_url).query)
+        self.assertEqual(manage_back_query.get("the_loai"), ["TL-VH", "TL-KN"])
+        self.assertEqual(manage_back_query.get("page"), ["2"])
+
+    def test_multi_category_widget_checked_state_summary_and_label(self):
+        self.client.force_login(self.admin_user)
+        cases = (
+            ({}, set(), "Tất cả"),
+            ({"the_loai": ""}, set(), "Tất cả"),
+            ({"the_loai": "TL-VH"}, {"TL-VH"}, "Văn học"),
+            ({"the_loai": ["TL-VH", "TL-VH"]}, {"TL-VH"}, "Văn học"),
+            ({"the_loai": ["TL-VH", "TL-KN"]}, {"TL-VH", "TL-KN"}, "2 thể loại"),
+            (
+                {"the_loai": ["TL-VH", "TL-KN", "TL-CU"]},
+                {"TL-VH", "TL-KN", "TL-CU"},
+                "3 thể loại",
+            ),
+        )
+        for url_name in ("books:search", "books:manage_list"):
+            for params, expected_checked, expected_summary in cases:
+                with self.subTest(url_name=url_name, params=params):
+                    res = self.client.get(reverse(url_name), params)
+                    self.assertEqual(res.status_code, 200)
+                    widget = self._parse_category_multiselect(res)
+                    self.assertEqual(
+                        set(widget["checkboxes"].keys()), {"TL-VH", "TL-KN", "TL-CU"}
+                    )
+                    self.assertEqual(widget["checked"], expected_checked)
+                    self.assertEqual(widget["summary"], expected_summary)
+                    self.assertEqual(widget["label"], "Thể loại")
+                    self.assertIn(
+                        "id_the_loai_label",
+                        widget["trigger_attrs"].get("aria-labelledby", "").split(),
+                    )
+                    self.assertEqual(widget["group_attrs"].get("role"), "group")
+                    self.assertEqual(
+                        widget["group_attrs"].get("aria-labelledby"),
+                        "id_the_loai_label",
+                    )
+
+    def test_multi_category_with_status_sort_and_sales_visibility(self):
+        stopped_kn = Sach.objects.create(
+            ma_sach="BK-005",
+            isbn="9786041000005",
+            ten_sach="Kỹ năng ngừng bán",
+            nam_xuat_ban=2021,
+            gia_ban_hien_hanh=95000,
+            trang_thai_kinh_doanh=TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+            nha_xuat_ban=self.nxb_tre,
+        )
+        stopped_kn.tac_gia.add(self.tg_carnegie)
+        stopped_kn.the_loai.add(self.tl_kn)
+
+        self.client.force_login(self.admin_user)
+        active_desc = self.client.get(
+            reverse("books:search"),
+            {
+                "the_loai": ["TL-VH", "TL-KN"],
+                "trang_thai": TrangThaiKinhDoanh.DANG_KINH_DOANH,
+                "sap_xep": "gia_desc",
+            },
+        )
+        self.assertEqual(self._result_codes(active_desc), ["BK-003", "BK-002", "BK-001"])
+
+        stopped_asc = self.client.get(
+            reverse("books:search"),
+            {
+                "the_loai": ["TL-VH", "TL-KN"],
+                "trang_thai": TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+                "sap_xep": "gia_asc",
+            },
+        )
+        self.assertEqual(self._result_codes(stopped_asc), ["BK-005", "BK-004"])
+
+        stopped_or = self.client.get(
+            reverse("books:search"),
+            {
+                "q": "pho nho",
+                "the_loai": ["TL-KN", "TL-CU"],
+                "ket_hop": "OR",
+                "trang_thai": TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+            },
+        )
+        self.assertEqual(self._result_codes(stopped_or), ["BK-005"])
+
+        self.client.force_login(self.sales_user)
+        sales_union = self.client.get(
+            reverse("books:search"), {"the_loai": ["TL-VH", "TL-KN"]}
+        )
+        self.assertEqual(self._result_codes(sales_union), ["BK-003", "BK-002", "BK-001"])
+
+        sales_or = self.client.get(
+            reverse("books:search"),
+            {"q": "nguyen", "the_loai": ["TL-VH", "TL-KN"], "ket_hop": "OR"},
+        )
+        self.assertEqual(self._result_codes(sales_or), ["BK-003", "BK-002", "BK-001"])
+
+    def test_multi_category_database_error_on_category_load(self):
+        self.client.force_login(self.admin_user)
+        with patch(
+            "apps.books.views.get_category_choices",
+            side_effect=DatabaseError("db down"),
+        ):
+            res = self.client.get(
+                reverse("books:search"),
+                {"q": "minh", "the_loai": ["TL-VH", "TL-KN"]},
+            )
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "Không thể tải dữ liệu sách. Vui lòng thử lại.")
+        self.assertEqual(res.context["form"].errors, {})
+        self.assertEqual(res.context["form"]["the_loai"].value(), ["TL-VH", "TL-KN"])
 
 
 class BookManagementServiceTests(TestCase):
