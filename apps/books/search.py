@@ -54,7 +54,7 @@ COMBINE_MODE_CHOICES: tuple[tuple[str, str], ...] = (
 
 STATUS_PARAM_NAME = "trang_thai"
 STATUS_FILTER_CHOICES: tuple[tuple[str, str], ...] = (
-    ("", "Tất cả trạng thái"),
+    ("", "Tất cả"),
     *TrangThaiKinhDoanh.choices,
 )
 

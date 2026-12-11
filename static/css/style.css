@@ -1124,29 +1124,39 @@ code {
 }
 
 /* Book lookup & detail pages (CN06) */
-/* Filter bar: all fields and actions on one row, wrapping on narrow screens. */
+/* Filter bar: all fields and actions on one row, wrapping on narrow screens.
+   Flex bases are sized so the widest variant (search page for Admin/Inventory:
+   7 fields + 2 buttons) still fits the 1200px content width. */
 .book-search-grid {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-3);
+    gap: var(--space-3) var(--space-2);
     align-items: flex-end;
 }
 
 .book-search-grid > .form-group {
-    flex: 1 1 140px;
+    flex: 1 1 110px;
     min-width: 0;
 }
 
 .book-search-grid > .book-search-grid__keyword {
-    flex: 3 1 180px;
+    flex: 3 1 130px;
+}
+
+.book-search-grid > .book-search-grid__category {
+    flex-basis: 120px;
 }
 
 .book-search-grid > .book-search-grid__price {
-    flex: 1 1 110px;
+    flex-basis: 90px;
+}
+
+.book-search-grid > .book-search-grid__combine {
+    flex-basis: 125px;
 }
 
 .book-search-grid > .book-search-grid__sort {
-    flex: 1 1 180px;
+    flex-basis: 170px;
 }
 
 .book-search-grid__actions {

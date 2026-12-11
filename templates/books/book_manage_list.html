@@ -19,13 +19,13 @@
         <form method="get" action="{{ book_manage_list_url }}" class="ui-form" novalidate>
             <div class="book-search-grid">
                 {% include "components/form_field.html" with field=form.q extra_class="book-search-grid__keyword" only %}
-                {% include "components/form_field.html" with field=form.the_loai only %}
+                {% include "components/form_field.html" with field=form.the_loai extra_class="book-search-grid__category" only %}
                 {% include "components/form_field.html" with field=form.gia_tu extra_class="book-search-grid__price" only %}
                 {% include "components/form_field.html" with field=form.gia_den extra_class="book-search-grid__price" only %}
                 {% if "trang_thai" in form.fields %}
                     {% include "components/form_field.html" with field=form.trang_thai only %}
                 {% endif %}
-                {% include "components/form_field.html" with field=form.ket_hop only %}
+                {% include "components/form_field.html" with field=form.ket_hop extra_class="book-search-grid__combine" only %}
                 <div class="ui-form__actions book-search-grid__actions">
                     {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
                     {% include "components/button.html" with label="Xóa điều kiện" href=book_manage_list_url variant="secondary" only %}

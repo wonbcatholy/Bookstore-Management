@@ -70,7 +70,7 @@ class BookSearchForm(forms.Form):
     the_loai = forms.ChoiceField(
         label="Thể loại",
         required=False,
-        choices=(("", "Tất cả thể loại"),),
+        choices=(("", "Tất cả"),),
         error_messages={
             "invalid_choice": "Thể loại đã chọn không tồn tại.",
         },
@@ -140,7 +140,7 @@ class BookSearchForm(forms.Form):
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
-        self.fields["the_loai"].choices = [("", "Tất cả thể loại"), *category_choices]
+        self.fields["the_loai"].choices = [("", "Tất cả"), *category_choices]
         if not include_status:
             self.fields.pop(STATUS_PARAM_NAME, None)
         if not include_sort:

@@ -1508,11 +1508,10 @@ class BookSearchViewTests(TestCase):
         self.assertEqual(sales_res.status_code, 200)
         self.assertNotIn("trang_thai", sales_res.context["form"].fields)
         self.assertNotContains(sales_res, 'name="trang_thai"')
-        self.assertNotContains(sales_res, "Tất cả trạng thái")
 
     def test_status_filter_values_on_search_and_manage_list(self):
         cases = (
-            ("", ["BK-004", "BK-003", "BK-002", "BK-001"], False, "Tất cả trạng thái"),
+            ("", ["BK-004", "BK-003", "BK-002", "BK-001"], False, "Tất cả"),
             (
                 TrangThaiKinhDoanh.DANG_KINH_DOANH,
                 ["BK-003", "BK-002", "BK-001"],
