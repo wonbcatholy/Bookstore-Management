@@ -160,7 +160,8 @@ def _compact_formset_post_data(post_data: QueryDict, prefix: str = LINE_FORMSET_
     """Drop absent row indices left by removed rows and pack remaining rows densely."""
     total_key = f"{prefix}-TOTAL_FORMS"
     raw_total = (post_data.get(total_key) or "").strip()
-    if not raw_total.isdigit():
+    # Length guard first: int() refuses huge digit strings (server error).
+    if not raw_total.isdigit() or len(raw_total) > len(str(LINE_FORMSET_ABSOLUTE_MAX)):
         return post_data
     total_forms = int(raw_total)
     if total_forms <= 0 or total_forms > LINE_FORMSET_ABSOLUTE_MAX:

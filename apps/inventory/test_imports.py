@@ -882,6 +882,17 @@ class ImportCreateAndEditDraftTests(ImportTestBase):
         self.assertEqual(after["tong_gia_tri"], 200000)
         self.assertEqual(len(after["chi_tiet"]), 2)
 
+    def test_numeric_inputs_have_maxlength_and_huge_total_forms_is_safe(self):
+        res = self.client.get(reverse("inventory:import_create"))
+        self.assertContains(res, 'maxlength="11"')  # quantity: 10 digits + sign
+        self.assertContains(res, 'maxlength="20"')  # price: 19 digits + sign
+        data = _formset_post([(self.book1.pk, "2", "10000")])
+        data[next(k for k in data if k.endswith("-TOTAL_FORMS"))] = "9" * 5000
+        before = PhieuNhap.objects.count()
+        res = self.client.post(reverse("inventory:import_create"), data)
+        self.assertNotEqual(res.status_code, 500)
+        self.assertEqual(PhieuNhap.objects.count(), before)
+
     def test_create_validation_rules(self):
         cases = [
             (
@@ -893,6 +904,17 @@ class ImportCreateAndEditDraftTests(ImportTestBase):
                 "unknown supplier",
                 _formset_post([], ma_nha_cung_cap="NCC999"),
                 SUPPLIER_NOT_FOUND_ERROR_MESSAGE,
+            ),
+            (
+                # Longer than Python's int() digit limit: must be a form error, not HTTP 500.
+                "huge qty string",
+                _formset_post([(self.book1.pk, "9" * 5000, "10000")]),
+                "Số lượng không được vượt quá 2.147.483.647.",
+            ),
+            (
+                "huge price string",
+                _formset_post([(self.book1.pk, "2", "9" * 5000)]),
+                "Đơn giá nhập vượt quá giới hạn cho phép.",
             ),
             (
                 "zero qty",

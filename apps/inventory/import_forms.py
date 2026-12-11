@@ -266,9 +266,18 @@ class ImportReceiptHeaderForm(forms.Form):
         return normalize_optional_text(self.cleaned_data.get("ghi_chu"))
 
 
-def _parse_preview_int(raw_value) -> int | None:
+# Longest accepted text for the numeric line inputs: the digits of the largest
+# allowed value plus an optional leading "-" (so a negative value still gets the
+# precise "không âm / lớn hơn 0" message). Checked before int() so that pasting a
+# huge digit string returns a form error instead of a server error (Python
+# refuses int() on strings longer than its digit limit).
+MAX_QUANTITY_INPUT_LENGTH = len(str(MAX_QUANTITY)) + 1
+MAX_PRICE_INPUT_LENGTH = len(str(MAX_AMOUNT)) + 1
+
+
+def _parse_preview_int(raw_value, max_length: int) -> int | None:
     text = "" if raw_value is None else str(raw_value).strip()
-    if not STRICT_INT_PATTERN.fullmatch(text):
+    if len(text) > max_length or not STRICT_INT_PATTERN.fullmatch(text):
         return None
     return int(text)
 
@@ -291,6 +300,7 @@ class ImportReceiptLineForm(forms.Form):
                 "inputmode": "numeric",
                 "placeholder": "VD: 10",
                 "autocomplete": "off",
+                "maxlength": str(MAX_QUANTITY_INPUT_LENGTH),
                 "data-line-quantity": "",
             }
         ),
@@ -304,6 +314,7 @@ class ImportReceiptLineForm(forms.Form):
                 "inputmode": "numeric",
                 "placeholder": "VD: 50000",
                 "autocomplete": "off",
+                "maxlength": str(MAX_PRICE_INPUT_LENGTH),
                 "data-line-price": "",
             }
         ),
@@ -322,8 +333,8 @@ class ImportReceiptLineForm(forms.Form):
 
     @property
     def preview_line_total(self) -> int:
-        qty = _parse_preview_int(self["so_luong"].value())
-        price = _parse_preview_int(self["don_gia_nhap"].value())
+        qty = _parse_preview_int(self["so_luong"].value(), MAX_QUANTITY_INPUT_LENGTH)
+        price = _parse_preview_int(self["don_gia_nhap"].value(), MAX_PRICE_INPUT_LENGTH)
         if qty is None or price is None or qty <= 0 or price < 0:
             return 0
         return qty * price
@@ -356,6 +367,9 @@ class ImportReceiptLineForm(forms.Form):
             self.add_error("so_luong", "Vui lòng nhập số lượng.")
         elif not STRICT_INT_PATTERN.fullmatch(raw_qty):
             self.add_error("so_luong", "Số lượng phải là số nguyên dương.")
+        elif len(raw_qty) > MAX_QUANTITY_INPUT_LENGTH:
+            formatted_max = f"{MAX_QUANTITY:,}".replace(",", ".")
+            self.add_error("so_luong", f"Số lượng không được vượt quá {formatted_max}.")
         else:
             qty_value = int(raw_qty)
             if qty_value <= 0:
@@ -376,6 +390,8 @@ class ImportReceiptLineForm(forms.Form):
             self.add_error(
                 "don_gia_nhap", "Đơn giá nhập phải là số nguyên không âm (VNĐ)."
             )
+        elif len(raw_price) > MAX_PRICE_INPUT_LENGTH:
+            self.add_error("don_gia_nhap", "Đơn giá nhập vượt quá giới hạn cho phép.")
         else:
             price_value = int(raw_price)
             if price_value < 0:
