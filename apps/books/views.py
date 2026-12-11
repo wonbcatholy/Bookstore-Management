@@ -40,10 +40,12 @@ from apps.books.services import (
     DELETE_SUCCESS_MESSAGE,
     DISCONTINUE_SUCCESS_MESSAGE,
     SAVE_ERROR_MESSAGE,
+    UNSET,
     UPDATE_SUCCESS_MESSAGE,
     BookAlreadyDiscontinuedError,
     BookDeleteBlockedError,
     BookDeleteStaleError,
+    BookDiscontinuedEditError,
     BookStaleError,
     DuplicateISBNError,
     InactiveCatalogError,
@@ -598,8 +600,8 @@ def book_update(request, ma_sach: str):
             is_post=is_post,
         )
 
-    def _render_stale_update():
-        messages.error(request, BOOK_STALE_MESSAGE)
+    def _render_stale_update(message: str = BOOK_STALE_MESSAGE):
+        messages.error(request, message)
         try:
             refreshed = get_books_base_queryset().filter(pk=ma_sach).first()
             if refreshed is None:
@@ -642,6 +644,8 @@ def book_update(request, ma_sach: str):
     if is_post and not tokens_match(current_token, expected_token):
         return _render_stale_update()
 
+    book_is_discontinued = is_discontinued(book)
+
     try:
         form = BookForm(
             data=request.POST if is_post else None,
@@ -670,24 +674,65 @@ def book_update(request, ma_sach: str):
 
         if is_valid:
             try:
-                updated_book = update_book(
-                    book,
-                    ten_sach=form.cleaned_data["ten_sach"],
-                    isbn=form.cleaned_data["isbn"],
-                    nam_xuat_ban=form.cleaned_data["nam_xuat_ban"],
-                    gia_ban_hien_hanh=(
-                        None
-                        if is_discontinued(book)
-                        else form.cleaned_data["gia_ban_hien_hanh"]
-                    ),
-                    mo_ta=form.cleaned_data["mo_ta"],
-                    nha_xuat_ban=form.cleaned_data["nha_xuat_ban"],
-                    authors=form.cleaned_data["tac_gia"],
-                    categories=form.cleaned_data["the_loai"],
-                    expected_token=expected_token,
-                )
+                if book_is_discontinued:
+                    updated_book = update_book(
+                        book,
+                        ten_sach=(
+                            request.POST.get("ten_sach")
+                            if "ten_sach" in request.POST
+                            else UNSET
+                        ),
+                        isbn=(
+                            request.POST.get("isbn")
+                            if "isbn" in request.POST
+                            else UNSET
+                        ),
+                        nam_xuat_ban=(
+                            request.POST.get("nam_xuat_ban")
+                            if "nam_xuat_ban" in request.POST
+                            else UNSET
+                        ),
+                        gia_ban_hien_hanh=(
+                            request.POST.get("gia_ban_hien_hanh")
+                            if "gia_ban_hien_hanh" in request.POST
+                            else UNSET
+                        ),
+                        mo_ta=form.cleaned_data["mo_ta"],
+                        nha_xuat_ban=(
+                            request.POST.get("nha_xuat_ban")
+                            if "nha_xuat_ban" in request.POST
+                            else UNSET
+                        ),
+                        authors=(
+                            request.POST.getlist("tac_gia")
+                            if "tac_gia" in request.POST
+                            else UNSET
+                        ),
+                        categories=(
+                            request.POST.getlist("the_loai")
+                            if "the_loai" in request.POST
+                            else UNSET
+                        ),
+                        expected_token=expected_token,
+                        require_discontinued=True,
+                    )
+                else:
+                    updated_book = update_book(
+                        book,
+                        ten_sach=form.cleaned_data["ten_sach"],
+                        isbn=form.cleaned_data["isbn"],
+                        nam_xuat_ban=form.cleaned_data["nam_xuat_ban"],
+                        gia_ban_hien_hanh=form.cleaned_data["gia_ban_hien_hanh"],
+                        mo_ta=form.cleaned_data["mo_ta"],
+                        nha_xuat_ban=form.cleaned_data["nha_xuat_ban"],
+                        authors=form.cleaned_data["tac_gia"],
+                        categories=form.cleaned_data["the_loai"],
+                        expected_token=expected_token,
+                    )
             except Sach.DoesNotExist:
                 return _render_book_not_found(request, ma_sach, manage_list_url)
+            except BookDiscontinuedEditError as exc:
+                return _render_stale_update(str(exc))
             except BookStaleError:
                 return _render_stale_update()
             except DuplicateISBNError as exc:
