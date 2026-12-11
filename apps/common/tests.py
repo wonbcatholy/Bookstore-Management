@@ -388,13 +388,13 @@ class RoleBasedNavigationTests(TestCase):
         self.assertEqual(len(group_queries), 1)
 
     def test_module_placeholder_queries_group_membership_only_once(self):
-        user = _create_user_with_roles("perf_inv", roles=(INVENTORY,))
+        user = _create_user_with_roles("perf_sales", roles=(SALES,))
         self.client.force_login(user)
 
         # Same 3 queries: session, user, and one cached group-membership query.
         with self.assertNumQueries(3) as ctx:
             response = self.client.get(
-                reverse("module_placeholder", kwargs={"slug": "imports"})
+                reverse("module_placeholder", kwargs={"slug": "invoices"})
             )
 
         self.assertEqual(response.status_code, 200)
@@ -421,12 +421,12 @@ class ModulePlaceholderTests(TestCase):
     def test_disallowed_placeholder_returns_403(self):
         cases = [
             (self.sales_user, "returns"),
-            (self.sales_user, "imports"),
+            (self.sales_user, "store-settings"),
             (self.sales_user, "reports"),
             (self.admin_user, "pos"),
             (self.inv_user, "invoices"),
             (self.inv_user, "returns"),
-            (self.no_role_user, "imports"),
+            (self.no_role_user, "reports"),
             (self.inv_user, "pos"),
             (self.no_role_user, "invoices"),
         ]

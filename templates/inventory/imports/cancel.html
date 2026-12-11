@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% load tz %}
+
+{% block title %}Hủy phiếu nhập | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}Hủy phiếu nhập nháp{% endblock %}
+
+{% block page_subtitle %}
+    {% if receipt %}
+        <p class="page-head__subtitle">Mã phiếu nhập: <code>{{ receipt.code }}</code></p>
+    {% endif %}
+{% endblock %}
+
+{% block page_actions %}
+    {% include "components/button.html" with label="Quay lại" href=cancel_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    {% if load_error %}
+        {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
+    {% elif receipt and form %}
+        <section class="card book-detail-card" aria-label="Xác nhận hủy phiếu nhập">
+            <div class="alert alert--warning" role="alert">
+                <div class="alert__body">
+                    <p class="alert__text">
+                        Sau khi hủy, phiếu nhập sẽ chuyển sang trạng thái <strong>Đã hủy</strong> vĩnh viễn và chỉ có thể xem lại.
+                        Các dòng sách được giữ nguyên làm lịch sử và tồn kho không thay đổi.
+                    </p>
+                </div>
+            </div>
+
+            <dl class="book-detail-list">
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Mã phiếu nhập</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--mono">{{ receipt.code }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Trạng thái hiện tại</dt>
+                    <dd class="book-detail-list__value">
+                        <span class="badge {{ receipt.status_badge_class }}">{{ receipt.status_label }}</span>
+                    </dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Nhà cung cấp</dt>
+                    <dd class="book-detail-list__value">{{ receipt.supplier_display }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Tổng giá trị</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--price">{{ receipt.total_display }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Thời gian lập</dt>
+                    <dd class="book-detail-list__value book-table__year">{{ receipt.created_at|localtime|date:"d/m/Y H:i" }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Số dòng sách</dt>
+                    <dd class="book-detail-list__value">{{ receipt.line_count }}</dd>
+                </div>
+            </dl>
+
+            {% include "components/form.html" with form=form method="post" novalidate=True submit_label="Xác nhận hủy phiếu" submit_variant="danger" cancel_href=cancel_url cancel_label="Hủy" %}
+        </section>
+    {% endif %}
+{% endblock %}

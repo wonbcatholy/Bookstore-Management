@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% load static tz %}
+
+{% block title %}{% if is_edit %}Cập nhật phiếu nhập{% else %}Tạo phiếu nhập{% endif %} | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}{% if is_edit %}Cập nhật phiếu nhập nháp{% else %}Tạo phiếu nhập nháp{% endif %}{% endblock %}
+
+{% block page_subtitle %}
+    {% if is_edit and receipt %}
+        <p class="page-head__subtitle">Mã phiếu nhập: <code>{{ receipt.code }}</code></p>
+    {% else %}
+        <p class="page-head__subtitle">Mã phiếu nhập sẽ được hệ thống tự động sinh khi lưu. Lưu phiếu nháp không làm thay đổi tồn kho.</p>
+    {% endif %}
+{% endblock %}
+
+{% block page_actions %}
+    {% include "components/button.html" with label="Quay lại" href=cancel_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    {% if load_error %}
+        {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
+        {% if is_stale %}
+            <div class="ui-form__actions">
+                {% if reopen_url %}
+                    {% include "components/button.html" with label="Mở lại biểu mẫu" href=reopen_url variant="primary" only %}
+                {% endif %}
+                {% if detail_url %}
+                    {% include "components/button.html" with label="Xem chi tiết phiếu" href=detail_url variant="secondary" only %}
+                {% endif %}
+            </div>
+        {% endif %}
+    {% elif form and line_formset %}
+        <section class="card book-detail-card" aria-label="{% if is_edit %}Biểu mẫu cập nhật phiếu nhập nháp{% else %}Biểu mẫu tạo phiếu nhập nháp{% endif %}">
+            {% if is_edit and receipt %}
+                <dl class="book-detail-list">
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">Mã phiếu nhập</dt>
+                        <dd class="book-detail-list__value book-detail-list__value--mono">{{ receipt.code }}</dd>
+                    </div>
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">Trạng thái</dt>
+                        <dd class="book-detail-list__value">
+                            <span class="badge {{ receipt.status_badge_class }}">{{ receipt.status_label }}</span>
+                        </dd>
+                    </div>
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">Thời gian lập</dt>
+                        <dd class="book-detail-list__value book-table__year">{{ receipt.created_at|localtime|date:"d/m/Y H:i" }}</dd>
+                    </div>
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">Người lập</dt>
+                        <dd class="book-detail-list__value">{{ receipt.creator_display }}</dd>
+                    </div>
+                </dl>
+            {% endif %}
+
+            <form method="post" class="ui-form" novalidate data-import-lines-editor data-prefix="{{ line_formset.prefix }}" data-max-lines="{{ max_import_lines }}">
+                {% csrf_token %}
+                {% for hidden in form.hidden_fields %}
+                    {{ hidden }}
+                {% endfor %}
+
+                {% include "components/form_field.html" with field=form.ma_nha_cung_cap only %}
+                {% include "components/form_field.html" with field=form.ghi_chu only %}
+
+                <div class="import-lines-section">
+                    <div class="import-lines-section__head">
+                        <h2 class="book-detail-card__title">Danh sách sách nhập</h2>
+                        <button type="button" class="btn btn--secondary btn--sm" data-add-import-line{% if line_formset|length >= max_import_lines %} disabled{% endif %}>
+                            Thêm dòng
+                        </button>
+                    </div>
+                    <p class="form-help" role="status" data-import-max-lines-notice{% if line_formset|length < max_import_lines %} hidden{% endif %}>
+                        Đã đạt giới hạn tối đa {{ max_import_lines }} dòng sách cho mỗi phiếu nhập.
+                    </p>
+
+                    {% if lines_error_messages %}
+                        {% include "components/messages.html" with messages=lines_error_messages dismissible=False only %}
+                    {% endif %}
+
+                    {{ line_formset.management_form }}
+
+                    <div class="table-responsive" tabindex="0">
+                        <table class="data-table import-lines-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col" class="import-lines-table__book-col">Sách</th>
+                                    <th scope="col" class="import-lines-table__qty-col">Số lượng</th>
+                                    <th scope="col" class="import-lines-table__price-col">Đơn giá nhập (VNĐ)</th>
+                                    <th scope="col" class="book-table__num import-lines-table__total-col">Thành tiền</th>
+                                    <th scope="col" class="import-lines-table__action-col">Xóa</th>
+                                </tr>
+                            </thead>
+                            <tbody data-import-lines-body>
+                                {% for line_form in line_formset %}
+                                    <tr data-import-line-row>
+                                        <td class="import-lines-table__cell">
+                                            {% include "components/form_field.html" with field=line_form.ma_sach hide_label=True extra_class="import-lines-table__field" only %}
+                                        </td>
+                                        <td class="import-lines-table__cell">
+                                            {% include "components/form_field.html" with field=line_form.so_luong hide_label=True extra_class="import-lines-table__field" only %}
+                                        </td>
+                                        <td class="import-lines-table__cell">
+                                            {% include "components/form_field.html" with field=line_form.don_gia_nhap hide_label=True extra_class="import-lines-table__field" only %}
+                                        </td>
+                                        <td class="book-table__num import-lines-table__line-total" data-line-total>
+                                            {{ line_form.preview_line_total_display }}
+                                        </td>
+                                        <td class="import-lines-table__action-cell">
+                                            <button type="button" class="btn btn--danger btn--sm" data-remove-import-line>
+                                                Xóa dòng
+                                            </button>
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                            <tfoot>
+                                <tr class="import-lines-table__total-row">
+                                    <th scope="row" colspan="3" class="book-table__num">Tổng giá trị</th>
+                                    <td class="book-table__num" data-import-grand-total>
+                                        {{ line_formset.preview_grand_total_display }}
+                                    </td>
+                                    <td></td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+
+                    <p class="form-help">
+                        Đơn giá nhập tính bằng số nguyên VNĐ (không âm), số lượng là số nguyên dương. Tối đa {{ max_import_lines }} dòng sách mỗi phiếu nhập. Có thể lưu phiếu nháp chưa có nhà cung cấp hoặc chưa có dòng sách.
+                    </p>
+                </div>
+
+                <template data-import-line-template>
+                    <tr data-import-line-row>
+                        <td class="import-lines-table__cell">
+                            {% include "components/form_field.html" with field=line_formset.empty_form.ma_sach hide_label=True extra_class="import-lines-table__field" only %}
+                        </td>
+                        <td class="import-lines-table__cell">
+                            {% include "components/form_field.html" with field=line_formset.empty_form.so_luong hide_label=True extra_class="import-lines-table__field" only %}
+                        </td>
+                        <td class="import-lines-table__cell">
+                            {% include "components/form_field.html" with field=line_formset.empty_form.don_gia_nhap hide_label=True extra_class="import-lines-table__field" only %}
+                        </td>
+                        <td class="book-table__num import-lines-table__line-total" data-line-total>0 ₫</td>
+                        <td class="import-lines-table__action-cell">
+                            <button type="button" class="btn btn--danger btn--sm" data-remove-import-line>
+                                Xóa dòng
+                            </button>
+                        </td>
+                    </tr>
+                </template>
+
+                <div class="ui-form__actions">
+                    {% if is_edit %}
+                        {% include "components/button.html" with label="Lưu thay đổi" type="submit" variant="primary" only %}
+                    {% else %}
+                        {% include "components/button.html" with label="Lưu phiếu nháp" type="submit" variant="primary" only %}
+                    {% endif %}
+                    {% include "components/button.html" with label="Hủy" href=cancel_url variant="secondary" only %}
+                </div>
+            </form>
+        </section>
+    {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+    <script src="{% static 'js/import_receipt.js' %}" defer></script>
+{% endblock %}

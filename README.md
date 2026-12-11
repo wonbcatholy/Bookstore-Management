@@ -154,7 +154,9 @@ Tạo `.env` từ `.env.example` (Windows dùng `Copy-Item .env.example .env`; m
 ```bash
 python manage.py migrate
 python manage.py seed_data        # dữ liệu mẫu: 202 sách, tác giả, thể loại, NXB
-python manage.py seed_demo_users  # (tùy chọn) tài khoản demo, xem mục 12
+python manage.py seed_demo_users  # tài khoản demo (admin_demo, sales_demo, inventory_demo), xem mục 12
+python manage.py seed_suppliers   # dữ liệu mẫu: 5 nhà cung cấp
+python manage.py seed_imports     # dữ liệu mẫu: 20 phiếu nhập (cộng tồn kho cho các phiếu đã xác nhận)
 python manage.py runserver
 ```
 
@@ -163,11 +165,14 @@ python manage.py runserver
 ### Sau mỗi lần pull code mới
 
 ```bash
-python manage.py migrate    # nếu có migration mới
-python manage.py seed_data  # bổ sung dữ liệu mẫu mới
+python manage.py migrate          # nếu có migration mới
+python manage.py seed_data        # bổ sung dữ liệu sách và danh mục mẫu mới
+python manage.py seed_demo_users  # đảm bảo tài khoản demo đã tồn tại
+python manage.py seed_suppliers   # bổ sung nhà cung cấp mẫu còn thiếu
+python manage.py seed_imports     # tạo 20 phiếu nhập mẫu nếu chưa có (yêu cầu 3 lệnh seed trên)
 ```
 
-`db.sqlite3` không được commit nên dữ liệu không tự đồng bộ qua Git. `seed_data` chạy lại nhiều lần an toàn: chỉ thêm bản ghi còn thiếu, không xóa/sửa dữ liệu đã nhập, và bỏ qua sách trùng mã hoặc ISBN.
+`db.sqlite3` không được commit nên dữ liệu không tự đồng bộ qua Git. Các lệnh seed đều chạy lại nhiều lần an toàn: `seed_data` chỉ thêm bản ghi còn thiếu và không sửa/xóa dữ liệu đã nhập; `seed_imports` yêu cầu đã có sách, tài khoản demo và nhà cung cấp đang hợp tác, cộng tồn kho đúng một lần cho các phiếu đã xác nhận, và sẽ bỏ qua nếu dữ liệu phiếu nhập mẫu đã tồn tại.
 
 ## 6. Quy tắc Git đề xuất cho nhóm
 

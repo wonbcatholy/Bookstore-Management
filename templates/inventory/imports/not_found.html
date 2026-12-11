@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+
+{% block title %}{{ not_found_message }} | Phiếu nhập sách | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}{{ not_found_message }}{% endblock %}
+
+{% block content %}
+    <section class="card placeholder-card" aria-labelledby="import-not-found-title">
+        <p class="error-card__code">404</p>
+        <h2 id="import-not-found-title" class="placeholder-card__title">{{ not_found_message }}</h2>
+        <p class="placeholder-card__desc">
+            Không có phiếu nhập nào khớp với mã <code>{{ code }}</code>.
+            Vui lòng kiểm tra lại mã hoặc quay lại danh sách phiếu nhập sách.
+        </p>
+        <div class="placeholder-card__actions">
+            {% include "components/button.html" with label="Quay lại" href=back_url variant="primary" only %}
+        </div>
+    </section>
+{% endblock %}
