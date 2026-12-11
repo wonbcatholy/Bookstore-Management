@@ -1,6 +1,8 @@
 """Tests for CN10 – Quản lý phiếu nhập sách."""
 
+from collections import defaultdict
 from datetime import date, datetime, timedelta
+from io import StringIO
 import json
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -9,9 +11,10 @@ from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.core.management import CommandError, call_command
 from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models.deletion import ProtectedError
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -1550,3 +1553,177 @@ class ImportAdminAndCrossModuleFkTests(ImportTestBase):
             delete_book(self.book1, user=self.admin_user, expected_token=token)
         with self.assertRaises(ProtectedError):
             self.book1.delete()
+
+
+class SeedImportsCommandTests(TestCase):
+    def _seed_prerequisites(self) -> None:
+        call_command("seed_data", stdout=StringIO())
+        with override_settings(DEBUG=True):
+            call_command("seed_demo_users", stdout=StringIO())
+        call_command("seed_suppliers", stdout=StringIO())
+
+    def test_seed_imports_creates_20_receipts_updates_stock_and_is_idempotent(self):
+        self._seed_prerequisites()
+
+        out = StringIO()
+        call_command("seed_imports", stdout=out)
+        self.assertIn(
+            "Đã tạo 20 phiếu nhập mẫu (14 đã xác nhận, 4 nháp, 2 đã hủy).",
+            out.getvalue(),
+        )
+
+        receipts = list(
+            PhieuNhap.objects.select_related("ma_nha_cung_cap", "nguoi_lap", "nguoi_huy")
+            .prefetch_related("chi_tiet__ma_sach")
+            .order_by("ngay_tao", "ma_phieu_nhap")
+        )
+        self.assertEqual(len(receipts), 20)
+
+        confirmed = [r for r in receipts if r.trang_thai == TrangThaiPhieuNhap.DA_XAC_NHAN]
+        drafts = [r for r in receipts if r.trang_thai == TrangThaiPhieuNhap.NHAP]
+        cancelled = [r for r in receipts if r.trang_thai == TrangThaiPhieuNhap.DA_HUY]
+        self.assertEqual(len(confirmed), 14)
+        self.assertEqual(len(drafts), 4)
+        self.assertEqual(len(cancelled), 2)
+
+        # Draft mix includes at least one without a supplier and one without lines.
+        self.assertTrue(any(r.ma_nha_cung_cap_id is None for r in drafts))
+        self.assertTrue(any(r.chi_tiet.count() == 0 for r in drafts))
+
+        # Cancelled receipts have Vietnamese reason, canceller, and timestamp after creation.
+        for r in cancelled:
+            self.assertTrue((r.ly_do_huy or "").strip())
+            self.assertIsNotNone(r.nguoi_huy_id)
+            self.assertIsNotNone(r.thoi_diem_huy)
+            self.assertGreater(r.thoi_diem_huy, r.ngay_tao)
+
+        # Creators alternate between inventory_demo and admin_demo.
+        creator_names = [r.nguoi_lap.username for r in receipts]
+        expected_creators = [
+            "inventory_demo" if i % 2 == 0 else "admin_demo" for i in range(20)
+        ]
+        self.assertEqual(creator_names, expected_creators)
+
+        now = timezone.now()
+        ninety_days_ago = now - timedelta(days=90)
+        expected_stock: dict[str, int] = defaultdict(int)
+        has_discontinued_line = False
+        draft_or_cancel_only_books: set[str] = set()
+
+        for r in receipts:
+            self.assertGreaterEqual(r.ngay_tao, ninety_days_ago)
+            self.assertLessEqual(r.ngay_tao, now)
+            lines = list(r.chi_tiet.all())
+            book_ids = [line.ma_sach_id for line in lines]
+            self.assertEqual(len(book_ids), len(set(book_ids)))
+            if lines:
+                self.assertLessEqual(len(lines), 6)
+            line_sum = 0
+            for line in lines:
+                self.assertGreaterEqual(line.so_luong, 5)
+                self.assertLessEqual(line.so_luong, 100)
+                self.assertGreaterEqual(line.don_gia_nhap, 0)
+                self.assertEqual(line.thanh_tien, line.so_luong * line.don_gia_nhap)
+                self.assertEqual(line.ten_sach_da_ghi_nhan, line.ma_sach.ten_sach)
+                line_sum += line.thanh_tien
+                if (
+                    line.ma_sach.trang_thai_kinh_doanh
+                    == TrangThaiKinhDoanh.NGUNG_KINH_DOANH
+                ):
+                    has_discontinued_line = True
+                if r.trang_thai == TrangThaiPhieuNhap.DA_XAC_NHAN:
+                    expected_stock[line.ma_sach_id] += line.so_luong
+                else:
+                    draft_or_cancel_only_books.add(line.ma_sach_id)
+            self.assertEqual(r.tong_gia_tri, line_sum)
+
+        self.assertTrue(has_discontinued_line)
+        for r in confirmed:
+            self.assertIsNotNone(r.ma_nha_cung_cap)
+            self.assertEqual(
+                r.ma_nha_cung_cap.trang_thai_hop_tac,
+                TrangThaiHopTac.DANG_HOP_TAC,
+            )
+            self.assertEqual(
+                r.ten_nha_cung_cap_da_ghi_nhan,
+                r.ma_nha_cung_cap.ten_nha_cung_cap,
+            )
+            self.assertTrue(r.da_ap_dung_ton_kho)
+            self.assertGreater(r.chi_tiet.count(), 0)
+            self.assertGreater(r.ngay_xac_nhan, r.ngay_tao)
+
+        # Stock of every seeded book matches exactly the sum of its confirmed lines.
+        stock_snapshot_after_first: dict[str, int] = {}
+        for ma_sach in Sach.objects.values_list("ma_sach", flat=True):
+            actual = inventory_services.lay_so_luong_ton(ma_sach)
+            self.assertEqual(actual, expected_stock.get(ma_sach, 0))
+            stock_snapshot_after_first[ma_sach] = actual
+        for ma_sach in draft_or_cancel_only_books - set(expected_stock):
+            self.assertEqual(stock_snapshot_after_first[ma_sach], 0)
+
+        self.assertEqual(
+            NhatKyThaoTac.objects.filter(
+                loai_doi_tuong=AUDIT_OBJECT_IMPORT, hanh_dong=AUDIT_ACTION_CREATE
+            ).count(),
+            20,
+        )
+        self.assertEqual(
+            NhatKyThaoTac.objects.filter(
+                loai_doi_tuong=AUDIT_OBJECT_IMPORT, hanh_dong=AUDIT_ACTION_CONFIRM
+            ).count(),
+            14,
+        )
+        self.assertEqual(
+            NhatKyThaoTac.objects.filter(
+                loai_doi_tuong=AUDIT_OBJECT_IMPORT, hanh_dong=AUDIT_ACTION_CANCEL
+            ).count(),
+            2,
+        )
+
+        # Re-running creates nothing and leaves stock and audit logs untouched.
+        out_second = StringIO()
+        call_command("seed_imports", stdout=out_second)
+        self.assertIn("đã tồn tại", out_second.getvalue())
+        self.assertEqual(PhieuNhap.objects.count(), 20)
+        for ma_sach, expected_qty in stock_snapshot_after_first.items():
+            self.assertEqual(inventory_services.lay_so_luong_ton(ma_sach), expected_qty)
+
+    def test_seed_imports_appends_after_existing_receipt_codes(self):
+        self._seed_prerequisites()
+        admin_demo = User.objects.get(username="admin_demo")
+        existing = create_import_receipt(user=admin_demo, ghi_chu="Phiếu thực tế sẵn có")
+        self.assertEqual(existing.ma_phieu_nhap, "PN01")
+
+        call_command("seed_imports", stdout=StringIO())
+        self.assertEqual(PhieuNhap.objects.count(), 21)
+        self.assertTrue(PhieuNhap.objects.filter(pk="PN02").exists())
+        self.assertTrue(PhieuNhap.objects.filter(pk="PN21").exists())
+
+    def test_seed_imports_missing_prerequisites_raises_command_error_without_writes(self):
+        # 1. Missing demo users.
+        call_command("seed_data", stdout=StringIO())
+        call_command("seed_suppliers", stdout=StringIO())
+        with self.assertRaises(CommandError) as ctx_users:
+            call_command("seed_imports", stdout=StringIO())
+        self.assertIn("seed_demo_users", str(ctx_users.exception))
+        self.assertEqual(PhieuNhap.objects.count(), 0)
+        self.assertEqual(ChiTietPhieuNhap.objects.count(), 0)
+        self.assertEqual(NhatKyThaoTac.objects.count(), 0)
+
+        # 2. Missing active suppliers (only discontinued exists).
+        with override_settings(DEBUG=True):
+            call_command("seed_demo_users", stdout=StringIO())
+        NhaCungCap.objects.update(trang_thai_hop_tac=TrangThaiHopTac.NGUNG_HOP_TAC)
+        with self.assertRaises(CommandError) as ctx_suppliers:
+            call_command("seed_imports", stdout=StringIO())
+        self.assertIn("seed_suppliers", str(ctx_suppliers.exception))
+        self.assertEqual(PhieuNhap.objects.count(), 0)
+
+        # 3. Missing books.
+        NhaCungCap.objects.update(trang_thai_hop_tac=TrangThaiHopTac.DANG_HOP_TAC)
+        inventory_services.TonKho.objects.all().delete()
+        Sach.objects.all().delete()
+        with self.assertRaises(CommandError) as ctx_books:
+            call_command("seed_imports", stdout=StringIO())
+        self.assertIn("seed_data", str(ctx_books.exception))
+        self.assertEqual(PhieuNhap.objects.count(), 0)
