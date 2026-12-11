@@ -5,6 +5,8 @@ import re
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from urllib.parse import parse_qs, urlparse
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.management import call_command
@@ -17,7 +19,13 @@ from django.utils import timezone
 from apps.accounts.roles import ADMIN, INVENTORY, SALES
 from apps.books import views as book_views
 from apps.books.forms import BookForm, CatalogChoiceIterator
-from apps.books.search import format_vnd, normalize_search_text
+from apps.books.search import (
+    SORT_CHOICES,
+    BookSearchCriteria,
+    format_vnd,
+    normalize_search_text,
+    query_books,
+)
 from apps.books.seed_catalog import compute_isbn13
 from apps.books.services import (
     MAX_BOOK_PRICE,
@@ -1106,6 +1114,306 @@ class BookSearchViewTests(TestCase):
                 )
                 self.assertEqual(missing_res.status_code, 404)
                 self.assertContains(missing_res, "Không tìm thấy sách", status_code=404)
+
+    def test_sort_select_renders_all_options_and_keeps_selection(self):
+        self.client.force_login(self.admin_user)
+        initial_res = self.client.get(reverse("books:search"))
+        self.assertEqual(initial_res.status_code, 200)
+        self.assertContains(initial_res, 'name="sap_xep"')
+        for value, label in SORT_CHOICES:
+            with self.subTest(value=value):
+                self.assertContains(initial_res, label)
+                res = self.client.get(reverse("books:search"), {"sap_xep": value})
+                self.assertEqual(res.status_code, 200)
+                self.assertContains(res, f'<option value="{value}" selected>{label}</option>')
+
+    def test_sort_options_order_vietnamese_titles_and_tie_breaks(self):
+        extra = [
+            ("BK-005", "9786041000005", "Dế Mèn phiêu lưu ký", 2024, 120000),
+            ("BK-006", "9786041000006", "Em bé thông minh", 2021, 80000),
+            ("BK-007", "9786041000007", "Zebra Tales", 2025, 250000),
+            ("BK-008", "9786041000008", "ánh", 2022, 100000),
+            ("BK-009", "9786041000009", "anh", 2022, 100000),
+        ]
+        for code, isbn, title, year, price in extra:
+            Sach.objects.create(
+                ma_sach=code,
+                isbn=isbn,
+                ten_sach=title,
+                nam_xuat_ban=year,
+                gia_ban_hien_hanh=price,
+                nha_xuat_ban=self.nxb_tre,
+            )
+
+        expected_orders = {
+            "": ["BK-009", "BK-008", "BK-007", "BK-006", "BK-005", "BK-004", "BK-003", "BK-002", "BK-001"],
+            "ma_asc": ["BK-001", "BK-002", "BK-003", "BK-004", "BK-005", "BK-006", "BK-007", "BK-008", "BK-009"],
+            "ten_asc": ["BK-004", "BK-008", "BK-009", "BK-003", "BK-001", "BK-002", "BK-005", "BK-006", "BK-007"],
+            "ten_desc": ["BK-007", "BK-006", "BK-005", "BK-002", "BK-001", "BK-003", "BK-008", "BK-009", "BK-004"],
+            "gia_asc": ["BK-001", "BK-006", "BK-004", "BK-008", "BK-009", "BK-002", "BK-005", "BK-003", "BK-007"],
+            "gia_desc": ["BK-003", "BK-007", "BK-002", "BK-005", "BK-004", "BK-008", "BK-009", "BK-001", "BK-006"],
+            "nam_desc": ["BK-003", "BK-007", "BK-002", "BK-005", "BK-001", "BK-008", "BK-009", "BK-006", "BK-004"],
+            "nam_asc": ["BK-004", "BK-006", "BK-008", "BK-009", "BK-001", "BK-002", "BK-005", "BK-003", "BK-007"],
+        }
+
+        self.client.force_login(self.admin_user)
+        for sort_value, expected in expected_orders.items():
+            with self.subTest(sap_xep=sort_value):
+                params = {"sap_xep": sort_value} if sort_value else {}
+                res = self.client.get(reverse("books:search"), params)
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(self._result_codes(res), expected)
+
+        explicit_empty = self.client.get(reverse("books:search"), {"sap_xep": ""})
+        self.assertEqual(self._result_codes(explicit_empty), expected_orders[""])
+
+    def test_unfiltered_sort_applies_before_default_limit(self):
+        Sach.objects.all().delete()
+        bulk_books = [
+            Sach(
+                ma_sach=f"BK-{idx:03d}",
+                isbn=f"9786046000{idx:03d}",
+                ten_sach=f"Mục tiêu {idx:03d}",
+                nam_xuat_ban=2000 + idx,
+                gia_ban_hien_hanh=50000 + idx * 1000,
+                nha_xuat_ban=self.nxb_tre,
+            )
+            for idx in range(1, 26)
+        ]
+        # Discontinued lowest-price book verifies role scoping happens before sorting and slicing.
+        bulk_books.append(
+            Sach(
+                ma_sach="BK-000",
+                isbn="9786046000000",
+                ten_sach="Ánh dương ngừng bán",
+                nam_xuat_ban=1990,
+                gia_ban_hien_hanh=10000,
+                trang_thai_kinh_doanh=TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+                nha_xuat_ban=self.nxb_tre,
+            )
+        )
+        Sach.objects.bulk_create(bulk_books)
+
+        self.client.force_login(self.admin_user)
+        default_res = self.client.get(reverse("books:search"))
+        self.assertEqual(
+            self._result_codes(default_res),
+            [f"BK-{idx:03d}" for idx in range(25, 5, -1)],
+        )
+
+        for sort_value in ("ma_asc", "gia_asc", "nam_asc", "ten_asc"):
+            with self.subTest(role="admin", sap_xep=sort_value):
+                res = self.client.get(reverse("books:search"), {"sap_xep": sort_value})
+                self.assertEqual(
+                    self._result_codes(res),
+                    [f"BK-{idx:03d}" for idx in range(0, 20)],
+                )
+
+        title_desc_res = self.client.get(reverse("books:search"), {"sap_xep": "ten_desc"})
+        self.assertEqual(
+            self._result_codes(title_desc_res),
+            [f"BK-{idx:03d}" for idx in range(25, 5, -1)],
+        )
+
+        self.client.force_login(self.sales_user)
+        sales_cheap = self.client.get(reverse("books:search"), {"sap_xep": "gia_asc"})
+        self.assertEqual(
+            self._result_codes(sales_cheap),
+            [f"BK-{idx:03d}" for idx in range(1, 21)],
+        )
+        self.assertNotIn("BK-000", self._result_codes(sales_cheap))
+
+    def test_sort_only_keeps_unfiltered_state_and_updates_heading(self):
+        self.client.force_login(self.admin_user)
+        default_res = self.client.get(reverse("books:search"))
+        self.assertFalse(default_res.context["is_search"])
+        self.assertContains(
+            default_res,
+            "Hiển thị <strong>4</strong> sách mới nhất (tối đa 20 sách).",
+            html=True,
+        )
+
+        for value, label in SORT_CHOICES:
+            if not value:
+                continue
+            with self.subTest(sap_xep=value):
+                res = self.client.get(reverse("books:search"), {"sap_xep": value})
+                self.assertFalse(res.context["is_search"])
+                self.assertNotContains(res, "mới nhất")
+                self.assertContains(
+                    res,
+                    f"Hiển thị <strong>4</strong> sách (tối đa 20 sách) theo thứ tự: {label}.",
+                    html=True,
+                )
+
+        Sach.objects.all().delete()
+        empty_sorted = self.client.get(reverse("books:search"), {"sap_xep": "gia_asc"})
+        self.assertFalse(empty_sorted.context["is_search"])
+        self.assertContains(empty_sorted, "Chưa có sách nào để hiển thị.")
+        self.assertNotContains(empty_sorted, "Không tìm thấy sách phù hợp.")
+
+    def test_sort_combined_with_filters_returns_all_matches_in_order(self):
+        self.client.force_login(self.admin_user)
+        filtered = self.client.get(
+            reverse("books:search"),
+            {"the_loai": "TL-KN", "sap_xep": "gia_asc"},
+        )
+        self.assertTrue(filtered.context["is_search"])
+        self.assertEqual(self._result_codes(filtered), ["BK-002", "BK-003"])
+
+        or_filtered = self.client.get(
+            reverse("books:search"),
+            {"q": "dac nhan tam", "the_loai": "TL-VH", "ket_hop": "OR", "sap_xep": "ten_asc"},
+        )
+        self.assertEqual(self._result_codes(or_filtered), ["BK-004", "BK-001", "BK-002"])
+
+        Sach.objects.bulk_create(
+            [
+                Sach(
+                    ma_sach=f"FLT-{idx:03d}",
+                    isbn=f"9786045000{idx:03d}",
+                    ten_sach=f"Tuyển tập {idx:03d}",
+                    nam_xuat_ban=2024,
+                    gia_ban_hien_hanh=300000 - idx * 1000,
+                    nha_xuat_ban=self.nxb_tre,
+                )
+                for idx in range(1, 24)
+            ]
+        )
+        uncapped = self.client.get(
+            reverse("books:search"),
+            {"q": "tuyen tap", "sap_xep": "gia_asc"},
+        )
+        self.assertEqual(
+            self._result_codes(uncapped),
+            [f"FLT-{idx:03d}" for idx in range(23, 0, -1)],
+        )
+
+    def test_invalid_sort_falls_back_to_default_order(self):
+        self.client.force_login(self.admin_user)
+        unfiltered = self.client.get(reverse("books:search"), {"sap_xep": "abc"})
+        self.assertEqual(unfiltered.status_code, 200)
+        self.assertTrue(unfiltered.context["show_results"])
+        self.assertFalse(unfiltered.context["is_search"])
+        self.assertEqual(self._result_codes(unfiltered), ["BK-004", "BK-003", "BK-002", "BK-001"])
+        self.assertContains(
+            unfiltered,
+            "Hiển thị <strong>4</strong> sách mới nhất (tối đa 20 sách).",
+            html=True,
+        )
+        self.assertContains(unfiltered, '<option value="" selected>Mới thêm gần nhất</option>')
+        self.assertNotIn("sap_xep=", unfiltered.context["book_rows"][0]["detail_url"])
+
+        filtered = self.client.get(
+            reverse("books:search"),
+            {"q": "nguyen", "sap_xep": "abc"},
+        )
+        self.assertEqual(filtered.status_code, 200)
+        self.assertTrue(filtered.context["show_results"])
+        self.assertEqual(self._result_codes(filtered), ["BK-004", "BK-001"])
+        self.assertNotIn("sap_xep=", filtered.context["book_rows"][0]["detail_url"])
+
+        # Valid sort stays selected when another filter fails validation.
+        invalid_filter = self.client.get(
+            reverse("books:search"),
+            {"gia_tu": "abc", "sap_xep": "gia_desc"},
+        )
+        self.assertFalse(invalid_filter.context["show_results"])
+        self.assertEqual(invalid_filter.context["form"]["sap_xep"].value(), "gia_desc")
+
+        # Direct search helper also falls back safely.
+        direct_codes = [
+            book.ma_sach
+            for book in query_books({ADMIN}, BookSearchCriteria(sap_xep="invalid"))
+        ]
+        self.assertEqual(direct_codes, ["BK-004", "BK-003", "BK-002", "BK-001"])
+
+    def test_detail_back_link_preserves_sort_alone_and_with_filters(self):
+        self.client.force_login(self.admin_user)
+
+        sort_only_res = self.client.get(reverse("books:search"), {"sap_xep": "gia_asc"})
+        sort_only_detail_url = sort_only_res.context["book_rows"][0]["detail_url"]
+        self.assertEqual(
+            parse_qs(urlparse(sort_only_detail_url).query).get("sap_xep"),
+            ["gia_asc"],
+        )
+        sort_only_detail = self.client.get(sort_only_detail_url)
+        back_url = sort_only_detail.context["back_url"]
+        self.assertTrue(back_url.startswith("/books/?"))
+        self.assertEqual(parse_qs(urlparse(back_url).query).get("sap_xep"), ["gia_asc"])
+        returned = self.client.get(back_url)
+        self.assertEqual(self._result_codes(returned), ["BK-001", "BK-004", "BK-002", "BK-003"])
+        self.assertEqual(returned.context["form"]["sap_xep"].value(), "gia_asc")
+
+        combined_res = self.client.get(
+            reverse("books:search"),
+            {"q": "pho nho", "ket_hop": "OR", "sap_xep": "ten_desc"},
+        )
+        combined_detail_url = combined_res.context["book_rows"][0]["detail_url"]
+        combined_detail = self.client.get(f"{combined_detail_url}&ignored=1")
+        self.assertEqual(
+            combined_detail.context["back_url"],
+            "/books/?q=pho+nho&ket_hop=OR&sap_xep=ten_desc",
+        )
+
+    def test_sales_visibility_excludes_discontinued_under_every_sort(self):
+        self.client.force_login(self.sales_user)
+        for sort_value, _label in SORT_CHOICES:
+            with self.subTest(role="sales", sap_xep=sort_value):
+                params = {"sap_xep": sort_value} if sort_value else {}
+                res = self.client.get(reverse("books:search"), params)
+                self.assertEqual(res.status_code, 200)
+                codes = self._result_codes(res)
+                self.assertNotIn("BK-004", codes)
+                self.assertEqual(set(codes), {"BK-001", "BK-002", "BK-003"})
+
+        self.client.force_login(self.admin_user)
+        for sort_value, _label in SORT_CHOICES:
+            with self.subTest(role="admin", sap_xep=sort_value):
+                params = {"sap_xep": sort_value} if sort_value else {}
+                res = self.client.get(reverse("books:search"), params)
+                self.assertIn("BK-004", self._result_codes(res))
+
+    def test_title_sort_avoids_n_plus_one_queries(self):
+        self.client.force_login(self.admin_user)
+        with self.assertNumQueries(7):
+            res = self.client.get(reverse("books:search"), {"sap_xep": "ten_asc"})
+        self.assertEqual(res.status_code, 200)
+
+    def test_manage_list_ignores_sort_parameter_and_omits_sort_control(self):
+        self.client.force_login(self.admin_user)
+        expected_default = ["BK-004", "BK-003", "BK-002", "BK-001"]
+
+        for params in (
+            {},
+            {"sap_xep": "gia_asc"},
+            {"sap_xep": "ten_asc"},
+            {"sap_xep": "abc"},
+        ):
+            with self.subTest(params=params):
+                res = self.client.get(reverse("books:manage_list"), params)
+                self.assertEqual(res.status_code, 200)
+                self.assertNotContains(res, 'name="sap_xep"')
+                self.assertNotIn("sap_xep", res.context["form"].fields)
+                self.assertEqual(res.context["form"].errors, {})
+                self.assertEqual(self._result_codes(res), expected_default)
+                self.assertNotIn("sap_xep=", res.context["book_rows"][0]["detail_url"])
+
+        filtered = self.client.get(
+            reverse("books:manage_list"),
+            {"the_loai": "TL-KN", "sap_xep": "gia_asc"},
+        )
+        self.assertEqual(self._result_codes(filtered), ["BK-003", "BK-002"])
+        self.assertNotIn("sap_xep=", filtered.context["book_rows"][0]["detail_url"])
+
+        detail_from_manage = self.client.get(
+            reverse("books:detail", kwargs={"ma_sach": "BK-001"}),
+            {"source": "manage", "the_loai": "TL-KN", "sap_xep": "gia_asc", "page": "2"},
+        )
+        self.assertEqual(
+            detail_from_manage.context["back_url"],
+            "/books/manage/?the_loai=TL-KN&page=2",
+        )
 
 
 class BookManagementServiceTests(TestCase):
