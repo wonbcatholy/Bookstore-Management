@@ -1,3 +1,4 @@
+import html
 from html.parser import HTMLParser
 from io import StringIO
 import json
@@ -2010,6 +2011,14 @@ class BookSearchViewTests(TestCase):
                     )
 
     def test_multi_category_preserved_in_back_and_pagination_links(self):
+        def raw_hrefs_starting_with(response, prefix: str) -> list[str]:
+            body = response.content.decode("utf-8")
+            return [
+                href
+                for href in re.findall(r'href="([^"]+)"', body)
+                if href.startswith(prefix)
+            ]
+
         self.client.force_login(self.admin_user)
         search_res = self.client.get(
             reverse("books:search"),
@@ -2020,25 +2029,39 @@ class BookSearchViewTests(TestCase):
                 "sap_xep": "gia_asc",
             },
         )
-        detail_url = search_res.context["book_rows"][0]["detail_url"]
+        first_search_code = self._result_codes(search_res)[0]
+        search_detail_hrefs = raw_hrefs_starting_with(
+            search_res, f"/books/{first_search_code}/?"
+        )
+        self.assertTrue(search_detail_hrefs)
+        raw_detail_href = search_detail_hrefs[0]
+        self.assertIn("the_loai=TL-VH&amp;the_loai=TL-CU", raw_detail_href)
+        detail_url = html.unescape(raw_detail_href)
         detail_query = parse_qs(urlparse(detail_url).query)
         self.assertEqual(detail_query.get("the_loai"), ["TL-VH", "TL-CU"])
         self.assertEqual(detail_query.get("sap_xep"), ["gia_asc"])
 
         detail_res = self.client.get(detail_url)
-        back_url = detail_res.context["back_url"]
-        self.assertTrue(back_url.startswith("/books/?"))
+        search_back_hrefs = raw_hrefs_starting_with(detail_res, "/books/?")
+        self.assertTrue(search_back_hrefs)
+        raw_back_href = search_back_hrefs[0]
+        self.assertIn("the_loai=TL-VH&amp;the_loai=TL-CU", raw_back_href)
         self.assertEqual(
-            parse_qs(urlparse(back_url).query).get("the_loai"), ["TL-VH", "TL-CU"]
+            parse_qs(urlparse(html.unescape(raw_back_href)).query).get("the_loai"),
+            ["TL-VH", "TL-CU"],
         )
 
         swapped_res = self.client.get(
             reverse("books:search"),
             {"the_loai": ["TL-VH", "TL-KN"], "gia_tu": "200000", "gia_den": "80000"},
         )
-        swapped_query = parse_qs(
-            urlparse(swapped_res.context["book_rows"][0]["detail_url"]).query
+        first_swapped_code = self._result_codes(swapped_res)[0]
+        swapped_hrefs = raw_hrefs_starting_with(
+            swapped_res, f"/books/{first_swapped_code}/?"
         )
+        self.assertTrue(swapped_hrefs)
+        self.assertIn("the_loai=TL-VH&amp;the_loai=TL-KN", swapped_hrefs[0])
+        swapped_query = parse_qs(urlparse(html.unescape(swapped_hrefs[0])).query)
         self.assertEqual(swapped_query.get("the_loai"), ["TL-VH", "TL-KN"])
         self.assertEqual(swapped_query.get("gia_tu"), ["80000"])
         self.assertEqual(swapped_query.get("gia_den"), ["200000"])
@@ -2069,35 +2092,61 @@ class BookSearchViewTests(TestCase):
             reverse("books:manage_list"),
             {"the_loai": ["TL-VH", "TL-KN"]},
         )
-        next_url = page1.context["next_page_url"]
-        next_query = parse_qs(urlparse(next_url).query)
-        self.assertEqual(next_query.get("the_loai"), ["TL-VH", "TL-KN"])
-        self.assertEqual(next_query.get("page"), ["2"])
-
-        page2_item = next(
-            item for item in page1.context["page_items"] if item.get("number") == 2
+        first_page1_code = self._result_codes(page1)[0]
+        page1_detail_hrefs = raw_hrefs_starting_with(
+            page1, f"/books/{first_page1_code}/?"
         )
-        self.assertEqual(
-            parse_qs(urlparse(page2_item["url"]).query).get("the_loai"),
-            ["TL-VH", "TL-KN"],
-        )
+        self.assertTrue(page1_detail_hrefs)
+        self.assertIn("the_loai=TL-VH&amp;the_loai=TL-KN", page1_detail_hrefs[0])
+        self.assertIn("source=manage", page1_detail_hrefs[0])
 
-        page2 = self.client.get(next_url)
+        page1_nav_hrefs = raw_hrefs_starting_with(page1, "/books/manage/?")
+        page2_hrefs = [
+            href
+            for href in page1_nav_hrefs
+            if parse_qs(urlparse(html.unescape(href)).query).get("page") == ["2"]
+        ]
+        # Both numbered page "2" link and "Sau" link appear in rendered HTML.
+        self.assertGreaterEqual(len(page2_hrefs), 2)
+        for raw_href in page2_hrefs:
+            self.assertIn("the_loai=TL-VH&amp;the_loai=TL-KN", raw_href)
+            next_query = parse_qs(urlparse(html.unescape(raw_href)).query)
+            self.assertEqual(next_query.get("the_loai"), ["TL-VH", "TL-KN"])
+
+        page2 = self.client.get(html.unescape(page2_hrefs[0]))
         self.assertEqual(len(self._result_codes(page2)), 4)
-        prev_query = parse_qs(urlparse(page2.context["prev_page_url"]).query)
-        self.assertEqual(prev_query.get("the_loai"), ["TL-VH", "TL-KN"])
-        self.assertEqual(prev_query.get("page"), ["1"])
+        page2_nav_hrefs = raw_hrefs_starting_with(page2, "/books/manage/?")
+        prev_hrefs = [
+            href
+            for href in page2_nav_hrefs
+            if parse_qs(urlparse(html.unescape(href)).query).get("page") == ["1"]
+        ]
+        # Both "Trước" link and numbered page "1" link appear in rendered HTML.
+        self.assertGreaterEqual(len(prev_hrefs), 2)
+        for raw_href in prev_hrefs:
+            self.assertIn("the_loai=TL-VH&amp;the_loai=TL-KN", raw_href)
+            prev_query = parse_qs(urlparse(html.unescape(raw_href)).query)
+            self.assertEqual(prev_query.get("the_loai"), ["TL-VH", "TL-KN"])
 
-        manage_detail_url = page2.context["book_rows"][0]["detail_url"]
+        first_page2_code = self._result_codes(page2)[0]
+        page2_detail_hrefs = raw_hrefs_starting_with(
+            page2, f"/books/{first_page2_code}/?"
+        )
+        self.assertTrue(page2_detail_hrefs)
+        raw_manage_detail_href = page2_detail_hrefs[0]
+        self.assertIn("the_loai=TL-VH&amp;the_loai=TL-KN", raw_manage_detail_href)
+        manage_detail_url = html.unescape(raw_manage_detail_href)
         manage_detail_query = parse_qs(urlparse(manage_detail_url).query)
         self.assertEqual(manage_detail_query.get("the_loai"), ["TL-VH", "TL-KN"])
         self.assertEqual(manage_detail_query.get("source"), ["manage"])
         self.assertEqual(manage_detail_query.get("page"), ["2"])
 
         manage_detail_res = self.client.get(manage_detail_url)
-        manage_back_url = manage_detail_res.context["back_url"]
-        self.assertTrue(manage_back_url.startswith("/books/manage/?"))
-        manage_back_query = parse_qs(urlparse(manage_back_url).query)
+        manage_back_hrefs = raw_hrefs_starting_with(manage_detail_res, "/books/manage/?")
+        self.assertTrue(manage_back_hrefs)
+        raw_manage_back_href = manage_back_hrefs[0]
+        self.assertIn("the_loai=TL-VH&amp;the_loai=TL-KN", raw_manage_back_href)
+        manage_back_query = parse_qs(urlparse(html.unescape(raw_manage_back_href)).query)
         self.assertEqual(manage_back_query.get("the_loai"), ["TL-VH", "TL-KN"])
         self.assertEqual(manage_back_query.get("page"), ["2"])
 
