@@ -160,25 +160,70 @@ class SupplierModelAndAdminTests(TestCase):
             with transaction.atomic():
                 _make_supplier(code="NCC02", tax_code=None, status="INVALID")
 
-    def test_admin_registration_readonly_and_null_normalization(self):
+    def test_admin_registration_is_strictly_view_only_for_superuser(self):
         self.assertIn(NhaCungCap, admin.site._registry)
         model_admin = admin.site._registry[NhaCungCap]
+        superuser = User.objects.create_superuser(
+            username="admin_view_only_super",
+            email="admin_super@example.com",
+            password="Password@123",
+        )
+        supplier = _make_supplier(code="NCC01", tax_code="0301111111")
         request = RequestFactory().get("/admin/")
-        self.assertEqual(
-            model_admin.get_readonly_fields(request, obj=None),
-            ("trang_thai_hop_tac",),
+        request.user = superuser
+
+        self.assertFalse(model_admin.has_add_permission(request))
+        self.assertFalse(model_admin.has_change_permission(request))
+        self.assertFalse(model_admin.has_change_permission(request, obj=supplier))
+        self.assertFalse(model_admin.has_delete_permission(request))
+        self.assertFalse(model_admin.has_delete_permission(request, obj=supplier))
+        self.assertEqual(model_admin.get_actions(request), {})
+
+        self.client.force_login(superuser)
+        changelist_url = reverse("admin:inventory_nhacungcap_changelist")
+        change_url = reverse("admin:inventory_nhacungcap_change", args=[supplier.pk])
+        add_url = reverse("admin:inventory_nhacungcap_add")
+        delete_url = reverse("admin:inventory_nhacungcap_delete", args=[supplier.pk])
+
+        changelist_res = self.client.get(changelist_url)
+        self.assertEqual(changelist_res.status_code, 200)
+        self.assertNotContains(changelist_res, "delete_selected")
+        self.assertEqual(self.client.get(change_url).status_code, 200)
+
+        add_res = self.client.post(
+            add_url,
+            {
+                "ma_nha_cung_cap": "NCC02",
+                "ten_nha_cung_cap": "Bypass Admin",
+                "so_dien_thoai": "invalid",
+                "dia_chi": "Hà Nội",
+            },
         )
-        supplier = _make_supplier(code="NCC01", email=None, tax_code=None)
-        self.assertEqual(
-            model_admin.get_readonly_fields(request, obj=supplier),
-            ("ma_nha_cung_cap", "trang_thai_hop_tac"),
+        self.assertEqual(add_res.status_code, 403)
+        self.assertFalse(NhaCungCap.objects.filter(pk="NCC02").exists())
+
+        change_post_res = self.client.post(
+            change_url,
+            {
+                "ten_nha_cung_cap": "Đổi qua admin",
+                "so_dien_thoai": "0901234567",
+                "dia_chi": "Hà Nội",
+            },
         )
-        supplier.email = "   "
-        supplier.ma_so_thue = ""
-        model_admin.save_model(request, supplier, form=None, change=True)
+        self.assertEqual(change_post_res.status_code, 403)
         supplier.refresh_from_db()
-        self.assertIsNone(supplier.email)
-        self.assertIsNone(supplier.ma_so_thue)
+        self.assertEqual(supplier.ten_nha_cung_cap, "Công ty Sách Minh Khai")
+
+        delete_res = self.client.post(delete_url, {"post": "yes"})
+        self.assertEqual(delete_res.status_code, 403)
+        # With actions disabled, Django ignores delete_selected POSTs on the changelist.
+        for extra in ({}, {"post": "yes"}):
+            bulk_delete_res = self.client.post(
+                changelist_url,
+                {"action": "delete_selected", "_selected_action": [supplier.pk], **extra},
+            )
+            self.assertEqual(bulk_delete_res.status_code, 200)
+        self.assertTrue(NhaCungCap.objects.filter(pk="NCC01").exists())
 
 
 class SupplierServiceTests(TestCase):
@@ -715,17 +760,31 @@ class SupplierUpdateTests(SupplierViewTestMixin, TestCase):
             self.assertIn("readonly", get_res.context["form"].fields["ma_so_thue"].widget.attrs)
             token = _extract_hidden_input(get_res, "supplier_token")
 
-            # Changing tax code (or clearing it) is refused.
+            # Changing tax code (or clearing it) is refused, and the read-only input restores the stored value.
             for attempted in ("0309999999", ""):
                 with self.subTest(attempted=attempted):
                     res = self.client.post(
                         self.edit_url,
-                        self.valid_payload(supplier_token=token, ma_so_thue=attempted),
+                        self.valid_payload(
+                            supplier_token=token,
+                            ten_nha_cung_cap="Tên giữ lại khi bị từ chối",
+                            ma_so_thue=attempted,
+                        ),
                     )
                     self.assertEqual(res.status_code, 200)
                     self.assertIn(
                         supplier_services.TAX_CODE_LOCKED_MESSAGE,
                         res.context["form"].errors["ma_so_thue"],
+                    )
+                    self.assertEqual(
+                        res.context["form"]["ma_so_thue"].value(), "0301111111"
+                    )
+                    self.assertEqual(
+                        _extract_hidden_input(res, "ma_so_thue"), "0301111111"
+                    )
+                    self.assertEqual(
+                        res.context["form"]["ten_nha_cung_cap"].value(),
+                        "Tên giữ lại khi bị từ chối",
                     )
             self.supplier.refresh_from_db()
             self.assertEqual(self.supplier.ma_so_thue, "0301111111")
@@ -761,6 +820,63 @@ class SupplierUpdateTests(SupplierViewTestMixin, TestCase):
         no_tax.refresh_from_db()
         self.assertIsNone(no_tax.ma_so_thue)
 
+    def test_tax_code_lock_enforced_when_reference_added_while_form_open(self):
+        # Open the edit form while no business reference exists (tax code editable).
+        get_res = self.client.get(self.edit_url)
+        self.assertEqual(get_res.status_code, 200)
+        self.assertNotIn(
+            "readonly", get_res.context["form"].fields["ma_so_thue"].widget.attrs
+        )
+        token = _extract_hidden_input(get_res, "supplier_token")
+
+        rel = _build_fake_relation(counts_by_code={"NCC01": 1})
+        with _patch_related_objects((rel,)):
+            # Submit both a changed tax code and a changed name after the reference appears.
+            refused_res = self.client.post(
+                self.edit_url,
+                self.valid_payload(
+                    supplier_token=token,
+                    ten_nha_cung_cap="Tên mới sau khi phát sinh phiếu",
+                    ma_so_thue="0309999999",
+                ),
+            )
+            self.assertEqual(refused_res.status_code, 200)
+            returned_form = refused_res.context["form"]
+            self.assertIn(
+                supplier_services.TAX_CODE_LOCKED_MESSAGE,
+                returned_form.errors["ma_so_thue"],
+            )
+            self.assertIn("readonly", returned_form.fields["ma_so_thue"].widget.attrs)
+            self.assertEqual(returned_form["ma_so_thue"].value(), "0301111111")
+            self.assertEqual(
+                _extract_hidden_input(refused_res, "ma_so_thue"), "0301111111"
+            )
+            self.assertNotContains(refused_res, "0309999999")
+
+            # Resubmitting the returned form values succeeds and updates only the name.
+            resubmit_payload = {
+                name: _extract_hidden_input(refused_res, name)
+                for name in (
+                    "supplier_token",
+                    "ten_nha_cung_cap",
+                    "so_dien_thoai",
+                    "dia_chi",
+                    "email",
+                    "ma_so_thue",
+                )
+            }
+            ok_res = self.client.post(self.edit_url, resubmit_payload, follow=True)
+            self.assertRedirects(
+                ok_res, reverse("inventory:supplier_detail", kwargs={"code": "NCC01"})
+            )
+            self.assertContains(ok_res, supplier_services.UPDATE_SUCCESS_MESSAGE)
+
+        self.supplier.refresh_from_db()
+        self.assertEqual(
+            self.supplier.ten_nha_cung_cap, "Tên mới sau khi phát sinh phiếu"
+        )
+        self.assertEqual(self.supplier.ma_so_thue, "0301111111")
+
     def test_tax_code_lock_enforced_in_service_on_race(self):
         token = self.get_token(self.edit_url)
         with patch(
@@ -772,7 +888,11 @@ class SupplierUpdateTests(SupplierViewTestMixin, TestCase):
             ):
                 res = self.client.post(
                     self.edit_url,
-                    self.valid_payload(supplier_token=token, ma_so_thue="0309999999"),
+                    self.valid_payload(
+                        supplier_token=token,
+                        ten_nha_cung_cap="Tên mới race",
+                        ma_so_thue="0309999999",
+                    ),
                 )
         self.assertEqual(res.status_code, 200)
         self.assertIn(
@@ -780,6 +900,10 @@ class SupplierUpdateTests(SupplierViewTestMixin, TestCase):
             res.context["form"].errors["ma_so_thue"],
         )
         self.assertIn("readonly", res.context["form"].fields["ma_so_thue"].widget.attrs)
+        self.assertEqual(res.context["form"]["ma_so_thue"].value(), "0301111111")
+        self.assertEqual(_extract_hidden_input(res, "ma_so_thue"), "0301111111")
+        self.assertNotContains(res, "0309999999")
+        self.assertEqual(res.context["form"]["ten_nha_cung_cap"].value(), "Tên mới race")
         self.supplier.refresh_from_db()
         self.assertEqual(self.supplier.ma_so_thue, "0301111111")
 
