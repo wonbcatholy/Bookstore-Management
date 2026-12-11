@@ -2,18 +2,19 @@
 
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm, UsernameField
+from django.contrib.auth import get_user_model
 
 
 class LoginForm(AuthenticationForm):
     """Django AuthenticationForm with explicit Vietnamese labels and messages."""
 
     username = UsernameField(
-        label="Tên đăng nhập",
+        label="Tên đăng nhập hoặc Email",
         widget=forms.TextInput(
             attrs={
                 "autofocus": True,
                 "autocomplete": "username",
-                "placeholder": "Nhập tên đăng nhập",
+                "placeholder": "Nhập tên đăng nhập hoặc email",
             }
         ),
         error_messages={"required": "Vui lòng nhập tên đăng nhập."},
@@ -34,6 +35,16 @@ class LoginForm(AuthenticationForm):
         "invalid_login": "Tên đăng nhập hoặc mật khẩu không đúng. Vui lòng thử lại.",
         "inactive": "Tài khoản này đang bị vô hiệu hóa. Vui lòng liên hệ quản trị viên.",
     }
+
+    def clean(self):
+        identifier = (self.cleaned_data.get("username") or "").strip()
+        self.cleaned_data["username"] = identifier
+        if identifier and "@" in identifier:
+            User = get_user_model()
+            matches = User.objects.filter(email__iexact=identifier)
+            if matches.count() == 1:
+                self.cleaned_data["username"] = matches.first().get_username()
+        return super().clean()
 
 
 class UiKitDemoForm(forms.Form):
