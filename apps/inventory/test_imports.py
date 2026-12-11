@@ -5,12 +5,14 @@ import json
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
-from django.db import DatabaseError, IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import RequestFactory, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -34,6 +36,7 @@ from apps.inventory.import_services import (
     BOOK_NOT_FOUND_ERROR_MESSAGE,
     CANCELLED_CONFIRM_MESSAGE,
     CONFIRM_LINES_REQUIRED_MESSAGE,
+    CONFIRM_STALE_REASON_MESSAGE,
     CONFIRM_SUPPLIER_INACTIVE_MESSAGE,
     CONFIRM_SUPPLIER_REQUIRED_MESSAGE,
     CONFIRMED_IMMUTABLE_MESSAGE,
@@ -41,6 +44,8 @@ from apps.inventory.import_services import (
     EMPTY_RECEIPTS_MESSAGE,
     INVALID_DATE_FORMAT_MESSAGE,
     INVALID_DATE_RANGE_MESSAGE,
+    MAX_IMPORT_LINES,
+    MAX_IMPORT_LINES_ERROR_MESSAGE,
     NO_MATCH_RECEIPTS_MESSAGE,
     NOT_DRAFT_EDIT_MESSAGE,
     RECEIPT_NOT_FOUND_MESSAGE,
@@ -53,11 +58,13 @@ from apps.inventory.import_services import (
     ImportReceiptAlreadyConfirmedError,
     ImportReceiptConfirmedError,
     ImportReceiptConfirmFailedError,
+    ImportReceiptConfirmStaleError,
     ImportReceiptConfirmValidationError,
     ImportReceiptNotDraftError,
     ImportReceiptStaleError,
     ImportSupplierError,
     cancel_import_receipt,
+    compute_receipt_confirm_token,
     compute_receipt_version_token,
     confirm_import_receipt,
     create_import_receipt,
@@ -85,6 +92,12 @@ from apps.staff.models import Employee
 
 User = get_user_model()
 LOCAL_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+
+
+def _confirm_receipt(receipt: PhieuNhap, user) -> PhieuNhap:
+    refreshed = PhieuNhap.objects.select_related("ma_nha_cung_cap").get(pk=receipt.pk)
+    token = compute_receipt_confirm_token(refreshed)
+    return confirm_import_receipt(refreshed.pk, user=user, expected_token=token)
 
 
 def _make_user(username: str, roles=(), *, is_superuser: bool = False, is_staff: bool = False, **extra):
@@ -412,7 +425,7 @@ class ImportListAndFilterTests(ImportTestBase):
             ma_nha_cung_cap=self.supplier_active.pk,
             lines=[ImportLineInput(self.book1.pk, 3, 50000)],
         )
-        confirm_import_receipt(r_confirmed.pk, user=self.inv_user)
+        _confirm_receipt(r_confirmed, self.inv_user)
         NhaCungCap.objects.filter(pk=self.supplier_active.pk).update(
             ten_nha_cung_cap="Tên NCC Đã Đổi"
         )
@@ -454,7 +467,7 @@ class ImportListAndFilterTests(ImportTestBase):
             ma_nha_cung_cap=self.supplier_active.pk,
             lines=[ImportLineInput(self.book2.pk, 1, 60000)],
         )
-        confirm_import_receipt(r_end.pk, user=self.inv_user)
+        _confirm_receipt(r_end, self.inv_user)
         cancel_import_receipt(r_early.pk, reason="Sai đơn", user=self.inv_user)
 
         PhieuNhap.objects.filter(pk=r_early.pk).update(
@@ -551,6 +564,99 @@ class ImportListAndFilterTests(ImportTestBase):
         self.assertEqual(len(page2.context["rows"]), 3)
         self.assertEqual(page2.context["rows"][-1]["code"], "PN01")
 
+    def test_extreme_min_and_max_filter_dates_return_200(self):
+        receipt = create_import_receipt(user=self.inv_user)
+        for params, expected_codes in (
+            ({"den_ngay": "31/12/9999"}, [receipt.pk]),
+            ({"tu_ngay": "01/01/0001"}, [receipt.pk]),
+            ({"tu_ngay": "01/01/0001", "den_ngay": "31/12/9999"}, [receipt.pk]),
+            ({"tu_ngay": "31/12/9999", "den_ngay": "31/12/9999"}, []),
+        ):
+            with self.subTest(params=params):
+                res = self.client.get(self.list_url, params)
+                self.assertEqual(res.status_code, 200)
+                self.assertTrue(res.context["show_results"])
+                self.assertEqual([row["code"] for row in res.context["rows"]], expected_codes)
+
+    def test_book_title_search_paginates_in_db_with_constant_query_count(self):
+        base_time = datetime(2026, 12, 1, 9, 0, tzinfo=LOCAL_TZ)
+        matching_receipts = [
+            PhieuNhap(
+                ma_phieu_nhap=f"PNM{i:02d}",
+                ngay_tao=base_time + timedelta(minutes=i),
+                nguoi_lap=self.inv_user,
+                ma_nha_cung_cap=self.supplier_active,
+                tong_gia_tri=50000,
+            )
+            for i in range(1, 24)
+        ]
+        PhieuNhap.objects.bulk_create(matching_receipts)
+        ChiTietPhieuNhap.objects.bulk_create(
+            [
+                ChiTietPhieuNhap(
+                    ma_phieu_nhap=r,
+                    ma_sach=self.book1,
+                    so_luong=1,
+                    don_gia_nhap=50000,
+                    thanh_tien=50000,
+                    ten_sach_da_ghi_nhan=self.book1.ten_sach,
+                )
+                for r in matching_receipts
+            ]
+        )
+
+        def _add_non_matching(start: int, count: int) -> None:
+            others = [
+                PhieuNhap(
+                    ma_phieu_nhap=f"PNO{i:03d}",
+                    ngay_tao=base_time + timedelta(hours=1, minutes=i),
+                    nguoi_lap=self.inv_user,
+                    ma_nha_cung_cap=self.supplier_active_2,
+                    tong_gia_tri=60000,
+                )
+                for i in range(start, start + count)
+            ]
+            PhieuNhap.objects.bulk_create(others)
+            ChiTietPhieuNhap.objects.bulk_create(
+                [
+                    ChiTietPhieuNhap(
+                        ma_phieu_nhap=r,
+                        ma_sach=self.book2,
+                        so_luong=1,
+                        don_gia_nhap=60000,
+                        thanh_tien=60000,
+                        ten_sach_da_ghi_nhan=self.book2.ten_sach,
+                    )
+                    for r in others
+                ]
+            )
+
+        _add_non_matching(1, 5)
+        with CaptureQueriesContext(connection) as queries_small:
+            page1 = self.client.get(self.list_url, {"ten_sach": "dac nhan tam"})
+            page2_small = self.client.get(
+                self.list_url, {"ten_sach": "dac nhan tam", "page": "2"}
+            )
+        self.assertEqual(len(page1.context["rows"]), 20)
+        self.assertEqual(page1.context["rows"][0]["code"], "PNM23")
+        self.assertEqual(
+            [row["code"] for row in page2_small.context["rows"]],
+            ["PNM03", "PNM02", "PNM01"],
+        )
+
+        _add_non_matching(6, 40)
+        with CaptureQueriesContext(connection) as queries_large:
+            page2_large = self.client.get(
+                self.list_url, {"ten_sach": "dac nhan tam", "page": "2"}
+            )
+        self.assertEqual(
+            [row["code"] for row in page2_large.context["rows"]],
+            ["PNM03", "PNM02", "PNM01"],
+        )
+        # Constant query count independent of non-matching receipt volume.
+        self.assertEqual(len(queries_large), len(queries_small) // 2)
+        self.assertLessEqual(len(queries_large), 7)
+
 
 class ImportDetailAndNotFoundTests(ImportTestBase):
     def setUp(self):
@@ -569,7 +675,7 @@ class ImportDetailAndNotFoundTests(ImportTestBase):
         self.assertContains(draft_res, reverse("inventory:import_cancel", kwargs={"code": draft.pk}))
         self.assertNotContains(draft_res, "Tồn hiện tại")
 
-        confirm_import_receipt(draft.pk, user=self.inv_user)
+        _confirm_receipt(draft, self.inv_user)
         with patch.object(
             inventory_services, "lay_so_luong_ton", wraps=inventory_services.lay_so_luong_ton
         ) as mock_stock:
@@ -920,6 +1026,115 @@ class ImportCreateAndEditDraftTests(ImportTestBase):
                 expected_token=fresh_token,
             )
 
+    def test_max_import_lines_enforced_without_http_400(self):
+        get_res = self.client.get(self.create_url)
+        self.assertContains(get_res, f'data-max-lines="{MAX_IMPORT_LINES}"')
+        self.assertContains(get_res, "data-import-max-lines-notice")
+
+        extra_books = [
+            Sach(
+                ma_sach=f"SB{i:04d}",
+                isbn=f"9786049{i:06d}",
+                ten_sach=f"Sách giới hạn {i}",
+                nam_xuat_ban=2025,
+                gia_ban_hien_hanh=50000,
+                nha_xuat_ban=self.publisher,
+            )
+            for i in range(1, MAX_IMPORT_LINES + 2)
+        ]
+        Sach.objects.bulk_create(extra_books)
+
+        over_rows = [(book.ma_sach, "1", "10000") for book in extra_books]
+        over_payload = _formset_post(over_rows, ma_nha_cung_cap=self.supplier_active.pk)
+        # Reserve headroom for csrfmiddlewaretoken and version_token under default limit.
+        self.assertLessEqual(len(over_payload) + 2, settings.DATA_UPLOAD_MAX_NUMBER_FIELDS)
+
+        over_res = self.client.post(self.create_url, over_payload)
+        self.assertEqual(over_res.status_code, 200)
+        self.assertContains(over_res, MAX_IMPORT_LINES_ERROR_MESSAGE)
+        self.assertContains(over_res, "data-add-import-line disabled")
+        self.assertEqual(PhieuNhap.objects.count(), 0)
+
+        with self.assertRaises(ImportLinesValidationError):
+            create_import_receipt(
+                user=self.inv_user,
+                lines=[ImportLineInput(book.ma_sach, 1, 10000) for book in extra_books],
+            )
+
+        exact_rows = over_rows[:MAX_IMPORT_LINES]
+        exact_payload = _formset_post(exact_rows, ma_nha_cung_cap=self.supplier_active.pk)
+        exact_res = self.client.post(self.create_url, exact_payload)
+        self.assertRedirects(
+            exact_res, reverse("inventory:import_detail", kwargs={"code": "PN01"})
+        )
+        receipt = PhieuNhap.objects.get(pk="PN01")
+        self.assertEqual(receipt.chi_tiet.count(), MAX_IMPORT_LINES)
+        self.assertEqual(receipt.tong_gia_tri, MAX_IMPORT_LINES * 10000)
+
+    def test_removed_row_does_not_reappear_after_validation_error(self):
+        # Renumbered submission (row 2 removed by JS, TOTAL_FORMS updated to 2).
+        renumbered_payload = _formset_post(
+            [
+                (self.book1.pk, "0", "40000"),
+                (self.discontinued_book.pk, "3", "20000"),
+            ]
+        )
+        res_renumbered = self.client.post(self.create_url, renumbered_payload)
+        self.assertEqual(res_renumbered.status_code, 200)
+        forms_renumbered = res_renumbered.context["line_formset"].forms
+        self.assertEqual(len(forms_renumbered), 2)
+        self.assertEqual(
+            [f["ma_sach"].value() for f in forms_renumbered],
+            [self.book1.pk, self.discontinued_book.pk],
+        )
+
+        # Sparse submission (middle row index 1 keys removed while TOTAL_FORMS stayed 3).
+        sparse_payload = {
+            "ma_nha_cung_cap": self.supplier_active.pk,
+            "ghi_chu": "",
+            "lines-TOTAL_FORMS": "3",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": str(MAX_IMPORT_LINES),
+            "lines-0-ma_sach": self.book1.pk,
+            "lines-0-so_luong": "0",
+            "lines-0-don_gia_nhap": "40000",
+            "lines-2-ma_sach": self.discontinued_book.pk,
+            "lines-2-so_luong": "3",
+            "lines-2-don_gia_nhap": "20000",
+        }
+        res_sparse = self.client.post(self.create_url, sparse_payload)
+        self.assertEqual(res_sparse.status_code, 200)
+        forms_sparse = res_sparse.context["line_formset"].forms
+        self.assertEqual(len(forms_sparse), 2)
+        self.assertEqual(
+            [f["ma_sach"].value() for f in forms_sparse],
+            [self.book1.pk, self.discontinued_book.pk],
+        )
+        self.assertContains(res_sparse, 'name="lines-TOTAL_FORMS" value="2"')
+
+        # Same guarantee on draft edit when removing row 2 while row 1 fails validation.
+        draft = create_import_receipt(
+            user=self.inv_user,
+            ma_nha_cung_cap=self.supplier_active.pk,
+            lines=[
+                ImportLineInput(self.book1.pk, 1, 40000),
+                ImportLineInput(self.book2.pk, 2, 30000),
+                ImportLineInput(self.discontinued_book.pk, 3, 20000),
+            ],
+        )
+        edit_url = reverse("inventory:import_update", kwargs={"code": draft.pk})
+        token = self.client.get(edit_url).context["form"]["version_token"].value()
+        sparse_edit_payload = {**sparse_payload, "version_token": token}
+        res_edit = self.client.post(edit_url, sparse_edit_payload)
+        self.assertEqual(res_edit.status_code, 200)
+        edit_forms = res_edit.context["line_formset"].forms
+        self.assertEqual(len(edit_forms), 2)
+        self.assertEqual(
+            [f["ma_sach"].value() for f in edit_forms],
+            [self.book1.pk, self.discontinued_book.pk],
+        )
+
 
 class ImportConfirmAndCancelTests(ImportTestBase):
     def setUp(self):
@@ -949,8 +1164,10 @@ class ImportConfirmAndCancelTests(ImportTestBase):
         self.assertContains(get_res, "data-single-submit-button", count=1)
         self.assertContains(get_res, 'data-loading-label="Đang xử lý..."')
         self.assertContains(get_res, "510.000 ₫")
+        confirm_token = get_res.context["confirm_token"]
+        self.assertTrue(confirm_token)
 
-        post_res = self.client.post(confirm_url, follow=True)
+        post_res = self.client.post(confirm_url, {"confirm_token": confirm_token}, follow=True)
         self.assertRedirects(post_res, detail_url)
         self.assertContains(post_res, "Đã xác nhận")
         self.assertContains(post_res, "Tồn hiện tại")
@@ -983,13 +1200,68 @@ class ImportConfirmAndCancelTests(ImportTestBase):
         self.assertTrue(json.loads(audit.du_lieu_sau)["da_ap_dung_ton_kho"])
 
         # Repeated confirm via HTTP and direct service does NOT add stock again.
-        repeat_res = self.client.post(confirm_url, follow=True)
+        repeat_res = self.client.post(confirm_url, {"confirm_token": confirm_token}, follow=True)
         self.assertRedirects(repeat_res, detail_url)
         self.assertContains(repeat_res, ALREADY_CONFIRMED_MESSAGE)
         with self.assertRaises(ImportReceiptAlreadyConfirmedError):
-            confirm_import_receipt(draft.pk, user=self.inv_user)
+            confirm_import_receipt(draft.pk, user=self.inv_user, expected_token=confirm_token)
         self.assertEqual(inventory_services.lay_so_luong_ton(self.book1.pk), 10)
         self.assertEqual(inventory_services.lay_so_luong_ton(self.discontinued_book.pk), 3)
+
+    def test_confirm_refuses_stale_draft_after_review_and_fresh_confirm_succeeds(self):
+        draft = create_import_receipt(
+            user=self.inv_user,
+            ma_nha_cung_cap=self.supplier_active.pk,
+            lines=[ImportLineInput(self.book1.pk, 10, 40000)],
+        )
+        confirm_url = reverse("inventory:import_confirm", kwargs={"code": draft.pk})
+        detail_url = reverse("inventory:import_detail", kwargs={"code": draft.pk})
+        old_token = self.client.get(confirm_url).context["confirm_token"]
+
+        # Another user edits quantity from 10 to 100 after the confirm page was opened.
+        update_import_receipt(
+            draft.pk,
+            user=self.admin_user,
+            ma_nha_cung_cap=self.supplier_active.pk,
+            lines=[ImportLineInput(self.book1.pk, 100, 40000)],
+            expected_token=compute_receipt_version_token(draft),
+        )
+
+        # Submitting the old confirmation is refused and sends user back to a fresh confirm page.
+        stale_res = self.client.post(confirm_url, {"confirm_token": old_token}, follow=True)
+        self.assertRedirects(stale_res, confirm_url)
+        self.assertContains(stale_res, "chưa hoàn tất")
+        self.assertContains(stale_res, CONFIRM_STALE_REASON_MESSAGE)
+        draft.refresh_from_db()
+        self.assertEqual(draft.trang_thai, TrangThaiPhieuNhap.NHAP)
+        self.assertFalse(draft.da_ap_dung_ton_kho)
+        self.assertEqual(inventory_services.lay_so_luong_ton(self.book1.pk), 0)
+
+        # Missing token is also rejected at the service boundary.
+        with self.assertRaises(ImportReceiptConfirmStaleError) as ctx:
+            confirm_import_receipt(draft.pk, user=self.inv_user, expected_token="")
+        self.assertIn("chưa hoàn tất", str(ctx.exception))
+
+        # Renaming the supplier after opening the confirm page forces re-review too.
+        renamed_check_token = stale_res.context["confirm_token"]
+        NhaCungCap.objects.filter(pk=self.supplier_active.pk).update(
+            ten_nha_cung_cap="Công ty Fahasa Đổi Tên"
+        )
+        rename_res = self.client.post(
+            confirm_url, {"confirm_token": renamed_check_token}, follow=True
+        )
+        self.assertRedirects(rename_res, confirm_url)
+        self.assertContains(rename_res, "chưa hoàn tất")
+        self.assertEqual(inventory_services.lay_so_luong_ton(self.book1.pk), 0)
+
+        # Confirming from the fresh page applies the reviewed quantity (100).
+        fresh_token = rename_res.context["confirm_token"]
+        ok_res = self.client.post(confirm_url, {"confirm_token": fresh_token}, follow=True)
+        self.assertRedirects(ok_res, detail_url)
+        draft.refresh_from_db()
+        self.assertEqual(draft.trang_thai, TrangThaiPhieuNhap.DA_XAC_NHAN)
+        self.assertEqual(draft.ten_nha_cung_cap_da_ghi_nhan, "Công ty Fahasa Đổi Tên")
+        self.assertEqual(inventory_services.lay_so_luong_ton(self.book1.pk), 100)
 
     def test_confirm_refuses_already_applied_flag_missing_supplier_inactive_supplier_and_empty_lines(self):
         flagged = create_import_receipt(
@@ -999,17 +1271,18 @@ class ImportConfirmAndCancelTests(ImportTestBase):
         )
         PhieuNhap.objects.filter(pk=flagged.pk).update(da_ap_dung_ton_kho=True)
         with self.assertRaises(ImportReceiptAlreadyConfirmedError):
-            confirm_import_receipt(flagged.pk, user=self.inv_user)
+            _confirm_receipt(flagged, self.inv_user)
         self.assertEqual(inventory_services.lay_so_luong_ton(self.book1.pk), 0)
 
         no_supplier = create_import_receipt(
             user=self.inv_user,
             lines=[ImportLineInput(self.book1.pk, 5, 10000)],
         )
-        res_no_sup = self.client.post(
-            reverse("inventory:import_confirm", kwargs={"code": no_supplier.pk})
-        )
+        no_sup_url = reverse("inventory:import_confirm", kwargs={"code": no_supplier.pk})
+        no_sup_token = self.client.get(no_sup_url).context["confirm_token"]
+        res_no_sup = self.client.post(no_sup_url, {"confirm_token": no_sup_token})
         self.assertEqual(res_no_sup.status_code, 200)
+        self.assertContains(res_no_sup, "chưa hoàn tất")
         self.assertContains(res_no_sup, CONFIRM_SUPPLIER_REQUIRED_MESSAGE)
         no_supplier.refresh_from_db()
         self.assertEqual(no_supplier.trang_thai, TrangThaiPhieuNhap.NHAP)
@@ -1018,10 +1291,11 @@ class ImportConfirmAndCancelTests(ImportTestBase):
             user=self.inv_user,
             ma_nha_cung_cap=self.supplier_active.pk,
         )
-        res_empty = self.client.post(
-            reverse("inventory:import_confirm", kwargs={"code": empty_lines.pk})
-        )
+        empty_url = reverse("inventory:import_confirm", kwargs={"code": empty_lines.pk})
+        empty_token = self.client.get(empty_url).context["confirm_token"]
+        res_empty = self.client.post(empty_url, {"confirm_token": empty_token})
         self.assertEqual(res_empty.status_code, 200)
+        self.assertContains(res_empty, "chưa hoàn tất")
         self.assertContains(res_empty, CONFIRM_LINES_REQUIRED_MESSAGE)
         empty_lines.refresh_from_db()
         self.assertEqual(empty_lines.trang_thai, TrangThaiPhieuNhap.NHAP)
@@ -1031,21 +1305,40 @@ class ImportConfirmAndCancelTests(ImportTestBase):
             ma_nha_cung_cap=self.supplier_active.pk,
             lines=[ImportLineInput(self.book1.pk, 5, 10000)],
         )
+        inact_url = reverse("inventory:import_confirm", kwargs={"code": with_discontinued.pk})
+        # Capture confirm token while supplier is still active, then discontinue it before POST.
+        inact_token = self.client.get(inact_url).context["confirm_token"]
         NhaCungCap.objects.filter(pk=self.supplier_active.pk).update(
             trang_thai_hop_tac=TrangThaiHopTac.NGUNG_HOP_TAC
         )
-        res_inact = self.client.post(
-            reverse("inventory:import_confirm", kwargs={"code": with_discontinued.pk})
-        )
+        res_inact = self.client.post(inact_url, {"confirm_token": inact_token})
         self.assertEqual(res_inact.status_code, 200)
-        self.assertContains(res_inact, CONFIRM_SUPPLIER_INACTIVE_MESSAGE)
+        self.assertContains(res_inact, "chưa hoàn tất")
+        self.assertContains(res_inact, CONFIRM_SUPPLIER_INACTIVE_MESSAGE, count=1)
         with self.assertRaises(ImportReceiptConfirmValidationError) as ctx:
-            confirm_import_receipt(with_discontinued.pk, user=self.inv_user)
-        self.assertEqual(str(ctx.exception), CONFIRM_SUPPLIER_INACTIVE_MESSAGE)
+            _confirm_receipt(with_discontinued, self.inv_user)
+        self.assertIn("chưa hoàn tất", str(ctx.exception))
+        self.assertIn(CONFIRM_SUPPLIER_INACTIVE_MESSAGE, str(ctx.exception))
         with_discontinued.refresh_from_db()
         self.assertEqual(with_discontinued.trang_thai, TrangThaiPhieuNhap.NHAP)
         self.assertFalse(with_discontinued.da_ap_dung_ton_kho)
         self.assertEqual(inventory_services.lay_so_luong_ton(self.book1.pk), 0)
+
+        # Invalid line magnitude refused with incomplete notice at service level.
+        NhaCungCap.objects.filter(pk=self.supplier_active.pk).update(
+            trang_thai_hop_tac=TrangThaiHopTac.DANG_HOP_TAC
+        )
+        overflow_draft = create_import_receipt(
+            user=self.inv_user,
+            ma_nha_cung_cap=self.supplier_active.pk,
+            lines=[ImportLineInput(self.book1.pk, 2, 10000)],
+        )
+        ChiTietPhieuNhap.objects.filter(ma_phieu_nhap=overflow_draft).update(
+            don_gia_nhap=9_223_372_036_854_775_800
+        )
+        with self.assertRaises(ImportReceiptConfirmValidationError) as overflow_ctx:
+            _confirm_receipt(overflow_draft, self.inv_user)
+        self.assertIn("chưa hoàn tất", str(overflow_ctx.exception))
 
     def test_confirm_rolls_back_on_error_inside_and_after_ap_dung_phieu_nhap(self):
         draft = create_import_receipt(
@@ -1064,11 +1357,12 @@ class ImportConfirmAndCancelTests(ImportTestBase):
             inventory_services.cong_ton_kho([(self.book1.pk, 4)])
             raise inventory_services.TonKhoError("Lỗi mô phỏng giữa chừng.")
 
+        confirm_token = self.client.get(confirm_url).context["confirm_token"]
         with (
             self.assertLogs("apps.inventory.import_views", level="ERROR"),
             patch("apps.inventory.services.ap_dung_phieu_nhap", side_effect=fail_midway),
         ):
-            res = self.client.post(confirm_url, follow=True)
+            res = self.client.post(confirm_url, {"confirm_token": confirm_token}, follow=True)
         self.assertRedirects(res, detail_url)
         self.assertContains(res, "chưa hoàn tất")
         draft.refresh_from_db()
@@ -1085,7 +1379,7 @@ class ImportConfirmAndCancelTests(ImportTestBase):
             side_effect=DatabaseError("audit write failure"),
         ):
             with self.assertRaises(ImportReceiptConfirmFailedError) as ctx:
-                confirm_import_receipt(draft.pk, user=self.inv_user)
+                _confirm_receipt(draft, self.inv_user)
         self.assertIn("chưa hoàn tất", str(ctx.exception))
         draft.refresh_from_db()
         self.assertEqual(draft.trang_thai, TrangThaiPhieuNhap.NHAP)
@@ -1138,15 +1432,18 @@ class ImportConfirmAndCancelTests(ImportTestBase):
 
         # Cancelled receipt is permanently read-only (AF-08 / BF-05).
         self.assertContains(self.client.post(edit_url, {}, follow=True), NOT_DRAFT_EDIT_MESSAGE)
-        self.assertContains(self.client.post(confirm_url, {}, follow=True), CANCELLED_CONFIRM_MESSAGE)
+        cancelled_confirm_res = self.client.post(confirm_url, {}, follow=True)
+        self.assertContains(cancelled_confirm_res, "chưa hoàn tất")
+        self.assertContains(cancelled_confirm_res, CANCELLED_CONFIRM_MESSAGE)
         self.assertContains(
             self.client.post(cancel_url, {"ly_do_huy": "Lý do khác"}, follow=True),
             ALREADY_CANCELLED_MESSAGE,
         )
         with self.assertRaises(ImportReceiptNotDraftError):
             update_import_receipt(draft.pk, user=self.inv_user, expected_token=draft_token)
-        with self.assertRaises(ImportReceiptNotDraftError):
-            confirm_import_receipt(draft.pk, user=self.inv_user)
+        with self.assertRaises(ImportReceiptNotDraftError) as cancel_confirm_ctx:
+            _confirm_receipt(draft, self.inv_user)
+        self.assertIn("chưa hoàn tất", str(cancel_confirm_ctx.exception))
         with self.assertRaises(ImportReceiptAlreadyCancelledError):
             cancel_import_receipt(draft.pk, reason="Lý do khác", user=self.inv_user)
         draft.refresh_from_db()
@@ -1159,7 +1456,7 @@ class ImportConfirmAndCancelTests(ImportTestBase):
             lines=[ImportLineInput(self.book2.pk, 2, 35000)],
         )
         confirmed_token = compute_receipt_version_token(confirmed)
-        confirm_import_receipt(confirmed.pk, user=self.inv_user)
+        _confirm_receipt(confirmed, self.inv_user)
         c_edit = reverse("inventory:import_update", kwargs={"code": confirmed.pk})
         c_cancel = reverse("inventory:import_cancel", kwargs={"code": confirmed.pk})
         self.assertContains(self.client.get(c_edit, follow=True), CONFIRMED_IMMUTABLE_MESSAGE)
