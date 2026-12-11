@@ -1550,10 +1550,10 @@ class BookSearchViewTests(TestCase):
                         self.assertEqual(res.status_code, 200)
                         self.assertEqual(res.context["is_search"], expected_is_search)
                         self.assertEqual(self._result_codes(res), expected_codes)
-                        self.assertContains(
-                            res,
-                            f'<option value="{status_value}" selected>{label}</option>',
-                        )
+                        widget = self._parse_multiselect(res, "trang_thai")
+                        expected_checked = {status_value} if status_value else set()
+                        self.assertEqual(widget["checked"], expected_checked)
+                        self.assertEqual(widget["summary"], label)
                         if expected_is_search:
                             self.assertContains(
                                 res,
@@ -1707,7 +1707,7 @@ class BookSearchViewTests(TestCase):
             book.ma_sach
             for book in query_books(
                 {SALES},
-                BookSearchCriteria(trang_thai=TrangThaiKinhDoanh.NGUNG_KINH_DOANH),
+                BookSearchCriteria(trang_thai=(TrangThaiKinhDoanh.NGUNG_KINH_DOANH,)),
             )
         ]
         self.assertEqual(direct_codes, ["BK-003", "BK-002", "BK-001"])
@@ -1722,7 +1722,7 @@ class BookSearchViewTests(TestCase):
                 self.assertEqual(res.status_code, 200)
                 self.assertFalse(res.context["show_results"])
                 self.assertIn("trang_thai", res.context["form"].errors)
-                self.assertEqual(res.context["form"]["trang_thai"].value(), "abc")
+                self.assertEqual(res.context["form"]["trang_thai"].value(), ["abc"])
 
     def test_status_filter_preserved_in_back_and_pagination_links(self):
         self.client.force_login(self.admin_user)
@@ -1829,7 +1829,11 @@ class BookSearchViewTests(TestCase):
                 },
             )
 
-    def _parse_category_multiselect(self, response) -> dict:
+    def _parse_multiselect(self, response, field_name: str) -> dict:
+        trigger_id = f"id_{field_name}_trigger"
+        summary_id = f"id_{field_name}_summary"
+        label_id = f"id_{field_name}_label"
+
         class _Parser(HTMLParser):
             def __init__(self):
                 super().__init__()
@@ -1843,18 +1847,30 @@ class BookSearchViewTests(TestCase):
 
             def handle_starttag(self, tag, attrs):
                 attr_map = {k: ("" if v is None else v) for k, v in attrs}
-                if tag == "summary" and "data-multiselect-trigger" in attr_map:
+                if (
+                    tag == "summary"
+                    and "data-multiselect-trigger" in attr_map
+                    and attr_map.get("id") == trigger_id
+                ):
                     self.trigger_attrs = attr_map
-                elif tag == "div" and "data-multiselect-panel" in attr_map:
+                elif (
+                    tag == "div"
+                    and "data-multiselect-panel" in attr_map
+                    and attr_map.get("aria-labelledby") == label_id
+                ):
                     self.group_attrs = attr_map
-                elif tag == "span" and "data-multiselect-summary" in attr_map:
+                elif (
+                    tag == "span"
+                    and "data-multiselect-summary" in attr_map
+                    and attr_map.get("id") == summary_id
+                ):
                     self._in_summary = True
-                elif tag == "span" and attr_map.get("id") == "id_the_loai_label":
+                elif tag == "span" and attr_map.get("id") == label_id:
                     self._in_label = True
                 elif (
                     tag == "input"
                     and attr_map.get("type") == "checkbox"
-                    and attr_map.get("name") == "the_loai"
+                    and attr_map.get("name") == field_name
                 ):
                     self.checkboxes[attr_map["value"]] = "checked" in attr_map
 
@@ -1879,6 +1895,9 @@ class BookSearchViewTests(TestCase):
             "label": "".join(parser.label_text).strip(),
             "summary": "".join(parser.summary_text).strip(),
         }
+
+    def _parse_category_multiselect(self, response) -> dict:
+        return self._parse_multiselect(response, "the_loai")
 
     def test_multi_category_union_deduplication_and_single_legacy_value(self):
         tl_kh = TheLoai.objects.create(ma_the_loai="TL-KH", ten_the_loai="Khoa học")
@@ -2257,6 +2276,335 @@ class BookSearchViewTests(TestCase):
         self.assertContains(res, "Không thể tải dữ liệu sách. Vui lòng thử lại.")
         self.assertEqual(res.context["form"].errors, {})
         self.assertEqual(res.context["form"]["the_loai"].value(), ["TL-VH", "TL-KN"])
+
+    def _raw_hrefs_starting_with(self, response, prefix: str) -> list[str]:
+        body = response.content.decode("utf-8")
+        return [
+            href
+            for href in re.findall(r'href="([^"]+)"', body)
+            if href.startswith(prefix)
+        ]
+
+    def test_multi_status_values_both_legacy_and_uncapped(self):
+        active = TrangThaiKinhDoanh.DANG_KINH_DOANH
+        stopped = TrangThaiKinhDoanh.NGUNG_KINH_DOANH
+        self.client.force_login(self.admin_user)
+
+        for url_name in ("books:search", "books:manage_list"):
+            with self.subTest(url_name=url_name, case="one_active"):
+                res = self.client.get(reverse(url_name), {"trang_thai": [active]})
+                self.assertTrue(res.context["is_search"])
+                self.assertEqual(self._result_codes(res), ["BK-003", "BK-002", "BK-001"])
+
+            with self.subTest(url_name=url_name, case="one_stopped_legacy"):
+                res = self.client.get(reverse(url_name), {"trang_thai": stopped})
+                self.assertTrue(res.context["is_search"])
+                self.assertEqual(self._result_codes(res), ["BK-004"])
+
+            with self.subTest(url_name=url_name, case="both_statuses"):
+                res = self.client.get(
+                    reverse(url_name), {"trang_thai": [active, stopped]}
+                )
+                self.assertTrue(res.context["is_search"])
+                self.assertEqual(
+                    self._result_codes(res), ["BK-004", "BK-003", "BK-002", "BK-001"]
+                )
+
+            with self.subTest(url_name=url_name, case="duplicate_and_blank"):
+                res = self.client.get(
+                    reverse(url_name), {"trang_thai": ["", stopped, stopped, ""]}
+                )
+                self.assertEqual(res.context["form"].errors, {})
+                self.assertEqual(self._result_codes(res), ["BK-004"])
+
+        # Ticking both statuses still counts as a search condition and stays uncapped.
+        Sach.objects.bulk_create(
+            [
+                Sach(
+                    ma_sach=f"MS-{idx:03d}",
+                    isbn=f"9786043600{idx:03d}",
+                    ten_sach=f"Sách trạng thái {idx:03d}",
+                    nam_xuat_ban=2024,
+                    gia_ban_hien_hanh=90000,
+                    trang_thai_kinh_doanh=active if idx % 2 == 0 else stopped,
+                    nha_xuat_ban=self.nxb_tre,
+                )
+                for idx in range(1, 22)
+            ]
+        )
+        both_res = self.client.get(
+            reverse("books:search"), {"trang_thai": [active, stopped]}
+        )
+        self.assertTrue(both_res.context["is_search"])
+        self.assertEqual(len(self._result_codes(both_res)), 25)
+
+    def test_multi_status_always_and_under_or_mode(self):
+        active = TrangThaiKinhDoanh.DANG_KINH_DOANH
+        stopped = TrangThaiKinhDoanh.NGUNG_KINH_DOANH
+        stopped_kn = Sach.objects.create(
+            ma_sach="BK-005",
+            isbn="9786041000005",
+            ten_sach="Kỹ năng ngừng bán",
+            nam_xuat_ban=2021,
+            gia_ban_hien_hanh=95000,
+            trang_thai_kinh_doanh=stopped,
+            nha_xuat_ban=self.nxb_tre,
+        )
+        stopped_kn.tac_gia.add(self.tg_carnegie)
+        stopped_kn.the_loai.add(self.tl_kn)
+
+        stopped_other = Sach.objects.create(
+            ma_sach="BK-006",
+            isbn="9786041000006",
+            ten_sach="Tác phẩm không khớp",
+            nam_xuat_ban=2019,
+            gia_ban_hien_hanh=70000,
+            trang_thai_kinh_doanh=stopped,
+            nha_xuat_ban=self.nxb_kd,
+        )
+        stopped_other.tac_gia.add(self.tg_lan)
+        stopped_other.the_loai.add(self.tl_cu)
+
+        self.client.force_login(self.admin_user)
+        for url_name in ("books:search", "books:manage_list"):
+            with self.subTest(url_name=url_name, statuses="both"):
+                res = self.client.get(
+                    reverse(url_name),
+                    {
+                        "q": "nguyen",
+                        "the_loai": ["TL-KN"],
+                        "trang_thai": [active, stopped],
+                        "ket_hop": "OR",
+                    },
+                )
+                # BK-006 matches neither keyword nor category even though both statuses are ticked.
+                self.assertEqual(
+                    self._result_codes(res),
+                    ["BK-005", "BK-004", "BK-003", "BK-002", "BK-001"],
+                )
+
+    def test_sales_ignores_multiple_status_parameters(self):
+        active = TrangThaiKinhDoanh.DANG_KINH_DOANH
+        stopped = TrangThaiKinhDoanh.NGUNG_KINH_DOANH
+        self.client.force_login(self.sales_user)
+
+        for values in ([stopped], [active, stopped], [stopped, "abc"]):
+            with self.subTest(trang_thai=values):
+                res = self.client.get(reverse("books:search"), {"trang_thai": values})
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(res.context["form"].errors, {})
+                self.assertFalse(res.context["is_search"])
+                self.assertNotContains(res, 'name="trang_thai"')
+                self.assertEqual(self._result_codes(res), ["BK-003", "BK-002", "BK-001"])
+                self.assertNotContains(res, "trang_thai=")
+
+        detail_res = self.client.get(
+            reverse("books:detail", kwargs={"ma_sach": "BK-001"}),
+            {"q": "nguyen", "trang_thai": [active, stopped]},
+        )
+        back_hrefs = self._raw_hrefs_starting_with(detail_res, "/books/?")
+        self.assertTrue(back_hrefs)
+        self.assertNotIn("trang_thai=", back_hrefs[0])
+
+        direct_codes = [
+            book.ma_sach
+            for book in query_books(
+                {SALES}, BookSearchCriteria(trang_thai=(active, stopped))
+            )
+        ]
+        self.assertEqual(direct_codes, ["BK-003", "BK-002", "BK-001"])
+
+    def test_multi_status_unknown_value_shows_error_without_500(self):
+        active = TrangThaiKinhDoanh.DANG_KINH_DOANH
+        self.client.force_login(self.admin_user)
+        cases = (
+            (["abc"], set(), "Tất cả"),
+            ([active, "abc"], {active}, "Đang kinh doanh"),
+        )
+        for url_name in ("books:search", "books:manage_list"):
+            for values, expected_checked, expected_summary in cases:
+                with self.subTest(url_name=url_name, values=values):
+                    with patch("apps.books.views.query_books") as mock_query:
+                        res = self.client.get(reverse(url_name), {"trang_thai": values})
+                    mock_query.assert_not_called()
+                    self.assertEqual(res.status_code, 200)
+                    self.assertFalse(res.context["show_results"])
+                    self.assertEqual(
+                        res.context["form"].errors.get("trang_thai"),
+                        ["Trạng thái kinh doanh đã chọn không hợp lệ."],
+                    )
+                    self.assertContains(res, 'id="id_trang_thai_error"')
+                    self.assertContains(
+                        res, "Trạng thái kinh doanh đã chọn không hợp lệ."
+                    )
+                    widget = self._parse_multiselect(res, "trang_thai")
+                    self.assertEqual(widget["checked"], expected_checked)
+                    self.assertEqual(widget["summary"], expected_summary)
+                    self.assertEqual(widget["trigger_attrs"].get("aria-invalid"), "true")
+                    self.assertEqual(
+                        widget["trigger_attrs"].get("aria-describedby"),
+                        "id_trang_thai_error",
+                    )
+
+    def test_multi_status_widget_checked_state_summary_and_label(self):
+        active = TrangThaiKinhDoanh.DANG_KINH_DOANH
+        stopped = TrangThaiKinhDoanh.NGUNG_KINH_DOANH
+        self.client.force_login(self.admin_user)
+        cases = (
+            ({}, set(), "Tất cả"),
+            ({"trang_thai": ""}, set(), "Tất cả"),
+            ({"trang_thai": active}, {active}, "Đang kinh doanh"),
+            ({"trang_thai": stopped}, {stopped}, "Ngừng kinh doanh"),
+            ({"trang_thai": [active, active]}, {active}, "Đang kinh doanh"),
+            ({"trang_thai": [active, stopped]}, {active, stopped}, "2 trạng thái"),
+        )
+        for url_name in ("books:search", "books:manage_list"):
+            for params, expected_checked, expected_summary in cases:
+                with self.subTest(url_name=url_name, params=params):
+                    res = self.client.get(reverse(url_name), params)
+                    self.assertEqual(res.status_code, 200)
+                    widget = self._parse_multiselect(res, "trang_thai")
+                    self.assertEqual(set(widget["checkboxes"].keys()), {active, stopped})
+                    self.assertNotIn("", widget["checkboxes"])
+                    self.assertEqual(widget["checked"], expected_checked)
+                    self.assertEqual(widget["summary"], expected_summary)
+                    self.assertEqual(widget["label"], "Trạng thái")
+                    self.assertIn(
+                        "id_trang_thai_label",
+                        widget["trigger_attrs"].get("aria-labelledby", "").split(),
+                    )
+                    self.assertEqual(widget["group_attrs"].get("role"), "group")
+                    self.assertEqual(
+                        widget["group_attrs"].get("aria-labelledby"),
+                        "id_trang_thai_label",
+                    )
+
+    def test_multi_status_preserved_in_rendered_hrefs(self):
+        active = TrangThaiKinhDoanh.DANG_KINH_DOANH
+        stopped = TrangThaiKinhDoanh.NGUNG_KINH_DOANH
+        expected_pair = f"trang_thai={active}&amp;trang_thai={stopped}"
+        self.client.force_login(self.admin_user)
+
+        search_res = self.client.get(
+            reverse("books:search"),
+            {"trang_thai": [active, stopped], "sap_xep": "gia_asc"},
+        )
+        first_search_code = self._result_codes(search_res)[0]
+        search_detail_hrefs = self._raw_hrefs_starting_with(
+            search_res, f"/books/{first_search_code}/?"
+        )
+        self.assertTrue(search_detail_hrefs)
+        self.assertIn(expected_pair, search_detail_hrefs[0])
+
+        detail_res = self.client.get(html.unescape(search_detail_hrefs[0]))
+        search_back_hrefs = self._raw_hrefs_starting_with(detail_res, "/books/?")
+        self.assertTrue(search_back_hrefs)
+        self.assertIn(expected_pair, search_back_hrefs[0])
+        self.assertEqual(
+            parse_qs(urlparse(html.unescape(search_back_hrefs[0])).query).get(
+                "trang_thai"
+            ),
+            [active, stopped],
+        )
+
+        Sach.objects.bulk_create(
+            [
+                Sach(
+                    ma_sach=f"SP-{idx:03d}",
+                    isbn=f"9786043700{idx:03d}",
+                    ten_sach=f"Sách phân trang TT {idx:03d}",
+                    nam_xuat_ban=2024,
+                    gia_ban_hien_hanh=85000,
+                    trang_thai_kinh_doanh=active if idx % 2 == 0 else stopped,
+                    nha_xuat_ban=self.nxb_tre,
+                )
+                for idx in range(1, 20)
+            ]
+        )
+        page1 = self.client.get(
+            reverse("books:manage_list"),
+            {"trang_thai": [active, stopped]},
+        )
+        first_page1_code = self._result_codes(page1)[0]
+        page1_detail_hrefs = self._raw_hrefs_starting_with(
+            page1, f"/books/{first_page1_code}/?"
+        )
+        self.assertTrue(page1_detail_hrefs)
+        self.assertIn(expected_pair, page1_detail_hrefs[0])
+
+        page2_hrefs = [
+            href
+            for href in self._raw_hrefs_starting_with(page1, "/books/manage/?")
+            if parse_qs(urlparse(html.unescape(href)).query).get("page") == ["2"]
+        ]
+        self.assertGreaterEqual(len(page2_hrefs), 2)
+        for raw_href in page2_hrefs:
+            self.assertIn(expected_pair, raw_href)
+
+        page2 = self.client.get(html.unescape(page2_hrefs[0]))
+        prev_hrefs = [
+            href
+            for href in self._raw_hrefs_starting_with(page2, "/books/manage/?")
+            if parse_qs(urlparse(html.unescape(href)).query).get("page") == ["1"]
+        ]
+        self.assertGreaterEqual(len(prev_hrefs), 2)
+        for raw_href in prev_hrefs:
+            self.assertIn(expected_pair, raw_href)
+
+        first_page2_code = self._result_codes(page2)[0]
+        page2_detail_hrefs = self._raw_hrefs_starting_with(
+            page2, f"/books/{first_page2_code}/?"
+        )
+        self.assertTrue(page2_detail_hrefs)
+        self.assertIn(expected_pair, page2_detail_hrefs[0])
+
+        manage_detail_res = self.client.get(html.unescape(page2_detail_hrefs[0]))
+        manage_back_hrefs = self._raw_hrefs_starting_with(
+            manage_detail_res, "/books/manage/?"
+        )
+        self.assertTrue(manage_back_hrefs)
+        self.assertIn(expected_pair, manage_back_hrefs[0])
+        self.assertEqual(
+            parse_qs(urlparse(html.unescape(manage_back_hrefs[0])).query).get("page"),
+            ["2"],
+        )
+
+    def test_multi_status_combines_with_multi_category_and_sort(self):
+        active = TrangThaiKinhDoanh.DANG_KINH_DOANH
+        stopped = TrangThaiKinhDoanh.NGUNG_KINH_DOANH
+        tl_kh = TheLoai.objects.create(ma_the_loai="TL-KH", ten_the_loai="Khoa học")
+        book_kh = Sach.objects.create(
+            ma_sach="BK-005",
+            isbn="9786041000005",
+            ten_sach="Khoa học ngừng bán",
+            nam_xuat_ban=2022,
+            gia_ban_hien_hanh=60000,
+            trang_thai_kinh_doanh=stopped,
+            nha_xuat_ban=self.nxb_tre,
+        )
+        book_kh.the_loai.add(tl_kh)
+
+        self.client.force_login(self.admin_user)
+        res = self.client.get(
+            reverse("books:search"),
+            {
+                "the_loai": ["TL-VH", "TL-KN"],
+                "trang_thai": [active, stopped],
+                "sap_xep": "gia_asc",
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            self._result_codes(res), ["BK-001", "BK-004", "BK-002", "BK-003"]
+        )
+        cat_widget = self._parse_multiselect(res, "the_loai")
+        status_widget = self._parse_multiselect(res, "trang_thai")
+        self.assertEqual(cat_widget["summary"], "2 thể loại")
+        self.assertEqual(status_widget["summary"], "2 trạng thái")
+        detail_hrefs = self._raw_hrefs_starting_with(res, "/books/BK-001/?")
+        self.assertTrue(detail_hrefs)
+        self.assertIn("the_loai=TL-VH&amp;the_loai=TL-KN", detail_hrefs[0])
+        self.assertIn(f"trang_thai={active}&amp;trang_thai={stopped}", detail_hrefs[0])
 
 
 class BookManagementServiceTests(TestCase):
