@@ -52,8 +52,9 @@
                         <tr>
                             <th scope="col">Mã sách</th>
                             <th scope="col">Tên sách</th>
-                            <th scope="col">Tác giả</th>
+                            <th scope="col" class="book-table__authors">Tác giả</th>
                             <th scope="col">Thể loại</th>
+                            <th scope="col" class="book-table__center">Năm XB</th>
                             <th scope="col" class="book-table__num">Giá bán</th>
                             <th scope="col" class="book-table__center">Số lượng tồn</th>
                             <th scope="col">Trạng thái</th>
@@ -68,8 +69,9 @@
                                 <td class="book-table__wrap">
                                     <a href="{{ row.detail_url }}" class="book-table__link book-table__title">{{ row.ten_sach }}</a>
                                 </td>
-                                <td class="book-table__wrap">{{ row.tac_gia_display }}</td>
+                                <td class="book-table__wrap book-table__authors">{{ row.tac_gia_display }}</td>
                                 <td class="book-table__wrap">{{ row.the_loai_display }}</td>
+                                <td class="book-table__center book-table__year">{{ row.nam_xuat_ban }}</td>
                                 <td class="book-table__num">{{ row.gia_ban_display }}</td>
                                 <td class="book-table__center">{{ row.ton_kho_display }}</td>
                                 <td>
@@ -80,7 +82,7 @@
                             </tr>
                         {% empty %}
                             <tr>
-                                <td colspan="7" class="data-table__empty">{{ empty_message }}</td>
+                                <td colspan="8" class="data-table__empty">{{ empty_message }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

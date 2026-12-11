@@ -1201,6 +1201,17 @@ code {
     min-width: 160px;
 }
 
+/* Author names wrap within a narrower column to leave room for other columns. */
+.book-table__wrap.book-table__authors {
+    min-width: 120px;
+    width: 160px;
+    max-width: 180px;
+}
+
+.book-table__year {
+    font-variant-numeric: tabular-nums;
+}
+
 .book-table__num {
     text-align: right;
     font-variant-numeric: tabular-nums;

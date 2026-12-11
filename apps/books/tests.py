@@ -786,11 +786,21 @@ class BookSearchViewTests(TestCase):
             "Tên sách",
             "Tác giả",
             "Thể loại",
+            "Năm XB",
             "Giá bán",
             "Số lượng tồn",
             "Trạng thái",
         ):
             self.assertContains(response, header)
+
+        html = response.content.decode("utf-8")
+        self.assertLess(html.index(">Thể loại</th>"), html.index(">Năm XB</th>"))
+        self.assertLess(html.index(">Năm XB</th>"), html.index(">Giá bán</th>"))
+        self.assertContains(
+            response,
+            '<td class="book-table__center book-table__year">2023</td>',
+            html=False,
+        )
 
         self.assertContains(response, "Nguyễn Minh, Trần Ngọc Lan")
         self.assertContains(response, "Thể loại cũ, Văn học")
