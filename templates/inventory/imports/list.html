@@ -52,6 +52,9 @@
                     <thead>
                         <tr>
                             <th scope="col">Mã phiếu</th>
+                            {% if show_matching_books %}
+                                <th scope="col">Sách khớp (SL × giá nhập)</th>
+                            {% endif %}
                             <th scope="col">Nhà cung cấp</th>
                             <th scope="col">Thời gian lập</th>
                             <th scope="col">Người lập</th>
@@ -65,6 +68,18 @@
                                 <td class="book-table__code">
                                     <a href="{{ row.detail_url }}" class="book-table__link book-table__title">{{ row.code }}</a>
                                 </td>
+                                {% if show_matching_books %}
+                                    <td class="book-table__wrap">
+                                        <ul class="import-matched-lines">
+                                            {% for line in row.matching_lines %}
+                                                <li>
+                                                    <span class="import-matched-lines__title">{{ line.book_title }}</span>
+                                                    <span class="import-matched-lines__meta">× {{ line.quantity_display }} · {{ line.unit_price_display }}</span>
+                                                </li>
+                                            {% endfor %}
+                                        </ul>
+                                    </td>
+                                {% endif %}
                                 <td class="book-table__wrap">{{ row.supplier_display }}</td>
                                 <td class="book-table__year">{{ row.created_at|localtime|date:"d/m/Y H:i" }}</td>
                                 <td class="book-table__wrap">{{ row.creator_display }}</td>
@@ -75,7 +90,7 @@
                             </tr>
                         {% empty %}
                             <tr>
-                                <td colspan="6" class="data-table__empty">{{ empty_message }}</td>
+                                <td colspan="{% if show_matching_books %}7{% else %}6{% endif %}" class="data-table__empty">{{ empty_message }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

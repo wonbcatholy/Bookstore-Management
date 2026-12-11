@@ -471,6 +471,54 @@ def build_receipt_snapshot(
     }
 
 
+def get_matching_lines_by_receipt(
+    receipts: list[PhieuNhap], book_title: str
+) -> dict[str, list[dict]]:
+    """Return, per receipt on the current page, the lines whose book matches ``book_title``.
+
+    Used by the list when filtering by book title so each receipt row can show
+    which matching books it contains, with quantity and import price. Matching
+    follows the search rule (current title or recorded title, diacritics-
+    insensitive). Confirmed / cancelled receipts display the recorded title,
+    drafts the current one (same as the detail page). One query for the page.
+    """
+    needle = normalize_search_text(book_title or "")
+    if not needle or not receipts:
+        return {}
+    status_by_id = {receipt.pk: receipt.trang_thai for receipt in receipts}
+    result: dict[str, list[dict]] = {}
+    lines = (
+        ChiTietPhieuNhap.objects.filter(ma_phieu_nhap_id__in=list(status_by_id))
+        .select_related("ma_sach")
+        .only(
+            "ma_phieu_nhap_id",
+            "ma_sach__ma_sach",
+            "ma_sach__ten_sach",
+            "so_luong",
+            "don_gia_nhap",
+            "ten_sach_da_ghi_nhan",
+        )
+        .order_by("ma_phieu_nhap_id", "id")
+    )
+    for line in lines:
+        live_title = line.ma_sach.ten_sach if line.ma_sach_id else ""
+        snapshot = line.ten_sach_da_ghi_nhan or ""
+        if needle not in normalize_search_text(live_title) and needle not in normalize_search_text(
+            snapshot
+        ):
+            continue
+        is_draft = status_by_id.get(line.ma_phieu_nhap_id) == TrangThaiPhieuNhap.NHAP
+        result.setdefault(line.ma_phieu_nhap_id, []).append(
+            {
+                "book_code": line.ma_sach_id,
+                "book_title": (live_title or snapshot) if is_draft else (snapshot or live_title),
+                "quantity_display": format_stock(line.so_luong),
+                "unit_price_display": format_vnd(line.don_gia_nhap),
+            }
+        )
+    return result
+
+
 def build_receipt_list_row(receipt: PhieuNhap, *, detail_url: str) -> dict:
     """Build display-ready attributes for a single row of the import receipt list."""
     return {

@@ -459,6 +459,42 @@ class ImportListAndFilterTests(ImportTestBase):
         self.assertContains(res, "Đã xác nhận")
         self.assertContains(res, '<td class="book-table__wrap">—</td>', html=True)
 
+    def test_book_title_filter_shows_matching_books_with_quantity_and_price(self):
+        receipt = create_import_receipt(
+            user=self.inv_user,
+            ma_nha_cung_cap=self.supplier_active.pk,
+            lines=[
+                ImportLineInput(self.book1.pk, 12, 55000),
+                ImportLineInput(self.book2.pk, 3, 40000),
+            ],
+        )
+        other = create_import_receipt(
+            user=self.inv_user,
+            lines=[ImportLineInput(self.book2.pk, 7, 41000)],
+        )
+
+        res = self.client.get(self.list_url, {"ten_sach": "dac nhan"})
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "Sách khớp (SL × giá nhập)")
+        rows = {row["code"]: row for row in res.context["rows"]}
+        self.assertEqual(set(rows), {receipt.pk})
+        matched = rows[receipt.pk]["matching_lines"]
+        # Only the matching book of the receipt is listed, not the other line.
+        self.assertEqual([line["book_code"] for line in matched], [self.book1.pk])
+        self.assertEqual(matched[0]["book_title"], "Đắc Nhân Tâm")
+        self.assertContains(res, "× 12")
+        self.assertContains(res, "55.000 ₫")
+        self.assertNotContains(res, "40.000 ₫")
+
+        # Without a title filter the extra column is not shown.
+        plain = self.client.get(self.list_url)
+        self.assertNotContains(plain, "Sách khớp (SL × giá nhập)")
+        self.assertIn(other.pk, [row["code"] for row in plain.context["rows"]])
+
+        # Invalid search (bad date) does not show the column either.
+        invalid = self.client.get(self.list_url, {"ten_sach": "dac", "tu_ngay": "99/99/2026"})
+        self.assertNotContains(invalid, "Sách khớp (SL × giá nhập)")
+
     def test_filters_inclusive_local_dates_code_status_and_diacritics_book_title(self):
         r_early = create_import_receipt(
             user=self.inv_user,
@@ -668,7 +704,8 @@ class ImportListAndFilterTests(ImportTestBase):
         )
         # Constant query count independent of non-matching receipt volume.
         self.assertEqual(len(queries_large), len(queries_small) // 2)
-        self.assertLessEqual(len(queries_large), 7)
+        # +1 query per page lists the matching books of the displayed receipts.
+        self.assertLessEqual(len(queries_large), 8)
 
 
 class ImportDetailAndNotFoundTests(ImportTestBase):

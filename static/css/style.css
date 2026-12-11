@@ -1698,6 +1698,25 @@ code {
 }
 
 /* Import receipt pages (CN10) */
+.import-matched-lines {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.import-matched-lines li + li {
+    margin-top: 0.25rem;
+}
+
+.import-matched-lines__title {
+    font-weight: 600;
+}
+
+.import-matched-lines__meta {
+    color: var(--color-text-muted);
+    white-space: nowrap;
+}
+
 .date-picker-wrap {
     position: relative;
 }

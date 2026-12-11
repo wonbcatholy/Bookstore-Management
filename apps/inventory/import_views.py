@@ -46,6 +46,7 @@ from apps.inventory.import_services import (
     ImportSupplierError,
     build_receipt_detail_display,
     build_receipt_list_row,
+    get_matching_lines_by_receipt,
     can_access_imports,
     cancel_import_receipt,
     compute_receipt_confirm_token,
@@ -272,13 +273,19 @@ def import_list(request):
                 include_page=False,
                 page_override=page_obj.number,
             )
-            rows = [
-                build_receipt_list_row(
+            matching_lines = (
+                get_matching_lines_by_receipt(list(page_receipts), book_title)
+                if book_title
+                else {}
+            )
+            rows = []
+            for receipt in page_receipts:
+                row = build_receipt_list_row(
                     receipt,
                     detail_url=_import_detail_url(receipt.ma_phieu_nhap, item_query),
                 )
-                for receipt in page_receipts
-            ]
+                row["matching_lines"] = matching_lines.get(receipt.ma_phieu_nhap, [])
+                rows.append(row)
 
     create_url = _append_query(reverse("inventory:import_create"), item_query)
     non_field_error_messages = _messages_from_texts(list(form.non_field_errors()))
@@ -293,6 +300,7 @@ def import_list(request):
             **pagination_context,
             "show_results": show_results,
             "is_filtered": is_filtered,
+            "show_matching_books": bool(show_results and book_title),
             "create_url": create_url,
             "base_list_url": base_list_url,
             "empty_message": (
