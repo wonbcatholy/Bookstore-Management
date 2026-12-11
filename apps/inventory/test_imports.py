@@ -1719,11 +1719,122 @@ class SeedImportsCommandTests(TestCase):
         self.assertIn("seed_suppliers", str(ctx_suppliers.exception))
         self.assertEqual(PhieuNhap.objects.count(), 0)
 
-        # 3. Missing books.
+        # 3. Missing books (even when non-demo staff books exist).
         NhaCungCap.objects.update(trang_thai_hop_tac=TrangThaiHopTac.DANG_HOP_TAC)
         inventory_services.TonKho.objects.all().delete()
         Sach.objects.all().delete()
+        real_pub = NhaXuatBan.objects.get(pk="NXB01")
+        Sach.objects.bulk_create(
+            [
+                Sach(
+                    ma_sach=f"REAL{i:02d}",
+                    isbn=f"97860480000{i:02d}",
+                    ten_sach=f"Sách thực tế {i}",
+                    nam_xuat_ban=2025,
+                    gia_ban_hien_hanh=90000,
+                    nha_xuat_ban=real_pub,
+                )
+                for i in range(1, 8)
+            ]
+        )
         with self.assertRaises(CommandError) as ctx_books:
             call_command("seed_imports", stdout=StringIO())
         self.assertIn("seed_data", str(ctx_books.exception))
         self.assertEqual(PhieuNhap.objects.count(), 0)
+
+    def test_seed_imports_backdates_audit_timestamps_and_snapshots(self):
+        self._seed_prerequisites()
+        call_command("seed_imports", stdout=StringIO())
+
+        for receipt in PhieuNhap.objects.all():
+            created_iso = receipt.ngay_tao.isoformat()
+            create_log = NhatKyThaoTac.objects.get(
+                loai_doi_tuong=AUDIT_OBJECT_IMPORT,
+                ma_doi_tuong=receipt.pk,
+                hanh_dong=AUDIT_ACTION_CREATE,
+            )
+            self.assertEqual(create_log.thoi_diem, receipt.ngay_tao)
+            self.assertIsNone(create_log.du_lieu_truoc)
+            self.assertEqual(json.loads(create_log.du_lieu_sau)["ngay_tao"], created_iso)
+
+            if receipt.trang_thai == TrangThaiPhieuNhap.DA_XAC_NHAN:
+                confirm_log = NhatKyThaoTac.objects.get(
+                    loai_doi_tuong=AUDIT_OBJECT_IMPORT,
+                    ma_doi_tuong=receipt.pk,
+                    hanh_dong=AUDIT_ACTION_CONFIRM,
+                )
+                before = json.loads(confirm_log.du_lieu_truoc)
+                after = json.loads(confirm_log.du_lieu_sau)
+                self.assertEqual(confirm_log.thoi_diem, receipt.ngay_xac_nhan)
+                self.assertEqual(before["ngay_tao"], created_iso)
+                self.assertIsNone(before["ngay_xac_nhan"])
+                self.assertEqual(after["ngay_tao"], created_iso)
+                self.assertEqual(after["ngay_xac_nhan"], receipt.ngay_xac_nhan.isoformat())
+            elif receipt.trang_thai == TrangThaiPhieuNhap.DA_HUY:
+                cancel_log = NhatKyThaoTac.objects.get(
+                    loai_doi_tuong=AUDIT_OBJECT_IMPORT,
+                    ma_doi_tuong=receipt.pk,
+                    hanh_dong=AUDIT_ACTION_CANCEL,
+                )
+                before = json.loads(cancel_log.du_lieu_truoc)
+                after = json.loads(cancel_log.du_lieu_sau)
+                self.assertEqual(cancel_log.thoi_diem, receipt.thoi_diem_huy)
+                self.assertEqual(before["ngay_tao"], created_iso)
+                self.assertIsNone(before["thoi_diem_huy"])
+                self.assertEqual(after["ngay_tao"], created_iso)
+                self.assertEqual(after["thoi_diem_huy"], receipt.thoi_diem_huy.isoformat())
+
+    def test_seed_imports_ignores_non_demo_books_and_suppliers(self):
+        self._seed_prerequisites()
+        real_pub = NhaXuatBan.objects.get(pk="NXB01")
+        real_book = Sach.objects.create(
+            ma_sach="S999999",
+            isbn="9786047999999",
+            ten_sach="Sách thật của cửa hàng",
+            nam_xuat_ban=2025,
+            gia_ban_hien_hanh=120000,
+            nha_xuat_ban=real_pub,
+        )
+        # Replace one demo code with a staff book carrying a different ISBN.
+        inventory_services.TonKho.objects.filter(sach_id="S000001").delete()
+        Sach.objects.filter(pk="S000001").delete()
+        colliding_real_book = Sach.objects.create(
+            ma_sach="S000001",
+            isbn="9786047888888",
+            ten_sach="Sách thật trùng mã S000001",
+            nam_xuat_ban=2025,
+            gia_ban_hien_hanh=110000,
+            nha_xuat_ban=real_pub,
+        )
+        real_supplier = NhaCungCap.objects.create(
+            ma_nha_cung_cap="NCC99",
+            ten_nha_cung_cap="Nhà cung cấp thật",
+            so_dien_thoai="0988888888",
+            dia_chi="1 Đồng Khởi, Q1",
+            ma_so_thue="0399999999",
+            trang_thai_hop_tac=TrangThaiHopTac.DANG_HOP_TAC,
+        )
+        # Only non-demo active suppliers -> refused without writes.
+        NhaCungCap.objects.exclude(pk=real_supplier.pk).update(
+            trang_thai_hop_tac=TrangThaiHopTac.NGUNG_HOP_TAC
+        )
+        with self.assertRaises(CommandError) as ctx_sup:
+            call_command("seed_imports", stdout=StringIO())
+        self.assertIn("seed_suppliers", str(ctx_sup.exception))
+        self.assertEqual(PhieuNhap.objects.count(), 0)
+
+        # Restore demo suppliers and seed -> non-demo book and supplier untouched.
+        NhaCungCap.objects.exclude(pk=real_supplier.pk).update(
+            trang_thai_hop_tac=TrangThaiHopTac.DANG_HOP_TAC
+        )
+        call_command("seed_imports", stdout=StringIO())
+        self.assertEqual(PhieuNhap.objects.count(), 20)
+        self.assertFalse(
+            ChiTietPhieuNhap.objects.filter(
+                ma_sach__in=[real_book, colliding_real_book]
+            ).exists()
+        )
+        self.assertEqual(inventory_services.lay_so_luong_ton(real_book.pk), 0)
+        self.assertEqual(inventory_services.lay_so_luong_ton(colliding_real_book.pk), 0)
+        self.assertFalse(PhieuNhap.objects.filter(ma_nha_cung_cap=real_supplier).exists())
+        self.assertFalse(has_business_references(real_supplier))
