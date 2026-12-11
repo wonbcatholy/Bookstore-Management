@@ -15,14 +15,14 @@
             <div class="book-search-grid">
                 {% include "components/form_field.html" with field=form.q extra_class="book-search-grid__keyword" only %}
                 {% include "components/form_field.html" with field=form.the_loai only %}
-                {% include "components/form_field.html" with field=form.gia_tu only %}
-                {% include "components/form_field.html" with field=form.gia_den only %}
+                {% include "components/form_field.html" with field=form.gia_tu extra_class="book-search-grid__price" only %}
+                {% include "components/form_field.html" with field=form.gia_den extra_class="book-search-grid__price" only %}
                 {% include "components/form_field.html" with field=form.ket_hop only %}
-                {% include "components/form_field.html" with field=form.sap_xep only %}
-            </div>
-            <div class="ui-form__actions">
-                {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
-                {% include "components/button.html" with label="Xóa điều kiện" href=book_search_url variant="secondary" only %}
+                {% include "components/form_field.html" with field=form.sap_xep extra_class="book-search-grid__sort" only %}
+                <div class="ui-form__actions book-search-grid__actions">
+                    {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                    {% include "components/button.html" with label="Xóa điều kiện" href=book_search_url variant="secondary" only %}
+                </div>
             </div>
         </form>
     </section>

@@ -1124,15 +1124,35 @@ code {
 }
 
 /* Book lookup & detail pages (CN06) */
+/* Filter bar: all fields and actions on one row, wrapping on narrow screens. */
 .book-search-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-4);
-    align-items: start;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    align-items: flex-end;
 }
 
-.book-search-grid__keyword {
-    grid-column: span 2;
+.book-search-grid > .form-group {
+    flex: 1 1 140px;
+    min-width: 0;
+}
+
+.book-search-grid > .book-search-grid__keyword {
+    flex: 3 1 180px;
+}
+
+.book-search-grid > .book-search-grid__price {
+    flex: 1 1 110px;
+}
+
+.book-search-grid > .book-search-grid__sort {
+    flex: 1 1 180px;
+}
+
+.book-search-grid__actions {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    padding-top: 0;
 }
 
 .book-results-card {
@@ -1573,13 +1593,12 @@ code {
     }
 
     .uikit-two-col,
-    .book-search-grid,
     .book-detail-list {
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .book-search-grid__keyword {
-        grid-column: auto;
+    .book-search-grid > .book-search-grid__keyword {
+        flex-basis: 100%;
     }
 }
 

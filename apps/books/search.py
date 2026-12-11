@@ -48,8 +48,8 @@ DB_SORT_ORDERINGS: dict[str, tuple[str, ...]] = {
 COMBINE_AND = "AND"
 COMBINE_OR = "OR"
 COMBINE_MODE_CHOICES: tuple[tuple[str, str], ...] = (
-    (COMBINE_AND, "Thỏa tất cả điều kiện (AND)"),
-    (COMBINE_OR, "Thỏa ít nhất một điều kiện (OR)"),
+    (COMBINE_AND, "Tất cả (AND)"),
+    (COMBINE_OR, "Bất kỳ (OR)"),
 )
 
 STOCK_PLACEHOLDER = "—"
