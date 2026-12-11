@@ -550,6 +550,33 @@ class ImportListAndFilterTests(ImportTestBase):
         res_status = self.client.get(self.list_url, {"trang_thai": TrangThaiPhieuNhap.DA_HUY})
         self.assertEqual([row["code"] for row in res_status.context["rows"]], [r_early.pk])
 
+        # Multi-select status filter (same widget as book search): any selected status matches,
+        # pagination/detail links keep every selected value, invalid values are rejected.
+        res_multi = self.client.get(
+            self.list_url,
+            {"trang_thai": [TrangThaiPhieuNhap.DA_HUY, TrangThaiPhieuNhap.NHAP]},
+        )
+        multi_codes = [row["code"] for row in res_multi.context["rows"]]
+        self.assertIn(r_early.pk, multi_codes)
+        self.assertTrue(
+            all(
+                PhieuNhap.objects.get(pk=code).trang_thai
+                in (TrangThaiPhieuNhap.DA_HUY, TrangThaiPhieuNhap.NHAP)
+                for code in multi_codes
+            )
+        )
+        self.assertEqual(
+            len(multi_codes),
+            PhieuNhap.objects.filter(
+                trang_thai__in=(TrangThaiPhieuNhap.DA_HUY, TrangThaiPhieuNhap.NHAP)
+            ).count(),
+        )
+        self.assertContains(res_multi, "data-category-multiselect")
+        self.assertContains(res_multi, "trang_thai=DA_HUY&amp;trang_thai=NHAP")
+        res_bad_status = self.client.get(self.list_url, {"trang_thai": "SAI"})
+        self.assertFalse(res_bad_status.context["show_results"])
+        self.assertContains(res_bad_status, "Trạng thái phiếu nhập đã chọn không hợp lệ.")
+
         # Diacritics-insensitive match on snapshot AND updated live book title.
         Sach.objects.filter(pk=self.book2.pk).update(ten_sach="Hành Trình Phương Đông")
         res_snap = self.client.get(self.list_url, {"ten_sach": "nha gia kim"})

@@ -98,9 +98,13 @@ def _build_import_query(
         value = (params.get(key) or "").strip()
         if value:
             preserved[key] = value
-    status = params.get("trang_thai")
-    if status in TrangThaiPhieuNhap.values:
-        preserved["trang_thai"] = status
+    statuses = [
+        value
+        for value in dict.fromkeys(params.getlist("trang_thai"))
+        if value in TrangThaiPhieuNhap.values
+    ]
+    if statuses:
+        preserved.setlist("trang_thai", statuses)
     if page_override is not None:
         if page_override > 1:
             preserved["page"] = str(page_override)
@@ -241,7 +245,7 @@ def import_list(request):
         to_date = cleaned.get("den_ngay")
         receipt_code = cleaned.get("ma_phieu", "")
         book_title = cleaned.get("ten_sach", "")
-        status = cleaned.get("trang_thai", "")
+        status = cleaned.get("trang_thai") or []
         is_filtered = bool(
             from_date is not None
             or to_date is not None

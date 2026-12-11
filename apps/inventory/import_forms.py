@@ -6,6 +6,7 @@ import re
 from django import forms
 from django.forms import BaseFormSet, formset_factory
 
+from apps.books.forms import CategoryMultiSelectWidget
 from apps.books.search import format_vnd
 from apps.books.services import STRICT_INT_PATTERN
 from apps.inventory.import_services import (
@@ -36,10 +37,17 @@ LINE_FORMSET_PREFIX = "lines"
 LINE_FORMSET_ABSOLUTE_MAX = MAX_IMPORT_LINES + 50
 LINE_FIELD_NAMES: tuple[str, str, str] = ("ma_sach", "so_luong", "don_gia_nhap")
 
-RECEIPT_STATUS_FILTER_CHOICES: tuple[tuple[str, str], ...] = (
-    ("", "Tất cả"),
-    *TrangThaiPhieuNhap.choices,
+RECEIPT_STATUS_FILTER_CHOICES: tuple[tuple[str, str], ...] = tuple(
+    TrangThaiPhieuNhap.choices
 )
+
+
+class _StatusMultipleChoiceField(forms.MultipleChoiceField):
+    """Multi-value status filter ignoring blanks and duplicates (same as book search)."""
+
+    def to_python(self, value) -> list[str]:
+        items = super().to_python(value)
+        return list(dict.fromkeys(item for item in items if item != ""))
 
 
 def parse_dmy_date(raw_value: str) -> date | None:
@@ -124,13 +132,14 @@ class ImportReceiptFilterForm(forms.Form):
             ),
         },
     )
-    trang_thai = forms.ChoiceField(
+    trang_thai = _StatusMultipleChoiceField(
         label="Trạng thái",
         required=False,
         choices=RECEIPT_STATUS_FILTER_CHOICES,
-        initial="",
+        widget=CategoryMultiSelectWidget(count_suffix="trạng thái"),
         error_messages={
             "invalid_choice": "Trạng thái phiếu nhập đã chọn không hợp lệ.",
+            "invalid_list": "Trạng thái phiếu nhập đã chọn không hợp lệ.",
         },
     )
 

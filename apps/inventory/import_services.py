@@ -321,9 +321,12 @@ def query_import_receipts(
     to_date: date | None = None,
     receipt_code: str = "",
     book_title: str = "",
-    status: str = "",
+    status: str | Iterable[str] = "",
 ):
-    """Return a queryset of receipts newest-first filtered for the list page."""
+    """Return a queryset of receipts newest-first filtered for the list page.
+
+    ``status`` accepts one status value or several (any of them matches).
+    """
     if from_date is not None and to_date is not None and from_date > to_date:
         raise ValueError(INVALID_DATE_RANGE_MESSAGE)
 
@@ -341,8 +344,10 @@ def query_import_receipts(
     if clean_code:
         queryset = queryset.filter(ma_phieu_nhap__icontains=clean_code)
 
-    if status in TrangThaiPhieuNhap.values:
-        queryset = queryset.filter(trang_thai=status)
+    status_values = [status] if isinstance(status, str) else list(status or ())
+    selected_statuses = [value for value in status_values if value in TrangThaiPhieuNhap.values]
+    if selected_statuses:
+        queryset = queryset.filter(trang_thai__in=selected_statuses)
 
     clean_title = book_title.strip()
     if not clean_title:

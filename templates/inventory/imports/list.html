@@ -24,7 +24,7 @@
                 {% include "components/form_field.html" with field=form.den_ngay extra_class="import-search-grid__date" only %}
                 {% include "components/form_field.html" with field=form.ma_phieu extra_class="import-search-grid__code" only %}
                 {% include "components/form_field.html" with field=form.ten_sach extra_class="book-search-grid__keyword" only %}
-                {% include "components/form_field.html" with field=form.trang_thai extra_class="import-search-grid__status" only %}
+                {% include "books/multiselect_filter_field.html" with field=form.trang_thai extra_class="import-search-grid__status" only %}
                 <div class="ui-form__actions book-search-grid__actions">
                     {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
                     {% include "components/button.html" with label="Xóa điều kiện" href=base_list_url variant="secondary" only %}
