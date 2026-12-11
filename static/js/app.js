@@ -277,14 +277,7 @@
             });
 
             details.addEventListener("keydown", function (event) {
-                if (event.key === "Escape" && details.open) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    details.open = false;
-                    if (trigger) {
-                        trigger.focus();
-                    }
-                } else if (event.key === "ArrowDown" && event.target === trigger) {
+                if (event.key === "ArrowDown" && event.target === trigger) {
                     event.preventDefault();
                     details.open = true;
                     var checkboxes = getCheckboxes();
@@ -302,6 +295,7 @@
 
             multiselectInstances.push({
                 details: details,
+                trigger: trigger,
                 labelEl: labelEl,
                 updateSummary: updateSummary,
             });
@@ -320,6 +314,37 @@
                 var clickedLabel = instance.labelEl && instance.labelEl.contains(event.target);
                 if (!instance.details.contains(event.target) && !clickedLabel) {
                     instance.details.open = false;
+                }
+            }
+        });
+
+        document.addEventListener("keydown", function (event) {
+            if (event.key !== "Escape") {
+                return;
+            }
+            var active = document.activeElement;
+            var closedAny = false;
+            var triggerToFocus = null;
+            for (var i = 0; i < multiselectInstances.length; i += 1) {
+                var instance = multiselectInstances[i];
+                if (!instance.details.open) {
+                    continue;
+                }
+                var focusInsideOrBody =
+                    !active ||
+                    active === document.body ||
+                    active === document.documentElement ||
+                    instance.details.contains(active);
+                instance.details.open = false;
+                closedAny = true;
+                if (focusInsideOrBody && instance.trigger && !triggerToFocus) {
+                    triggerToFocus = instance.trigger;
+                }
+            }
+            if (closedAny) {
+                event.preventDefault();
+                if (triggerToFocus) {
+                    triggerToFocus.focus();
                 }
             }
         });
