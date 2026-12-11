@@ -71,6 +71,7 @@ class ImportReceiptFilterForm(forms.Form):
                 "placeholder": "dd/mm/yyyy",
                 "inputmode": "numeric",
                 "autocomplete": "off",
+                "data-date-picker": "dmy",
             }
         ),
     )
@@ -83,6 +84,7 @@ class ImportReceiptFilterForm(forms.Form):
                 "placeholder": "dd/mm/yyyy",
                 "inputmode": "numeric",
                 "autocomplete": "off",
+                "data-date-picker": "dmy",
             }
         ),
     )

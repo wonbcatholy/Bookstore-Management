@@ -489,4 +489,56 @@
         }
         window.open(row.getAttribute("data-row-href"), "_blank");
     });
+    // Date picker for dd/mm/yyyy text inputs: <input data-date-picker="dmy">.
+    // Clicking or focusing the field opens the browser's native calendar (via a
+    // hidden <input type="date">); the chosen day is written back as dd/mm/yyyy.
+    // Typing by hand still works and the server keeps validating the text.
+    function dmyToIso(text) {
+        var m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((text || "").trim());
+        return m ? m[3] + "-" + m[2] + "-" + m[1] : "";
+    }
+
+    function isoToDmy(iso) {
+        var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+        return m ? m[3] + "/" + m[2] + "/" + m[1] : "";
+    }
+
+    var dateInputs = document.querySelectorAll('input[data-date-picker="dmy"]');
+    Array.prototype.forEach.call(dateInputs, function (textInput) {
+        var probe = document.createElement("input");
+        probe.type = "date";
+        if (probe.type !== "date" || typeof probe.showPicker !== "function") {
+            return; // Old browser: keep plain dd/mm/yyyy typing.
+        }
+        probe.className = "date-picker-proxy";
+        probe.tabIndex = -1;
+        probe.setAttribute("aria-hidden", "true");
+        textInput.insertAdjacentElement("afterend", probe);
+        textInput.parentElement.classList.add("date-picker-wrap");
+        textInput.classList.add("date-picker-input");
+
+        function openPicker() {
+            probe.value = dmyToIso(textInput.value);
+            try {
+                probe.showPicker();
+            } catch (err) {
+                // showPicker needs a user gesture; focus without click is ignored.
+            }
+        }
+
+        textInput.addEventListener("click", openPicker);
+        textInput.addEventListener("keydown", function (event) {
+            if (event.key === "ArrowDown" && event.altKey) {
+                event.preventDefault();
+                openPicker();
+            }
+        });
+        probe.addEventListener("change", function () {
+            var value = isoToDmy(probe.value);
+            if (value) {
+                textInput.value = value;
+                textInput.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+        });
+    });
 })();

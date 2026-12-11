@@ -420,6 +420,9 @@ class ImportListAndFilterTests(ImportTestBase):
         for header in ("Mã phiếu", "Nhà cung cấp", "Thời gian lập", "Người lập", "Tổng giá trị", "Trạng thái"):
             self.assertContains(res, f">{header}</th>")
         self.assertNotContains(res, "Thao tác")
+        # Both date filters open the calendar picker and keep the dd/mm/yyyy format.
+        self.assertContains(res, 'data-date-picker="dmy"', count=2)
+        self.assertContains(res, 'placeholder="dd/mm/yyyy"', count=2)
 
     def test_list_displays_values_local_time_vnd_and_supplier_snapshot(self):
         r_no_sup = create_import_receipt(user=self.plain_inv_user)
