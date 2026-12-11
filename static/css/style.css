@@ -805,6 +805,14 @@ code {
     min-height: 84px;
 }
 
+.form-control-wrap input:disabled,
+.form-control-wrap select:disabled,
+.form-control-wrap textarea:disabled {
+    background-color: var(--color-surface-muted);
+    color: var(--color-text-muted);
+    cursor: not-allowed;
+}
+
 .form-control-wrap input:focus,
 .form-control-wrap select:focus,
 .form-control-wrap textarea:focus {
@@ -1170,6 +1178,175 @@ code {
 
 .book-table__center {
     text-align: center;
+}
+
+.book-table__actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.book-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-1);
+}
+
+.book-pagination__ellipsis {
+    padding: 0 var(--space-1);
+    color: var(--color-text-muted);
+    font-size: var(--text-sm);
+}
+
+/* Repeatable searchable catalog picker (CN07 author/category rows) */
+.catalog-picker {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.catalog-picker__rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.catalog-picker__row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.catalog-picker__row-main {
+    display: flex;
+    align-items: stretch;
+    gap: var(--space-2);
+}
+
+.catalog-picker__control {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.catalog-picker__remove {
+    flex: 0 0 auto;
+    min-width: 38px;
+    font-size: 1.1rem;
+    line-height: 1;
+}
+
+.catalog-picker__remove[hidden],
+.catalog-picker__add[hidden] {
+    display: none;
+}
+
+.catalog-picker__row-error[hidden] {
+    display: none;
+}
+
+.catalog-picker__footer {
+    display: flex;
+    align-items: center;
+}
+
+.catalog-combobox {
+    position: relative;
+}
+
+.form-control-wrap .catalog-combobox__input {
+    padding-right: 2.25rem;
+}
+
+.catalog-picker__row--error .catalog-combobox__input {
+    border-color: var(--color-danger);
+    background-color: #fffafa;
+}
+
+.catalog-combobox__clear {
+    position: absolute;
+    top: 50%;
+    right: 0.4rem;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-text-muted);
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.catalog-combobox__clear:hover {
+    color: var(--color-text);
+    background-color: var(--color-surface-muted);
+}
+
+.catalog-combobox__clear[hidden] {
+    display: none;
+}
+
+.catalog-combobox__listbox {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 50;
+    list-style: none;
+    margin: 0;
+    padding: var(--space-1);
+    max-height: 220px;
+    overflow-y: auto;
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+}
+
+.catalog-combobox__listbox[hidden] {
+    display: none;
+}
+
+.catalog-combobox__option {
+    padding: 0.5rem 0.65rem;
+    min-height: 36px;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-sm);
+    color: var(--color-text);
+    cursor: pointer;
+    user-select: none;
+}
+
+.catalog-combobox__option.is-active,
+.catalog-combobox__option:hover:not(.is-disabled) {
+    background-color: var(--color-primary-soft);
+    color: var(--color-primary);
+}
+
+.catalog-combobox__option.is-selected {
+    font-weight: 600;
+}
+
+.catalog-combobox__option.is-disabled {
+    color: var(--color-text-muted);
+    cursor: not-allowed;
+    font-style: italic;
+}
+
+.catalog-combobox__empty {
+    padding: 0.55rem 0.65rem;
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+    font-style: italic;
 }
 
 .book-detail-card {

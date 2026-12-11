@@ -171,11 +171,15 @@ def matches_book(
 def query_books(
     user_roles: set[str],
     criteria: BookSearchCriteria,
+    *,
+    limit: int | None = DEFAULT_LIST_LIMIT,
 ) -> list[Sach]:
-    """Return the capped default list when unfiltered, or all matching books."""
+    """Return visible books, capped by ``limit`` when unfiltered, or all matches."""
     queryset = get_scoped_books_queryset(user_roles)
     if not criteria.has_conditions:
-        return list(queryset[:DEFAULT_LIST_LIMIT])
+        if limit is None:
+            return list(queryset)
+        return list(queryset[:limit])
 
     needle = criteria.normalized_keyword
     return [book for book in queryset if matches_book(book, criteria, needle)]

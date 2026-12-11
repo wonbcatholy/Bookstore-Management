@@ -11,6 +11,15 @@
 {% endblock %}
 
 {% block page_actions %}
+    {% if can_manage and edit_url %}
+        {% include "components/button.html" with label="Sửa" href=edit_url variant="primary" only %}
+    {% endif %}
+    {% if can_manage and discontinue_url %}
+        {% include "components/button.html" with label="Ngừng kinh doanh" href=discontinue_url variant="secondary" only %}
+    {% endif %}
+    {% if can_delete and delete_url %}
+        {% include "components/button.html" with label="Xóa" href=delete_url variant="danger" only %}
+    {% endif %}
     {% include "components/button.html" with label="Quay lại" href=back_url variant="secondary" only %}
 {% endblock %}
 
