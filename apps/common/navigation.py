@@ -87,6 +87,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Khách hàng thân thiết",
                 srs="CN-13",
                 roles=frozenset({ADMIN, SALES}),
+                url_name="customers:loyalty",
             ),
         ),
     ),
@@ -128,6 +129,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Tồn kho",
                 srs="CN-11",
                 roles=frozenset({ADMIN, SALES, INVENTORY}),
+                url_name="inventory:stock",
             ),
         ),
     ),
@@ -235,4 +237,17 @@ def build_navigation_menu(user_roles: set[str], current_path: str = "") -> list[
                     "items": visible_items,
                 }
             )
+
+    # Nested URLs (e.g. /customers/ and /customers/loyalty/): keep only the most
+    # specific active item so a single sidebar entry is highlighted.
+    active_items = [
+        item
+        for section in visible_sections
+        for item in section["items"]
+        if item["is_active"]
+    ]
+    if len(active_items) > 1:
+        best = max(active_items, key=lambda item: len(item["url"]))
+        for item in active_items:
+            item["is_active"] = item is best
     return visible_sections

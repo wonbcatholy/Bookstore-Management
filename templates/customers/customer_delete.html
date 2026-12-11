@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Xóa {{ customer.ma_khach_hang }} | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Xóa hồ sơ khách hàng{% endblock %}
+
+{% block content %}
+    <section class="card confirm-card">
+        <p class="confirm-card__text">
+            Bạn chắc chắn muốn xóa hồ sơ <strong>{{ customer.ma_khach_hang }} - {{ customer.ho_ten }}</strong>?
+            Thao tác này không thể hoàn tác. Hồ sơ đã có giao dịch hoặc lịch sử điểm sẽ không được xóa;
+            khi đó hãy dùng thao tác Ngừng hoạt động.
+        </p>
+        <form method="post" class="card-actions">
+            {% csrf_token %}
+            {% include "components/button.html" with label="Xác nhận xóa" type="submit" variant="danger" only %}
+            {% url 'customers:detail' customer.ma_khach_hang as cancel_url %}
+            {% include "components/button.html" with label="Hủy" href=cancel_url variant="secondary" only %}
+        </form>
+    </section>
+{% endblock %}

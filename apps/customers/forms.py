@@ -98,3 +98,23 @@ class KhachHangSearchForm(forms.Form):
 
     def clean_q(self):
         return " ".join(self.cleaned_data.get("q", "").split())
+
+
+class NgungHoatDongForm(forms.Form):
+    """CN12 BF-05: yêu cầu nhập lý do và xác nhận."""
+
+    ly_do = forms.CharField(
+        label="Lý do ngừng hoạt động",
+        max_length=255,
+        widget=forms.Textarea(attrs={"rows": 3, "placeholder": "Ví dụ: Khách yêu cầu ngừng sử dụng hồ sơ"}),
+        error_messages={
+            "required": "Vui lòng nhập lý do ngừng hoạt động.",
+            "max_length": "Lý do tối đa 255 ký tự.",
+        },
+    )
+
+    def clean_ly_do(self):
+        ly_do = " ".join(self.cleaned_data["ly_do"].split())
+        if not ly_do:
+            raise forms.ValidationError("Vui lòng nhập lý do ngừng hoạt động.")
+        return ly_do
