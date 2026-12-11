@@ -60,7 +60,6 @@
                             <th scope="col" class="book-table__num">Giá bán</th>
                             <th scope="col" class="book-table__center">Số lượng tồn</th>
                             <th scope="col">Trạng thái kinh doanh</th>
-                            <th scope="col">Thao tác</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -82,22 +81,10 @@
                                         {{ row.trang_thai_label }}
                                     </span>
                                 </td>
-                                <td>
-                                    <div class="book-table__actions">
-                                        {% include "components/button.html" with label="Xem" href=row.detail_url variant="link" size="sm" only %}
-                                        {% include "components/button.html" with label="Sửa" href=row.edit_url variant="secondary" size="sm" only %}
-                                        {% if row.discontinue_url %}
-                                            {% include "components/button.html" with label="Ngừng kinh doanh" href=row.discontinue_url variant="secondary" size="sm" only %}
-                                        {% endif %}
-                                        {% if can_delete and row.delete_url %}
-                                            {% include "components/button.html" with label="Xóa" href=row.delete_url variant="danger" size="sm" only %}
-                                        {% endif %}
-                                    </div>
-                                </td>
                             </tr>
                         {% empty %}
                             <tr>
-                                <td colspan="9" class="data-table__empty">{{ empty_message }}</td>
+                                <td colspan="8" class="data-table__empty">{{ empty_message }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

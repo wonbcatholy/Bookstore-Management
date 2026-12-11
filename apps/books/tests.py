@@ -3495,7 +3495,7 @@ class BookManagementViewTests(TestCase):
                 res = csrf_client.post(url, {})
                 self.assertEqual(res.status_code, 403)
 
-    def test_list_page_columns_filters_discontinued_and_delete_visibility(self):
+    def test_list_page_columns_filters_and_actions_only_on_detail(self):
         self.client.force_login(self.admin_user)
         res = self.client.get(reverse("books:manage_list"))
         self.assertEqual(res.status_code, 200)
@@ -3516,10 +3516,32 @@ class BookManagementViewTests(TestCase):
             "—",
             "Sách ngừng bán",
             "Ngừng kinh doanh",
-            reverse("books:update", kwargs={"ma_sach": self.book_active.pk}),
-            reverse("books:delete", kwargs={"ma_sach": self.book_active.pk}),
         ):
             self.assertContains(res, expected)
+
+        # Row actions are not shown in the list; they live on the detail page.
+        self.assertNotContains(res, ">Thao tác<")
+        action_urls = [
+            reverse(name, kwargs={"ma_sach": self.book_active.pk})
+            for name in ("books:update", "books:discontinue", "books:delete")
+        ]
+        for url in action_urls:
+            self.assertNotContains(res, url)
+
+        active_row = next(
+            row
+            for row in res.context["book_rows"]
+            if row["ma_sach"] == self.book_active.pk
+        )
+        self.assertContains(
+            res,
+            f'href="{active_row["detail_url"]}" class="book-table__link book-table__title"',
+            html=False,
+        )
+        detail_res = self.client.get(active_row["detail_url"])
+        self.assertEqual(detail_res.status_code, 200)
+        for url in action_urls:
+            self.assertContains(detail_res, url)
 
         filtered = self.client.get(
             reverse("books:manage_list"),
@@ -3572,7 +3594,7 @@ class BookManagementViewTests(TestCase):
         )
         self.assertRedirects(
             post_res,
-            reverse("books:detail", kwargs={"ma_sach": "S000001"}),
+            reverse("books:detail", kwargs={"ma_sach": "S000001"}) + "?source=manage",
         )
         self.assertContains(post_res, "Thêm sách thành công")
 
@@ -3585,7 +3607,7 @@ class BookManagementViewTests(TestCase):
         self.assertEqual(created_10.ma_sach, "S000002")
         self.assertRedirects(
             inv_res,
-            reverse("books:detail", kwargs={"ma_sach": "S000002"}),
+            reverse("books:detail", kwargs={"ma_sach": "S000002"}) + "?source=manage",
             fetch_redirect_response=False,
         )
 
@@ -3710,7 +3732,8 @@ class BookManagementViewTests(TestCase):
         )
         self.assertRedirects(
             keep_res,
-            reverse("books:detail", kwargs={"ma_sach": self.book_stopped.pk}),
+            reverse("books:detail", kwargs={"ma_sach": self.book_stopped.pk})
+            + "?source=manage",
         )
         self.assertContains(keep_res, "Cập nhật sách thành công")
         self.book_stopped.refresh_from_db()
@@ -3747,7 +3770,8 @@ class BookManagementViewTests(TestCase):
         )
         self.assertRedirects(
             ok_res,
-            reverse("books:detail", kwargs={"ma_sach": self.book_active.pk}),
+            reverse("books:detail", kwargs={"ma_sach": self.book_active.pk})
+            + "?source=manage",
         )
         self.assertContains(ok_res, "Cập nhật sách thành công")
         self.book_active.refresh_from_db()
@@ -3792,7 +3816,10 @@ class BookManagementViewTests(TestCase):
     def test_discontinue_book_validation_success_audit_and_already_stopped(self):
         self.client.force_login(self.inv_user)
         url = reverse("books:discontinue", kwargs={"ma_sach": self.book_active.pk})
-        detail_url = reverse("books:detail", kwargs={"ma_sach": self.book_active.pk})
+        detail_url = (
+            reverse("books:detail", kwargs={"ma_sach": self.book_active.pk})
+            + "?source=manage"
+        )
 
         get_res = self.client.get(url)
         self.assertEqual(get_res.status_code, 200)
@@ -4038,8 +4065,14 @@ class BookManagementViewTests(TestCase):
         self.assertEqual(NhatKyThaoTac.objects.count(), 0)
 
     def test_detail_page_displays_allowed_management_actions(self):
-        active_url = reverse("books:detail", kwargs={"ma_sach": self.book_active.pk})
-        stopped_url = reverse("books:detail", kwargs={"ma_sach": self.book_stopped.pk})
+        search_active_url = reverse(
+            "books:detail", kwargs={"ma_sach": self.book_active.pk}
+        )
+        search_stopped_url = reverse(
+            "books:detail", kwargs={"ma_sach": self.book_stopped.pk}
+        )
+        active_url = f"{search_active_url}?source=manage"
+        stopped_url = f"{search_stopped_url}?source=manage"
 
         edit_active = reverse("books:update", kwargs={"ma_sach": self.book_active.pk})
         disc_active = reverse(
@@ -4053,14 +4086,14 @@ class BookManagementViewTests(TestCase):
         del_stopped = reverse("books:delete", kwargs={"ma_sach": self.book_stopped.pk})
 
         self.client.force_login(self.sales_user)
-        sales_res = self.client.get(f"{active_url}?source=manage&q=mat")
+        sales_res = self.client.get(f"{search_active_url}?source=manage&q=mat")
         self.assertNotContains(sales_res, edit_active)
         self.assertNotContains(sales_res, disc_active)
         self.assertNotContains(sales_res, del_active)
         self.assertEqual(sales_res.context["back_url"], "/books/?q=mat")
 
         self.client.force_login(self.inv_user)
-        inv_active = self.client.get(f"{active_url}?source=manage&q=mat")
+        inv_active = self.client.get(f"{search_active_url}?source=manage&q=mat")
         self.assertContains(inv_active, edit_active)
         self.assertContains(inv_active, disc_active)
         self.assertNotContains(inv_active, del_active)
@@ -4082,6 +4115,19 @@ class BookManagementViewTests(TestCase):
             self.assertContains(res_stopped, edit_stopped)
             self.assertNotContains(res_stopped, disc_stopped)
             self.assertContains(res_stopped, del_stopped)
+
+        # Opened from book search (no source=manage): read-only for every role.
+        for user in (self.inv_user, self.admin_user, self.super_user):
+            self.client.force_login(user)
+            for url, codes in (
+                (search_active_url, (edit_active, disc_active, del_active)),
+                (search_stopped_url, (edit_stopped, disc_stopped, del_stopped)),
+            ):
+                res = self.client.get(f"{url}?q=mat")
+                self.assertEqual(res.status_code, 200)
+                for code in codes:
+                    self.assertNotContains(res, code)
+                self.assertEqual(res.context["back_url"], "/books/?q=mat")
 
     def test_catalog_database_error_during_create_and_update_get_or_post_returns_200(self):
         self.client.force_login(self.admin_user)
