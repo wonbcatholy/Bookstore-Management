@@ -12,6 +12,11 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.accounts.roles import ADMIN, INVENTORY, SALES
+from apps.common.navigation import (
+    MENU_SECTIONS,
+    PLACEHOLDER_ITEMS_BY_SLUG,
+    get_placeholder_item,
+)
 from apps.common.views import NO_ROLE_WARNING
 
 User = get_user_model()
@@ -417,9 +422,8 @@ class ModulePlaceholderTests(TestCase):
         cases = [
             (self.sales_user, "returns"),
             (self.sales_user, "books"),
-            (self.sales_user, "user-accounts"),
+            (self.sales_user, "reports"),
             (self.admin_user, "pos"),
-            (self.admin_user, "my-attendance"),
             (self.inv_user, "invoices"),
             (self.inv_user, "customers"),
             (self.no_role_user, "book-search"),
@@ -439,10 +443,10 @@ class ModulePlaceholderTests(TestCase):
         )
         self.client.force_login(superuser)
         allowed = self.client.get(
-            reverse("module_placeholder", kwargs={"slug": "user-accounts"})
+            reverse("module_placeholder", kwargs={"slug": "reports"})
         )
         self.assertEqual(allowed.status_code, 200)
-        self.assertContains(allowed, "CN-02")
+        self.assertContains(allowed, "CN-18")
 
         disallowed = self.client.get(
             reverse("module_placeholder", kwargs={"slug": "pos"})
@@ -455,6 +459,29 @@ class ModulePlaceholderTests(TestCase):
             with self.subTest(slug=slug):
                 response = self.client.get(
                     reverse("module_placeholder", kwargs={"slug": slug})
+                )
+                self.assertEqual(response.status_code, 404)
+
+    def test_wired_menu_items_reverse_and_return_404_as_placeholders(self):
+        wired_items = [
+            item
+            for section in MENU_SECTIONS
+            for item in section.items
+            if item.url_name is not None
+        ]
+        self.assertTrue(
+            {"my-attendance", "attendance", "employees", "user-accounts", "roles"}.issubset(
+                {item.slug for item in wired_items}
+            )
+        )
+        self.client.force_login(self.admin_user)
+        for item in wired_items:
+            with self.subTest(slug=item.slug, url_name=item.url_name):
+                self.assertNotIn(item.slug, PLACEHOLDER_ITEMS_BY_SLUG)
+                self.assertIsNone(get_placeholder_item(item.slug))
+                self.assertTrue(item.get_url().startswith("/"))
+                response = self.client.get(
+                    reverse("module_placeholder", kwargs={"slug": item.slug})
                 )
                 self.assertEqual(response.status_code, 404)
 
@@ -650,7 +677,7 @@ class ErrorPagesTests(TestCase):
     def test_403_renders_with_vietnamese_text_and_dashboard_link(self):
         user = _create_user_with_roles("err_sales", roles=(SALES,))
         self.client.force_login(user)
-        res = self.client.get(reverse("module_placeholder", kwargs={"slug": "roles"}))
+        res = self.client.get(reverse("module_placeholder", kwargs={"slug": "reports"}))
         self.assertEqual(res.status_code, 403)
         self.assertTemplateUsed(res, "403.html")
         self.assertContains(res, "Không có quyền truy cập", status_code=403)
