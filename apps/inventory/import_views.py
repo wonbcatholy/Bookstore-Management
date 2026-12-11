@@ -12,6 +12,8 @@ from django.urls import reverse
 
 from apps.common.context_processors import get_request_user_roles
 from apps.inventory.import_forms import (
+    LINE_FIELD_NAMES,
+    LINE_FORMSET_ABSOLUTE_MAX,
     LINE_FORMSET_PREFIX,
     ImportReceiptCancelForm,
     ImportReceiptFilterForm,
@@ -25,6 +27,7 @@ from apps.inventory.import_services import (
     CONFIRM_FAILED_MESSAGE,
     CONFIRMED_IMMUTABLE_MESSAGE,
     EMPTY_RECEIPTS_MESSAGE,
+    MAX_IMPORT_LINES,
     NO_MATCH_RECEIPTS_MESSAGE,
     NOT_DRAFT_EDIT_MESSAGE,
     RECEIPT_LOAD_ERROR_MESSAGE,
@@ -36,6 +39,7 @@ from apps.inventory.import_services import (
     ImportReceiptAlreadyConfirmedError,
     ImportReceiptConfirmedError,
     ImportReceiptConfirmFailedError,
+    ImportReceiptConfirmStaleError,
     ImportReceiptConfirmValidationError,
     ImportReceiptNotDraftError,
     ImportReceiptStaleError,
@@ -44,9 +48,11 @@ from apps.inventory.import_services import (
     build_receipt_list_row,
     can_access_imports,
     cancel_import_receipt,
+    compute_receipt_confirm_token,
     compute_receipt_version_token,
     confirm_import_receipt,
     create_import_receipt,
+    format_confirm_incomplete_message,
     get_all_book_choices,
     get_confirm_blockers,
     get_import_receipt,
@@ -143,6 +149,40 @@ def _initial_lines_for_receipt(lines) -> list[dict[str, str]]:
         }
         for line in lines
     ]
+
+
+def _compact_formset_post_data(post_data: QueryDict, prefix: str = LINE_FORMSET_PREFIX) -> QueryDict:
+    """Drop absent row indices left by removed rows and pack remaining rows densely."""
+    total_key = f"{prefix}-TOTAL_FORMS"
+    raw_total = (post_data.get(total_key) or "").strip()
+    if not raw_total.isdigit():
+        return post_data
+    total_forms = int(raw_total)
+    if total_forms <= 0 or total_forms > LINE_FORMSET_ABSOLUTE_MAX:
+        return post_data
+
+    present_indices = [
+        idx
+        for idx in range(total_forms)
+        if any(f"{prefix}-{idx}-{field}" in post_data for field in LINE_FIELD_NAMES)
+    ]
+    if len(present_indices) == total_forms:
+        return post_data
+
+    compacted = post_data.copy()
+    for idx in range(total_forms):
+        for field in LINE_FIELD_NAMES:
+            compacted.pop(f"{prefix}-{idx}-{field}", None)
+    for new_idx, old_idx in enumerate(present_indices):
+        for field in LINE_FIELD_NAMES:
+            old_key = f"{prefix}-{old_idx}-{field}"
+            if old_key in post_data:
+                compacted.setlist(
+                    f"{prefix}-{new_idx}-{field}",
+                    post_data.getlist(old_key),
+                )
+    compacted[total_key] = str(len(present_indices))
+    return compacted
 
 
 def _build_line_formset(
@@ -364,19 +404,21 @@ def import_create(request):
                 "reopen_url": "",
                 "detail_url": "",
                 "cancel_url": cancel_url,
+                "max_import_lines": MAX_IMPORT_LINES,
                 "lines_error_messages": [],
                 "load_error": load_error,
                 "load_error_messages": _error_messages_list(load_error),
             },
         )
 
+    post_data = _compact_formset_post_data(request.POST) if is_post else None
     default_initial = [{"ma_sach": "", "so_luong": "", "don_gia_nhap": ""}]
     form = ImportReceiptHeaderForm(
-        data=request.POST if is_post else None,
+        data=post_data,
         active_suppliers=active_suppliers,
     )
     line_formset = _build_line_formset(
-        data=request.POST if is_post else None,
+        data=post_data,
         initial=None if is_post else default_initial,
         book_choices=book_choices,
         valid_book_ids=valid_book_ids,
@@ -438,6 +480,7 @@ def import_create(request):
             "reopen_url": "",
             "detail_url": "",
             "cancel_url": cancel_url,
+            "max_import_lines": MAX_IMPORT_LINES,
             "lines_error_messages": _messages_from_texts(lines_error_texts),
             "load_error": "",
             "load_error_messages": [],
@@ -475,6 +518,7 @@ def import_update(request, code: str):
                 "reopen_url": reopen_url,
                 "detail_url": detail_url,
                 "cancel_url": detail_url or list_back_url,
+                "max_import_lines": MAX_IMPORT_LINES,
                 "lines_error_messages": [],
                 "load_error": load_error,
                 "load_error_messages": _error_messages_list(load_error),
@@ -519,15 +563,16 @@ def import_update(request, code: str):
     except DatabaseError:
         return _render_error(receipt_display, detail_url=detail_url)
 
+    post_data = _compact_formset_post_data(request.POST) if is_post else None
     initial_lines = _initial_lines_for_receipt(lines)
     form = ImportReceiptHeaderForm(
-        data=request.POST if is_post else None,
+        data=post_data,
         instance=receipt,
         version_token=current_token,
         active_suppliers=active_suppliers,
     )
     line_formset = _build_line_formset(
-        data=request.POST if is_post else None,
+        data=post_data,
         initial=None if is_post else initial_lines,
         book_choices=book_choices,
         valid_book_ids=valid_book_ids,
@@ -604,6 +649,7 @@ def import_update(request, code: str):
             "reopen_url": reopen_url,
             "detail_url": detail_url,
             "cancel_url": detail_url,
+            "max_import_lines": MAX_IMPORT_LINES,
             "lines_error_messages": _messages_from_texts(lines_error_texts),
             "load_error": "",
             "load_error_messages": [],
@@ -631,6 +677,7 @@ def import_confirm(request, code: str):
             {
                 "receipt": None,
                 "lines": [],
+                "confirm_token": "",
                 "blocker_messages": [],
                 "can_confirm": False,
                 "edit_url": None,
@@ -645,6 +692,7 @@ def import_confirm(request, code: str):
 
     receipt_code = receipt.ma_phieu_nhap
     detail_url = _import_detail_url(receipt_code, return_query)
+    confirm_url = _import_action_url("inventory:import_confirm", receipt_code, return_query)
     edit_url = _import_action_url("inventory:import_update", receipt_code, return_query)
 
     if (
@@ -654,18 +702,26 @@ def import_confirm(request, code: str):
         messages.warning(request, ALREADY_CONFIRMED_MESSAGE)
         return redirect(detail_url)
     if receipt.trang_thai != TrangThaiPhieuNhap.NHAP:
-        messages.error(request, CANCELLED_CONFIRM_MESSAGE)
+        messages.error(request, format_confirm_incomplete_message(CANCELLED_CONFIRM_MESSAGE))
         return redirect(detail_url)
 
     action_error = ""
     if is_post:
+        expected_token = (request.POST.get("confirm_token") or "").strip()
         try:
-            confirmed = confirm_import_receipt(receipt_code, user=request.user)
+            confirmed = confirm_import_receipt(
+                receipt_code,
+                user=request.user,
+                expected_token=expected_token,
+            )
         except PhieuNhap.DoesNotExist:
             return _render_not_found(request, code, list_back_url)
         except ImportReceiptAlreadyConfirmedError as exc:
             messages.warning(request, str(exc))
             return redirect(detail_url)
+        except ImportReceiptConfirmStaleError as exc:
+            messages.error(request, str(exc))
+            return redirect(confirm_url)
         except ImportReceiptNotDraftError as exc:
             messages.error(request, str(exc))
             return redirect(detail_url)
@@ -702,9 +758,13 @@ def import_confirm(request, code: str):
         lines,
         use_live_book_title=True,
     )
-    blockers = get_confirm_blockers(fresh_receipt, lines)
-    if action_error and action_error not in blockers:
-        blockers.insert(0, action_error)
+    confirm_token = compute_receipt_confirm_token(fresh_receipt, lines)
+    raw_blockers = get_confirm_blockers(fresh_receipt, lines)
+    blockers = (
+        [action_error] + [msg for msg in raw_blockers if msg not in action_error]
+        if action_error
+        else raw_blockers
+    )
 
     return render(
         request,
@@ -712,8 +772,9 @@ def import_confirm(request, code: str):
         {
             "receipt": receipt_display,
             "lines": line_rows,
+            "confirm_token": confirm_token,
             "blocker_messages": _messages_from_texts(blockers),
-            "can_confirm": not blockers,
+            "can_confirm": not raw_blockers,
             "edit_url": edit_url,
             "cancel_url": detail_url,
             "load_error": "",

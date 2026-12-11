@@ -109,6 +109,7 @@
 
             <form method="post" class="ui-form" data-single-submit-form>
                 {% csrf_token %}
+                <input type="hidden" name="confirm_token" value="{{ confirm_token }}">
                 <div class="ui-form__actions">
                     <button
                         type="submit"

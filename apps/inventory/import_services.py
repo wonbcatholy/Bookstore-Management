@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 import hashlib
 import json
 import re
@@ -51,6 +51,7 @@ IMPORT_CODE_PATTERN = re.compile(r"^PN([0-9]+)$")
 
 MAX_QUANTITY = 2_147_483_647
 MAX_AMOUNT = MAX_BOOK_PRICE
+MAX_IMPORT_LINES = 300
 MAX_CODE_FILTER_LENGTH = 64
 MAX_BOOK_TITLE_FILTER_LENGTH = 255
 MAX_CANCEL_REASON_LENGTH = MAX_REASON_LENGTH
@@ -88,7 +89,11 @@ BOOK_NOT_FOUND_ERROR_MESSAGE = "Sách không tồn tại trong hệ thống."
 DUPLICATE_BOOK_ERROR_MESSAGE = (
     "Sách này đã có trong phiếu nhập. Vui lòng chỉnh sửa số lượng ở dòng đã tồn tại."
 )
+MAX_IMPORT_LINES_ERROR_MESSAGE = (
+    f"Mỗi phiếu nhập chỉ được chứa tối đa {MAX_IMPORT_LINES} dòng sách."
+)
 
+CONFIRM_INCOMPLETE_PREFIX = "Xác nhận phiếu nhập chưa hoàn tất."
 CONFIRM_SUPPLIER_REQUIRED_MESSAGE = (
     "Vui lòng chọn nhà cung cấp trước khi xác nhận phiếu nhập."
 )
@@ -101,6 +106,11 @@ CONFIRM_SUPPLIER_INACTIVE_MESSAGE = (
 CONFIRM_LINES_REQUIRED_MESSAGE = (
     "Phiếu nhập phải có ít nhất một dòng sách trước khi xác nhận."
 )
+CONFIRM_STALE_REASON_MESSAGE = (
+    "Phiếu nhập đã được thay đổi kể từ khi mở trang xác nhận. "
+    "Vui lòng xem lại thông tin mới nhất trước khi xác nhận."
+)
+CONFIRM_STALE_MESSAGE = f"{CONFIRM_INCOMPLETE_PREFIX} {CONFIRM_STALE_REASON_MESSAGE}"
 CONFIRM_FAILED_MESSAGE = (
     "Xác nhận phiếu nhập chưa hoàn tất. Không có thay đổi nào được lưu, vui lòng thử lại."
 )
@@ -161,6 +171,10 @@ class ImportReceiptAlreadyCancelledError(ImportReceiptServiceError):
 
 class ImportReceiptStaleError(ImportReceiptServiceError):
     """Raised when the draft changed after the edit form was opened."""
+
+
+class ImportReceiptConfirmStaleError(ImportReceiptStaleError):
+    """Raised when the draft changed after the confirmation page was opened."""
 
 
 class ImportReceiptConfirmValidationError(ImportReceiptServiceError):
@@ -229,6 +243,13 @@ def get_all_book_choices() -> tuple[list[tuple[str, str]], frozenset[str]]:
     return choices, valid_ids
 
 
+def _list_receipt_queryset():
+    return PhieuNhap.objects.select_related(
+        "ma_nha_cung_cap",
+        "nguoi_lap__employee",
+    ).order_by("-ngay_tao", "-ma_phieu_nhap")
+
+
 def _base_receipt_queryset():
     return (
         PhieuNhap.objects.select_related(
@@ -246,11 +267,52 @@ def get_import_receipt(code: str) -> PhieuNhap | None:
     return _base_receipt_queryset().filter(pk=code).first()
 
 
-def _local_day_start(target_date: date) -> datetime:
+def format_confirm_incomplete_message(reason: str) -> str:
+    """Prefix a confirmation refusal reason with the required incomplete notice."""
+    clean = reason.strip()
+    if "chưa hoàn tất" in clean.casefold():
+        return clean
+    return f"{CONFIRM_INCOMPLETE_PREFIX} {clean}"
+
+
+def _local_day_start_safe(target_date: date) -> datetime | None:
+    """Return local midnight for ``target_date``, or ``None`` if UTC conversion overflows."""
     naive = datetime.combine(target_date, time.min)
-    if settings.USE_TZ:
-        return timezone.make_aware(naive, timezone.get_current_timezone())
-    return naive
+    if not settings.USE_TZ:
+        return naive
+    aware = timezone.make_aware(naive, timezone.get_current_timezone())
+    try:
+        aware.astimezone(dt_timezone.utc)
+    except OverflowError:
+        return None
+    return aware
+
+
+def _find_receipt_ids_matching_book_title(candidate_queryset, needle: str) -> list[str]:
+    """Return sorted receipt PKs matching ``needle`` using only minimal column scans."""
+    matching_book_ids = {
+        ma_sach
+        for ma_sach, ten_sach in Sach.objects.values_list("ma_sach", "ten_sach").iterator(
+            chunk_size=1000
+        )
+        if needle in normalize_search_text(ten_sach)
+    }
+    matching_receipt_ids: set[str] = set()
+    line_rows = (
+        ChiTietPhieuNhap.objects.filter(
+            ma_phieu_nhap_id__in=candidate_queryset.values("pk")
+        )
+        .values_list("ma_phieu_nhap_id", "ma_sach_id", "ten_sach_da_ghi_nhan")
+        .iterator(chunk_size=1000)
+    )
+    for receipt_id, book_id, title_snapshot in line_rows:
+        if receipt_id in matching_receipt_ids:
+            continue
+        if book_id in matching_book_ids or needle in normalize_search_text(
+            title_snapshot
+        ):
+            matching_receipt_ids.add(receipt_id)
+    return sorted(matching_receipt_ids)
 
 
 def query_import_receipts(
@@ -261,16 +323,19 @@ def query_import_receipts(
     book_title: str = "",
     status: str = "",
 ):
-    """Filter receipts newest-first by local-date range, code, book title, and status."""
+    """Return a queryset of receipts newest-first filtered for the list page."""
     if from_date is not None and to_date is not None and from_date > to_date:
         raise ValueError(INVALID_DATE_RANGE_MESSAGE)
 
-    queryset = _base_receipt_queryset()
+    queryset = _list_receipt_queryset()
     if from_date is not None:
-        queryset = queryset.filter(ngay_tao__gte=_local_day_start(from_date))
-    if to_date is not None:
-        next_day_start = _local_day_start(to_date + timedelta(days=1))
-        queryset = queryset.filter(ngay_tao__lt=next_day_start)
+        start_dt = _local_day_start_safe(from_date)
+        if start_dt is not None:
+            queryset = queryset.filter(ngay_tao__gte=start_dt)
+    if to_date is not None and to_date < date.max:
+        next_day_start = _local_day_start_safe(to_date + timedelta(days=1))
+        if next_day_start is not None:
+            queryset = queryset.filter(ngay_tao__lt=next_day_start)
 
     clean_code = receipt_code.strip()
     if clean_code:
@@ -285,17 +350,12 @@ def query_import_receipts(
 
     needle = normalize_search_text(clean_title)
     if not needle:
-        return []
+        return queryset.none()
 
-    matches: list[PhieuNhap] = []
-    for receipt in queryset:
-        if any(
-            needle in normalize_search_text(line.ten_sach_da_ghi_nhan)
-            or needle in normalize_search_text(line.ma_sach.ten_sach)
-            for line in receipt.chi_tiet.all()
-        ):
-            matches.append(receipt)
-    return matches
+    matching_ids = _find_receipt_ids_matching_book_title(queryset, needle)
+    if not matching_ids:
+        return queryset.none()
+    return queryset.filter(pk__in=matching_ids)
 
 
 def compute_receipt_version_token(
@@ -326,6 +386,48 @@ def compute_receipt_version_token(
                 }
                 for line in resolved_lines
             ],
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def compute_receipt_confirm_token(
+    receipt: PhieuNhap,
+    lines: Iterable[ChiTietPhieuNhap] | None = None,
+    *,
+    supplier: NhaCungCap | None = None,
+    books_by_id: Mapping[str, Sach] | None = None,
+) -> str:
+    """Bind a confirmation submission to the exact draft content and titles reviewed."""
+    resolved_lines = (
+        list(receipt.chi_tiet.select_related("ma_sach").order_by("id"))
+        if lines is None
+        else list(lines)
+    )
+    resolved_supplier = (
+        supplier
+        if supplier is not None
+        else (receipt.ma_nha_cung_cap if receipt.ma_nha_cung_cap_id else None)
+    )
+    live_titles: list[list[str | None]] = []
+    for line in resolved_lines:
+        if books_by_id is not None:
+            book = books_by_id.get(line.ma_sach_id)
+        else:
+            book = line.ma_sach if line.ma_sach_id else None
+        live_titles.append([line.ma_sach_id, book.ten_sach if book is not None else None])
+
+    payload = json.dumps(
+        {
+            "version": compute_receipt_version_token(receipt, resolved_lines),
+            "supplier_name": (
+                resolved_supplier.ten_nha_cung_cap
+                if resolved_supplier is not None
+                else None
+            ),
+            "live_book_titles": live_titles,
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -544,6 +646,8 @@ def _validate_line_inputs(
     grand_total = 0
 
     for item in lines:
+        if len(normalized) >= MAX_IMPORT_LINES:
+            raise ImportLinesValidationError(MAX_IMPORT_LINES_ERROR_MESSAGE)
         if isinstance(item, ImportLineInput):
             raw_code = item.ma_sach
             so_luong = item.so_luong
@@ -757,8 +861,8 @@ def update_import_receipt(
         return current
 
 
-def confirm_import_receipt(code: str, *, user) -> PhieuNhap:
-    """Confirm a draft receipt and apply stock once via ``ap_dung_phieu_nhap``."""
+def confirm_import_receipt(code: str, *, user, expected_token: str) -> PhieuNhap:
+    """Confirm a draft receipt matching ``expected_token`` and apply stock once."""
     try:
         with transaction.atomic():
             current = PhieuNhap.objects.select_for_update().filter(pk=code).first()
@@ -770,37 +874,54 @@ def confirm_import_receipt(code: str, *, user) -> PhieuNhap:
             ):
                 raise ImportReceiptAlreadyConfirmedError(ALREADY_CONFIRMED_MESSAGE)
             if current.trang_thai != TrangThaiPhieuNhap.NHAP:
-                raise ImportReceiptNotDraftError(CANCELLED_CONFIRM_MESSAGE)
-
-            if not current.ma_nha_cung_cap_id:
-                raise ImportReceiptConfirmValidationError(
-                    CONFIRM_SUPPLIER_REQUIRED_MESSAGE
+                raise ImportReceiptNotDraftError(
+                    format_confirm_incomplete_message(CANCELLED_CONFIRM_MESSAGE)
                 )
+
             supplier = (
                 NhaCungCap.objects.select_for_update()
                 .filter(pk=current.ma_nha_cung_cap_id)
                 .first()
+                if current.ma_nha_cung_cap_id
+                else None
             )
-            if supplier is None:
-                raise ImportReceiptConfirmValidationError(
-                    CONFIRM_SUPPLIER_NOT_FOUND_MESSAGE
-                )
-            if not is_supplier_active(supplier):
-                raise ImportReceiptConfirmValidationError(
-                    CONFIRM_SUPPLIER_INACTIVE_MESSAGE
-                )
-
             lines = list(
                 ChiTietPhieuNhap.objects.select_for_update()
                 .filter(ma_phieu_nhap=current)
                 .order_by("id")
             )
+            books_by_id = (
+                Sach.objects.in_bulk([line.ma_sach_id for line in lines])
+                if lines
+                else {}
+            )
+
+            current_token = compute_receipt_confirm_token(
+                current,
+                lines,
+                supplier=supplier,
+                books_by_id=books_by_id,
+            )
+            if not tokens_match(current_token, expected_token):
+                raise ImportReceiptConfirmStaleError(CONFIRM_STALE_MESSAGE)
+
+            if not current.ma_nha_cung_cap_id:
+                raise ImportReceiptConfirmValidationError(
+                    format_confirm_incomplete_message(CONFIRM_SUPPLIER_REQUIRED_MESSAGE)
+                )
+            if supplier is None:
+                raise ImportReceiptConfirmValidationError(
+                    format_confirm_incomplete_message(CONFIRM_SUPPLIER_NOT_FOUND_MESSAGE)
+                )
+            if not is_supplier_active(supplier):
+                raise ImportReceiptConfirmValidationError(
+                    format_confirm_incomplete_message(CONFIRM_SUPPLIER_INACTIVE_MESSAGE)
+                )
             if not lines:
                 raise ImportReceiptConfirmValidationError(
-                    CONFIRM_LINES_REQUIRED_MESSAGE
+                    format_confirm_incomplete_message(CONFIRM_LINES_REQUIRED_MESSAGE)
                 )
 
-            books_by_id = Sach.objects.in_bulk([line.ma_sach_id for line in lines])
             seen_books: set[str] = set()
             recomputed: list[tuple[ChiTietPhieuNhap, int, str]] = []
             grand_total = 0
@@ -809,11 +930,13 @@ def confirm_import_receipt(code: str, *, user) -> PhieuNhap:
                 book = books_by_id.get(line.ma_sach_id)
                 if book is None:
                     raise ImportReceiptConfirmValidationError(
-                        f"{BOOK_NOT_FOUND_ERROR_MESSAGE} ({line.ma_sach_id})"
+                        format_confirm_incomplete_message(
+                            f"{BOOK_NOT_FOUND_ERROR_MESSAGE} ({line.ma_sach_id})"
+                        )
                     )
                 if line.ma_sach_id in seen_books:
                     raise ImportReceiptConfirmValidationError(
-                        DUPLICATE_BOOK_ERROR_MESSAGE
+                        format_confirm_incomplete_message(DUPLICATE_BOOK_ERROR_MESSAGE)
                     )
                 seen_books.add(line.ma_sach_id)
 
@@ -823,7 +946,9 @@ def confirm_import_receipt(code: str, *, user) -> PhieuNhap:
                     or line.so_luong > MAX_QUANTITY
                 ):
                     raise ImportReceiptConfirmValidationError(
-                        f"Số lượng của sách {line.ma_sach_id} không hợp lệ."
+                        format_confirm_incomplete_message(
+                            f"Số lượng của sách {line.ma_sach_id} không hợp lệ."
+                        )
                     )
                 if (
                     not _is_strict_int(line.don_gia_nhap)
@@ -831,12 +956,16 @@ def confirm_import_receipt(code: str, *, user) -> PhieuNhap:
                     or line.don_gia_nhap > MAX_AMOUNT
                 ):
                     raise ImportReceiptConfirmValidationError(
-                        f"Đơn giá nhập của sách {line.ma_sach_id} không hợp lệ."
+                        format_confirm_incomplete_message(
+                            f"Đơn giá nhập của sách {line.ma_sach_id} không hợp lệ."
+                        )
                     )
                 line_total = line.so_luong * line.don_gia_nhap
                 if line_total > MAX_AMOUNT or grand_total + line_total > MAX_AMOUNT:
                     raise ImportReceiptConfirmValidationError(
-                        "Tổng giá trị phiếu nhập vượt quá giới hạn cho phép."
+                        format_confirm_incomplete_message(
+                            "Tổng giá trị phiếu nhập vượt quá giới hạn cho phép."
+                        )
                     )
                 grand_total += line_total
                 recomputed.append((line, line_total, book.ten_sach))
@@ -948,7 +1077,10 @@ __all__ = [
     "CANCELLED_CONFIRM_MESSAGE",
     "CONFIRMED_IMMUTABLE_MESSAGE",
     "CONFIRM_FAILED_MESSAGE",
+    "CONFIRM_INCOMPLETE_PREFIX",
     "CONFIRM_LINES_REQUIRED_MESSAGE",
+    "CONFIRM_STALE_MESSAGE",
+    "CONFIRM_STALE_REASON_MESSAGE",
     "CONFIRM_SUPPLIER_INACTIVE_MESSAGE",
     "CONFIRM_SUPPLIER_NOT_FOUND_MESSAGE",
     "CONFIRM_SUPPLIER_REQUIRED_MESSAGE",
@@ -962,6 +1094,7 @@ __all__ = [
     "ImportReceiptAlreadyCancelledError",
     "ImportReceiptAlreadyConfirmedError",
     "ImportReceiptConfirmFailedError",
+    "ImportReceiptConfirmStaleError",
     "ImportReceiptConfirmValidationError",
     "ImportReceiptConfirmedError",
     "ImportReceiptNotDraftError",
@@ -972,6 +1105,8 @@ __all__ = [
     "MAX_BOOK_TITLE_FILTER_LENGTH",
     "MAX_CANCEL_REASON_LENGTH",
     "MAX_CODE_FILTER_LENGTH",
+    "MAX_IMPORT_LINES",
+    "MAX_IMPORT_LINES_ERROR_MESSAGE",
     "MAX_QUANTITY",
     "NOT_DRAFT_EDIT_MESSAGE",
     "NO_MATCH_RECEIPTS_MESSAGE",
@@ -986,10 +1121,12 @@ __all__ = [
     "build_receipt_snapshot",
     "can_access_imports",
     "cancel_import_receipt",
+    "compute_receipt_confirm_token",
     "compute_receipt_version_token",
     "confirm_import_receipt",
     "create_import_receipt",
     "format_book_option_label",
+    "format_confirm_incomplete_message",
     "format_user_display_name",
     "generate_next_import_code",
     "get_all_book_choices",

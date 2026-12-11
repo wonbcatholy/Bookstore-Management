@@ -55,7 +55,7 @@
                 </dl>
             {% endif %}
 
-            <form method="post" class="ui-form" novalidate data-import-lines-editor data-prefix="{{ line_formset.prefix }}">
+            <form method="post" class="ui-form" novalidate data-import-lines-editor data-prefix="{{ line_formset.prefix }}" data-max-lines="{{ max_import_lines }}">
                 {% csrf_token %}
                 {% for hidden in form.hidden_fields %}
                     {{ hidden }}
@@ -67,10 +67,13 @@
                 <div class="import-lines-section">
                     <div class="import-lines-section__head">
                         <h2 class="book-detail-card__title">Danh sách sách nhập</h2>
-                        <button type="button" class="btn btn--secondary btn--sm" data-add-import-line>
+                        <button type="button" class="btn btn--secondary btn--sm" data-add-import-line{% if line_formset|length >= max_import_lines %} disabled{% endif %}>
                             Thêm dòng
                         </button>
                     </div>
+                    <p class="form-help" role="status" data-import-max-lines-notice{% if line_formset|length < max_import_lines %} hidden{% endif %}>
+                        Đã đạt giới hạn tối đa {{ max_import_lines }} dòng sách cho mỗi phiếu nhập.
+                    </p>
 
                     {% if lines_error_messages %}
                         {% include "components/messages.html" with messages=lines_error_messages dismissible=False only %}
@@ -125,7 +128,7 @@
                     </div>
 
                     <p class="form-help">
-                        Đơn giá nhập tính bằng số nguyên VNĐ (không âm), số lượng là số nguyên dương. Có thể lưu phiếu nháp chưa có nhà cung cấp hoặc chưa có dòng sách.
+                        Đơn giá nhập tính bằng số nguyên VNĐ (không âm), số lượng là số nguyên dương. Tối đa {{ max_import_lines }} dòng sách mỗi phiếu nhập. Có thể lưu phiếu nháp chưa có nhà cung cấp hoặc chưa có dòng sách.
                     </p>
                 </div>
 

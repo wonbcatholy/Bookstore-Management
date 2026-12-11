@@ -17,6 +17,8 @@ from apps.inventory.import_services import (
     MAX_BOOK_TITLE_FILTER_LENGTH,
     MAX_CANCEL_REASON_LENGTH,
     MAX_CODE_FILTER_LENGTH,
+    MAX_IMPORT_LINES,
+    MAX_IMPORT_LINES_ERROR_MESSAGE,
     MAX_QUANTITY,
     SUPPLIER_INACTIVE_ERROR_MESSAGE,
     SUPPLIER_NOT_FOUND_ERROR_MESSAGE,
@@ -31,6 +33,8 @@ from apps.inventory.supplier_services import (
 
 DATE_DMY_PATTERN = re.compile(r"^([0-9]{2})/([0-9]{2})/([0-9]{4})$")
 LINE_FORMSET_PREFIX = "lines"
+LINE_FORMSET_ABSOLUTE_MAX = MAX_IMPORT_LINES + 50
+LINE_FIELD_NAMES: tuple[str, str, str] = ("ma_sach", "so_luong", "don_gia_nhap")
 
 RECEIPT_STATUS_FILTER_CHOICES: tuple[tuple[str, str], ...] = (
     ("", "Tất cả"),
@@ -384,7 +388,12 @@ class ImportReceiptLineForm(forms.Form):
 
 
 class BaseImportReceiptLineFormSet(BaseFormSet):
-    """Validates cross-row uniqueness and grand total while ignoring blank rows."""
+    """Validates cross-row uniqueness, max line count, and total ignoring blank rows."""
+
+    default_error_messages = {
+        **BaseFormSet.default_error_messages,
+        "too_many_forms": MAX_IMPORT_LINES_ERROR_MESSAGE,
+    }
 
     def get_form_kwargs(self, index):
         kwargs = super().get_form_kwargs(index)
@@ -393,11 +402,13 @@ class BaseImportReceiptLineFormSet(BaseFormSet):
 
     def clean(self) -> None:
         seen_books: set[str] = set()
+        non_blank_count = 0
         grand_total = 0
         for form in self.forms:
             cleaned = getattr(form, "cleaned_data", None)
             if not cleaned or cleaned.get("is_blank", True):
                 continue
+            non_blank_count += 1
             book_code = cleaned.get("parsed_book_code")
             if book_code:
                 if book_code in seen_books:
@@ -409,6 +420,11 @@ class BaseImportReceiptLineFormSet(BaseFormSet):
                 raise forms.ValidationError(
                     "Tổng giá trị phiếu nhập vượt quá giới hạn cho phép."
                 )
+        if (
+            non_blank_count > MAX_IMPORT_LINES
+            and MAX_IMPORT_LINES_ERROR_MESSAGE not in self._non_form_errors
+        ):
+            raise forms.ValidationError(MAX_IMPORT_LINES_ERROR_MESSAGE)
 
     def get_line_inputs(self) -> list[ImportLineInput]:
         """Return validated non-blank line entries preserving submission order."""
@@ -437,6 +453,9 @@ ImportReceiptLineFormSet = formset_factory(
     formset=BaseImportReceiptLineFormSet,
     extra=0,
     can_delete=False,
+    max_num=MAX_IMPORT_LINES,
+    validate_max=True,
+    absolute_max=LINE_FORMSET_ABSOLUTE_MAX,
 )
 
 

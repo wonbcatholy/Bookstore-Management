@@ -41,16 +41,63 @@
         return lineTotal;
     }
 
+    function escapeRegExp(value) {
+        return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+
     function initImportLinesEditor(editor) {
         var prefix = editor.getAttribute("data-prefix") || "lines";
+        var rawMaxLines = parseInt(editor.getAttribute("data-max-lines") || "", 10);
+        var maxLines = !isNaN(rawMaxLines) && rawMaxLines > 0 ? rawMaxLines : null;
         var totalFormsInput = editor.querySelector('input[name="' + prefix + '-TOTAL_FORMS"]');
         var tbody = editor.querySelector("[data-import-lines-body]");
         var template = editor.querySelector("[data-import-line-template]");
         var addButton = editor.querySelector("[data-add-import-line]");
+        var maxLinesNotice = editor.querySelector("[data-import-max-lines-notice]");
         var grandTotalCell = editor.querySelector("[data-import-grand-total]");
+        var indexPattern = new RegExp(escapeRegExp(prefix) + "-(?:[0-9]+|__prefix__)-", "g");
 
         if (!totalFormsInput || !tbody) {
             return;
+        }
+
+        var PREFIX_ATTRS = ["name", "id", "for", "aria-describedby"];
+
+        function setRowIndex(root, index) {
+            var replacement = prefix + "-" + String(index) + "-";
+            var nodes = root.querySelectorAll("*");
+            for (var i = 0; i < nodes.length; i += 1) {
+                var node = nodes[i];
+                for (var j = 0; j < PREFIX_ATTRS.length; j += 1) {
+                    var attr = PREFIX_ATTRS[j];
+                    var val = node.getAttribute(attr);
+                    if (val) {
+                        var updated = val.replace(indexPattern, replacement);
+                        if (updated !== val) {
+                            node.setAttribute(attr, updated);
+                        }
+                    }
+                }
+            }
+        }
+
+        function updateAddButtonState(rowCount) {
+            var atLimit = maxLines !== null && rowCount >= maxLines;
+            if (addButton) {
+                addButton.disabled = atLimit;
+            }
+            if (maxLinesNotice) {
+                maxLinesNotice.hidden = !atLimit;
+            }
+        }
+
+        function reindexRows() {
+            var rows = tbody.querySelectorAll("[data-import-line-row]");
+            for (var i = 0; i < rows.length; i += 1) {
+                setRowIndex(rows[i], i);
+            }
+            totalFormsInput.value = String(rows.length);
+            updateAddButtonState(rows.length);
         }
 
         function recalculateAll() {
@@ -62,38 +109,28 @@
             if (grandTotalCell) {
                 grandTotalCell.textContent = formatDigitsVnd(total.toString());
             }
+            updateAddButtonState(rows.length);
         }
 
-        var PREFIX_ATTRS = ["name", "id", "for", "aria-describedby"];
-
-        function cloneRowWithIndex(indexText) {
+        function cloneRowWithIndex(index) {
             var fragment = template.content.cloneNode(true);
-            var nodes = fragment.querySelectorAll("*");
-            for (var i = 0; i < nodes.length; i += 1) {
-                var node = nodes[i];
-                for (var j = 0; j < PREFIX_ATTRS.length; j += 1) {
-                    var attr = PREFIX_ATTRS[j];
-                    var val = node.getAttribute(attr);
-                    if (val && val.indexOf("__prefix__") !== -1) {
-                        node.setAttribute(attr, val.replace(/__prefix__/g, indexText));
-                    }
-                }
-            }
+            setRowIndex(fragment, index);
             return fragment.querySelector("[data-import-line-row]");
         }
 
         if (addButton && template) {
             addButton.addEventListener("click", function () {
-                var nextIndex = parseInt(totalFormsInput.value, 10);
-                if (isNaN(nextIndex) || nextIndex < 0) {
-                    nextIndex = 0;
+                var currentRows = tbody.querySelectorAll("[data-import-line-row]");
+                if (maxLines !== null && currentRows.length >= maxLines) {
+                    updateAddButtonState(currentRows.length);
+                    return;
                 }
-                var newRow = cloneRowWithIndex(String(nextIndex));
+                var newRow = cloneRowWithIndex(currentRows.length);
                 if (!newRow) {
                     return;
                 }
                 tbody.appendChild(newRow);
-                totalFormsInput.value = String(nextIndex + 1);
+                reindexRows();
                 recalculateAll();
 
                 var bookSelect = newRow.querySelector("[data-line-book]");
@@ -111,6 +148,7 @@
             var row = removeButton.closest("[data-import-line-row]");
             if (row) {
                 row.remove();
+                reindexRows();
                 recalculateAll();
             }
         });
