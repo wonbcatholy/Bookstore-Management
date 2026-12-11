@@ -29,6 +29,7 @@ from apps.books.search import (
     SORT_CHOICES,
     STATUS_FILTER_CHOICES,
     BookSearchCriteria,
+    format_stock,
     format_vnd,
     normalize_search_text,
     query_books,
@@ -36,12 +37,15 @@ from apps.books.search import (
 from apps.books.seed_catalog import compute_isbn13
 from apps.books.services import (
     BOOK_DISCONTINUED_EDIT_MESSAGE,
+    DELETE_BLOCKED_MESSAGE,
     MAX_BOOK_PRICE,
     BookDiscontinuedEditError,
     BookStaleError,
+    build_book_snapshot,
     compute_book_delete_token,
     compute_book_identity_token,
     create_book,
+    delete_book,
     generate_next_book_code,
     get_delete_blockers,
     is_valid_isbn,
@@ -50,6 +54,8 @@ from apps.books.services import (
     update_book,
 )
 from apps.common.models import NhatKyThaoTac
+from apps.inventory.models import TonKho
+from apps.inventory.services import cong_ton_kho, lay_so_luong_ton
 
 from .models import (
     NhaXuatBan,
@@ -785,7 +791,7 @@ class BookSearchViewTests(TestCase):
                 self.assertContains(detail_res, "Ngừng kinh doanh")
                 self.assertContains(detail_res, self.book_stopped.ten_sach)
 
-    def test_table_columns_formatting_stock_placeholder_and_links(self):
+    def test_table_columns_formatting_stock_and_links(self):
         self.client.force_login(self.admin_user)
         response = self.client.get(reverse("books:search"))
         self.assertEqual(response.status_code, 200)
@@ -816,7 +822,14 @@ class BookSearchViewTests(TestCase):
         self.assertContains(response, "Thể loại cũ, Văn học")
         self.assertContains(response, "80.000 ₫")
         self.assertContains(response, "120.000 ₫")
-        self.assertContains(response, "—")
+        self.assertContains(
+            response,
+            '<td class="book-table__center">0</td>',
+            html=False,
+        )
+        self.assertTrue(
+            all(row["ton_kho_display"] == "0" for row in response.context["book_rows"])
+        )
         self.assertContains(
             response, reverse("books:detail", kwargs={"ma_sach": "BK-001"})
         )
@@ -1025,6 +1038,7 @@ class BookSearchViewTests(TestCase):
         self.assertNotContains(no_match, "Chưa có sách nào để hiển thị.")
         self.assertNotContains(no_match, "Không thể tải dữ liệu sách. Vui lòng thử lại.")
 
+        TonKho.objects.exclude(sach_id=self.book_stopped.pk).delete()
         Sach.objects.exclude(pk=self.book_stopped.pk).delete()
         empty_scope = self.client.get(reverse("books:search"))
         self.assertContains(empty_scope, "Chưa có sách nào để hiển thị.")
@@ -1074,7 +1088,7 @@ class BookSearchViewTests(TestCase):
             "NXB Trẻ",
             "2023",
             "80.000 ₫",
-            "—",
+            '<dd class="book-detail-list__value">0</dd>',
             "Đang kinh doanh",
             "Tập truyện ngắn về Hà Nội.",
             "Quay lại",
@@ -1233,6 +1247,7 @@ class BookSearchViewTests(TestCase):
         self.assertEqual(self._result_codes(explicit_empty), expected_orders[""])
 
     def test_unfiltered_sort_applies_before_pagination(self):
+        TonKho.objects.all().delete()
         Sach.objects.all().delete()
         bulk_books = [
             Sach(
@@ -1337,6 +1352,7 @@ class BookSearchViewTests(TestCase):
                     html=True,
                 )
 
+        TonKho.objects.all().delete()
         Sach.objects.all().delete()
         empty_sorted = self.client.get(reverse("books:search"), {"sap_xep": "gia_asc"})
         self.assertFalse(empty_sorted.context["is_search"])
@@ -2726,6 +2742,7 @@ class BookSearchViewTests(TestCase):
         self.assertEqual(single_res.context["page_items"], [])
         self.assertNotContains(single_res, "book-pagination")
 
+        TonKho.objects.all().delete()
         Sach.objects.all().delete()
         Sach.objects.bulk_create(
             [
@@ -2803,6 +2820,7 @@ class BookSearchViewTests(TestCase):
         )
 
     def test_search_pagination_unfiltered_custom_sort_preserves_sort_and_summary(self):
+        TonKho.objects.all().delete()
         Sach.objects.all().delete()
         Sach.objects.bulk_create(
             [
@@ -2998,6 +3016,7 @@ class BookSearchViewTests(TestCase):
         self.assertNotContains(empty_high, "book-pagination")
 
     def test_search_pagination_sales_scope_excludes_discontinued_from_counts(self):
+        TonKho.objects.all().delete()
         Sach.objects.all().delete()
         books = [
             Sach(
@@ -3620,7 +3639,7 @@ class BookManagementViewTests(TestCase):
             "Mắt biếc",
             "NXB Trẻ",
             "110.000 ₫",
-            "—",
+            '<td class="book-table__center">0</td>',
             "Sách ngừng bán",
             "Ngừng kinh doanh",
         ):
@@ -3673,7 +3692,14 @@ class BookManagementViewTests(TestCase):
         get_res = self.client.get(reverse("books:create"))
         self.assertEqual(get_res.status_code, 200)
         self.assertContains(get_res, "Số lượng tồn")
-        self.assertContains(get_res, "—")
+        stock_match = re.search(
+            r"<dt[^>]*>Số lượng tồn</dt>\s*<dd[^>]*>(.*?)</dd>",
+            get_res.content.decode("utf-8"),
+            re.DOTALL,
+        )
+        self.assertIsNotNone(stock_match)
+        self.assertIn("0", stock_match.group(1))
+        self.assertNotIn("—", stock_match.group(1))
 
         post_res = self.client.post(
             reverse("books:create"),
@@ -3935,7 +3961,14 @@ class BookManagementViewTests(TestCase):
         self.assertContains(
             get_res, "Sách đã ngừng kinh doanh: chỉ được cập nhật mô tả."
         )
-        self.assertContains(get_res, "—")
+        stock_match = re.search(
+            r"<dt[^>]*>Số lượng tồn</dt>\s*<dd[^>]*>(.*?)</dd>",
+            get_res.content.decode("utf-8"),
+            re.DOTALL,
+        )
+        self.assertIsNotNone(stock_match)
+        self.assertIn("0", stock_match.group(1))
+        self.assertNotIn("—", stock_match.group(1))
         self.assertNotContains(get_res, "data-picker-add")
         self.assertNotContains(get_res, "data-picker-remove")
         self.assertNotContains(get_res, "data-picker-template")
@@ -4391,6 +4424,7 @@ class BookManagementViewTests(TestCase):
         self.assertRedirects(res, reverse("books:manage_list"))
         self.assertContains(res, "Xóa sách thành công")
         self.assertFalse(Sach.objects.filter(pk=self.book_active.pk).exists())
+        self.assertFalse(TonKho.objects.filter(sach_id=self.book_active.pk).exists())
         self.assertFalse(SachTacGia.objects.filter(sach_id=self.book_active.pk).exists())
         self.assertFalse(SachTheLoai.objects.filter(sach_id=self.book_active.pk).exists())
 
@@ -4558,6 +4592,7 @@ class BookManagementViewTests(TestCase):
         self.assertContains(del_res, "Thao tác không thành công. Vui lòng thử lại.")
         self.assertNotContains(del_res, "Xóa sách thành công")
         self.assertTrue(Sach.objects.filter(pk=self.book_active.pk).exists())
+        self.assertTrue(TonKho.objects.filter(sach_id=self.book_active.pk).exists())
         self.assertEqual(SachTacGia.objects.filter(sach_id=self.book_active.pk).count(), 1)
         self.assertEqual(NhatKyThaoTac.objects.count(), 0)
 
@@ -5132,6 +5167,7 @@ class BookManagementViewTests(TestCase):
                         302,
                     )
                 else:
+                    TonKho.objects.filter(sach=book_a).delete()
                     book_a.delete()
 
                 book_b = create_book(
@@ -5176,6 +5212,7 @@ class BookManagementViewTests(TestCase):
                     NhatKyThaoTac.objects.filter(hanh_dong="NGUNG_KINH_DOANH").count(),
                     0,
                 )
+                TonKho.objects.filter(sach=book_b).delete()
                 book_b.delete()
 
     def test_concurrent_field_edit_on_same_book_does_not_block_open_edit_or_discontinue(
@@ -5219,4 +5256,440 @@ class BookManagementViewTests(TestCase):
             self.book_active.trang_thai_kinh_doanh,
             TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
         )
+
+
+class BookStockIntegrationTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        def make_user(username, roles):
+            user = User.objects.create_user(username=username, password="Password@123")
+            for role_name in roles:
+                group, _ = Group.objects.get_or_create(name=role_name)
+                user.groups.add(group)
+            return user
+
+        cls.admin_user = make_user("stk_admin", (ADMIN,))
+        cls.inv_user = make_user("stk_inv", (INVENTORY,))
+        cls.sales_user = make_user("stk_sales", (SALES,))
+
+        cls.nxb = NhaXuatBan.objects.create(
+            ma_nha_xuat_ban="NXB-STK", ten_nha_xuat_ban="NXB Kho Sách"
+        )
+        cls.author = TacGia.objects.create(
+            ma_tac_gia="TG-STK", ten_tac_gia="Tác giả Kho"
+        )
+        cls.category = TheLoai.objects.create(
+            ma_the_loai="TL-STK", ten_the_loai="Thể loại Kho"
+        )
+
+    def _create_book(self, code: str, isbn: str, title: str, *, stopped: bool = False) -> Sach:
+        status = (
+            TrangThaiKinhDoanh.NGUNG_KINH_DOANH
+            if stopped
+            else TrangThaiKinhDoanh.DANG_KINH_DOANH
+        )
+        book = Sach.objects.create(
+            ma_sach=code,
+            isbn=isbn,
+            ten_sach=title,
+            nam_xuat_ban=2024,
+            gia_ban_hien_hanh=95000,
+            trang_thai_kinh_doanh=status,
+            nha_xuat_ban=self.nxb,
+        )
+        book.tac_gia.add(self.author)
+        book.the_loai.add(self.category)
+        return book
+
+    def _extract_stock_dd(self, response) -> str:
+        match = re.search(
+            r"<dt[^>]*>Số lượng tồn</dt>\s*<dd[^>]*>(.*?)</dd>",
+            response.content.decode("utf-8"),
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match, "Missing 'Số lượng tồn' detail item in response.")
+        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", match.group(1))).strip()
+
+    def _form_field_names(self, response) -> set[str]:
+        body = response.content.decode("utf-8").split("<main", 1)[1].split("</main>", 1)[0]
+        return set(re.findall(r'<(?:input|select|textarea)\b[^>]*\bname="([^"]+)"', body))
+
+    def test_format_stock_uses_vietnamese_dot_thousands_separators(self):
+        self.assertEqual(format_stock(0), "0")
+        self.assertEqual(format_stock(7), "7")
+        self.assertEqual(format_stock(999), "999")
+        self.assertEqual(format_stock(1250), "1.250")
+        self.assertEqual(format_stock(1250000), "1.250.000")
+
+    def test_stock_displayed_on_lists_detail_and_forms_incl_sales_and_missing_row(self):
+        book_stocked = self._create_book("STK-01", "9780140449136", "Sách còn nhiều")
+        cong_ton_kho({book_stocked.pk: 1250})
+        book_zero = self._create_book("STK-02", "9780140449266", "Sách hết hàng")
+        book_missing = self._create_book("STK-03", "9780306406157", "Sách thiếu tồn kho")
+        TonKho.objects.filter(sach=book_missing).delete()
+        book_stopped = self._create_book(
+            "STK-04", "9780321125217", "Sách ngừng bán", stopped=True
+        )
+        cong_ton_kho({book_stopped.pk: 3456})
+
+        expected_active = {
+            book_stocked.pk: "1.250",
+            book_zero.pk: "0",
+            book_missing.pk: "0",
+        }
+        expected_all = {**expected_active, book_stopped.pk: "3.456"}
+
+        for user, expected_map in (
+            (self.admin_user, expected_all),
+            (self.inv_user, expected_all),
+            (self.sales_user, expected_active),
+        ):
+            with self.subTest(view="search", user=user.username):
+                self.client.force_login(user)
+                res = self.client.get(reverse("books:search"))
+                self.assertEqual(res.status_code, 200)
+                rows = {row["ma_sach"]: row["ton_kho_display"] for row in res.context["book_rows"]}
+                self.assertEqual(rows, expected_map)
+                self.assertContains(res, '<td class="book-table__center">1.250</td>', html=False)
+                self.assertContains(res, '<td class="book-table__center">0</td>', html=False)
+                self.assertNotContains(res, '<td class="book-table__center">—</td>', html=False)
+
+        for user in (self.admin_user, self.inv_user):
+            with self.subTest(view="manage_list", user=user.username):
+                self.client.force_login(user)
+                res = self.client.get(reverse("books:manage_list"))
+                self.assertEqual(res.status_code, 200)
+                rows = {row["ma_sach"]: row["ton_kho_display"] for row in res.context["book_rows"]}
+                self.assertEqual(rows, expected_all)
+                self.assertContains(res, '<td class="book-table__center">1.250</td>', html=False)
+                self.assertContains(res, '<td class="book-table__center">3.456</td>', html=False)
+                self.assertNotContains(res, '<td class="book-table__center">—</td>', html=False)
+
+        for user, expected_map in (
+            (self.admin_user, expected_all),
+            (self.inv_user, expected_all),
+            (self.sales_user, expected_active),
+        ):
+            self.client.force_login(user)
+            for code, expected_text in expected_map.items():
+                with self.subTest(view="detail", user=user.username, code=code):
+                    res = self.client.get(reverse("books:detail", kwargs={"ma_sach": code}))
+                    self.assertEqual(res.status_code, 200)
+                    stock_dd = self._extract_stock_dd(res)
+                    self.assertEqual(stock_dd, expected_text)
+                    self.assertNotIn("—", stock_dd)
+
+        for user in (self.admin_user, self.inv_user):
+            self.client.force_login(user)
+            with self.subTest(view="create_form", user=user.username):
+                create_res = self.client.get(reverse("books:create"))
+                self.assertEqual(create_res.status_code, 200)
+                stock_dd = self._extract_stock_dd(create_res)
+                self.assertTrue(stock_dd.startswith("0"))
+                self.assertNotIn("—", stock_dd)
+                names = self._form_field_names(create_res)
+                self.assertNotIn("so_luong_ton", names)
+                self.assertNotIn("ton_kho", names)
+
+            for code, expected_text in expected_all.items():
+                with self.subTest(view="update_form", user=user.username, code=code):
+                    edit_res = self.client.get(reverse("books:update", kwargs={"ma_sach": code}))
+                    self.assertEqual(edit_res.status_code, 200)
+                    stock_dd = self._extract_stock_dd(edit_res)
+                    self.assertTrue(stock_dd.startswith(expected_text))
+                    self.assertNotIn("—", stock_dd)
+                    names = self._form_field_names(edit_res)
+                    self.assertNotIn("so_luong_ton", names)
+                    self.assertNotIn("ton_kho", names)
+
+        self.client.force_login(self.admin_user)
+        for code, expected_text in expected_all.items():
+            with self.subTest(view="delete_confirm", code=code):
+                del_res = self.client.get(reverse("books:delete", kwargs={"ma_sach": code}))
+                self.assertEqual(del_res.status_code, 200)
+                self.assertEqual(self._extract_stock_dd(del_res), expected_text)
+
+    def test_list_query_count_bounded_for_page_of_20_books(self):
+        for idx in range(1, 25):
+            book = self._create_book(
+                f"QBK-{idx:03d}",
+                compute_isbn13(idx),
+                f"Sách truy vấn {idx:03d}",
+            )
+            if idx % 3 == 0:
+                cong_ton_kho({book.pk: idx * 100})
+            elif idx % 3 == 1:
+                TonKho.objects.filter(sach=book).delete()
+
+        for user, url_name in (
+            (self.admin_user, "books:search"),
+            (self.sales_user, "books:search"),
+            (self.admin_user, "books:manage_list"),
+            (self.inv_user, "books:manage_list"),
+        ):
+            with self.subTest(user=user.username, url_name=url_name):
+                self.client.force_login(user)
+                with self.assertNumQueries(8):
+                    res = self.client.get(reverse(url_name))
+                self.assertEqual(res.status_code, 200)
+                rows = res.context["book_rows"]
+                self.assertEqual(len(rows), 20)
+                by_code = {row["ma_sach"]: row["ton_kho_display"] for row in rows}
+                self.assertEqual(by_code["QBK-024"], "2.400")
+                self.assertEqual(by_code["QBK-023"], "0")
+                self.assertEqual(by_code["QBK-022"], "0")
+
+    def test_cn06_and_cn07_actions_never_change_stock(self):
+        book = self._create_book("STK-IMM", "9780140449136", "Sách bất biến tồn")
+        cong_ton_kho({book.pk: 75})
+        self.client.force_login(self.admin_user)
+
+        self.client.get(reverse("books:search"), {"q": "bat bien"})
+        self.client.get(reverse("books:manage_list"))
+        self.client.get(reverse("books:detail", kwargs={"ma_sach": book.pk}))
+        self.assertEqual(lay_so_luong_ton(book.pk), 75)
+
+        edit_url = reverse("books:update", kwargs={"ma_sach": book.pk})
+        edit_token = self.client.get(edit_url).context["form"]["book_token"].value()
+        edit_res = self.client.post(
+            edit_url,
+            {
+                "book_token": edit_token,
+                "ten_sach": "Sách đã cập nhật",
+                "isbn": book.isbn,
+                "nam_xuat_ban": "2024",
+                "gia_ban_hien_hanh": "120000",
+                "tac_gia": [self.author.pk],
+                "the_loai": [self.category.pk],
+                "nha_xuat_ban": self.nxb.pk,
+                "mo_ta": "Mô tả mới",
+                "so_luong_ton": "999",
+                "ton_kho": "999",
+            },
+        )
+        self.assertEqual(edit_res.status_code, 302)
+        self.assertEqual(TonKho.objects.get(sach=book).so_luong_ton, 75)
+
+        disc_url = reverse("books:discontinue", kwargs={"ma_sach": book.pk})
+        disc_token = self.client.get(disc_url).context["form"]["book_token"].value()
+        disc_res = self.client.post(
+            disc_url,
+            {"book_token": disc_token, "ly_do": "Ngừng in bản cũ"},
+        )
+        self.assertEqual(disc_res.status_code, 302)
+        book.refresh_from_db()
+        self.assertEqual(book.trang_thai_kinh_doanh, TrangThaiKinhDoanh.NGUNG_KINH_DOANH)
+        self.assertEqual(TonKho.objects.get(sach=book).so_luong_ton, 75)
+
+        disc_edit_token = self.client.get(edit_url).context["form"]["book_token"].value()
+        disc_edit_res = self.client.post(
+            edit_url,
+            {
+                "book_token": disc_edit_token,
+                "mo_ta": "Chỉ cập nhật mô tả",
+                "so_luong_ton": "0",
+                "ton_kho": "0",
+            },
+        )
+        self.assertEqual(disc_edit_res.status_code, 302)
+        self.assertEqual(TonKho.objects.get(sach=book).so_luong_ton, 75)
+
+        create_res = self.client.post(
+            reverse("books:create"),
+            {
+                "ten_sach": "Sách tạo mới có gửi tồn giả",
+                "isbn": "9780306406157",
+                "nam_xuat_ban": "2024",
+                "gia_ban_hien_hanh": "85000",
+                "tac_gia": [self.author.pk],
+                "the_loai": [self.category.pk],
+                "nha_xuat_ban": self.nxb.pk,
+                "mo_ta": "",
+                "so_luong_ton": "500",
+                "ton_kho": "500",
+            },
+        )
+        self.assertEqual(create_res.status_code, 302)
+        created = Sach.objects.get(isbn="9780306406157")
+        self.assertEqual(TonKho.objects.get(sach=created).so_luong_ton, 0)
+
+    def test_delete_zero_stock_and_missing_stock_row_remove_book_and_log_audit(self):
+        self.client.force_login(self.admin_user)
+        book_zero = self._create_book("DEL-00", "9780140449136", "Sách tồn bằng 0")
+        book_missing = self._create_book("DEL-NA", "9780140449266", "Sách không có dòng tồn")
+        TonKho.objects.filter(sach=book_missing).delete()
+
+        for book in (book_zero, book_missing):
+            with self.subTest(ma_sach=book.pk):
+                delete_url = reverse("books:delete", kwargs={"ma_sach": book.pk})
+                get_res = self.client.get(delete_url)
+                self.assertEqual(get_res.status_code, 200)
+                self.assertFalse(get_res.context["is_blocked"])
+                token = get_res.context["confirm_token"]
+
+                post_res = self.client.post(delete_url, {"confirm_token": token})
+                self.assertRedirects(
+                    post_res, reverse("books:manage_list"), fetch_redirect_response=False
+                )
+                self.assertFalse(Sach.objects.filter(pk=book.pk).exists())
+                self.assertFalse(TonKho.objects.filter(sach_id=book.pk).exists())
+                self.assertTrue(
+                    NhatKyThaoTac.objects.filter(
+                        loai_doi_tuong="Sach",
+                        ma_doi_tuong=book.pk,
+                        hanh_dong="XOA",
+                        tai_khoan=self.admin_user,
+                    ).exists()
+                )
+
+    def test_delete_refused_for_positive_stock_on_get_and_post(self):
+        self.client.force_login(self.admin_user)
+        book = self._create_book("DEL-POS", "9780140449136", "Sách còn tồn")
+        cong_ton_kho({book.pk: 1250})
+        expected_msg = "Không thể xóa: sách còn 1.250 cuốn tồn kho."
+        self.assertEqual(get_delete_blockers(book), ["Tồn kho"])
+
+        delete_url = reverse("books:delete", kwargs={"ma_sach": book.pk})
+        get_res = self.client.get(delete_url)
+        self.assertEqual(get_res.status_code, 200)
+        self.assertTrue(get_res.context["is_blocked"])
+        self.assertContains(get_res, expected_msg)
+        self.assertRegex(
+            get_res.content.decode("utf-8"),
+            r"<button\b[^>]*disabled[^>]*>\s*Xác nhận xóa\s*</button>",
+        )
+
+        token = get_res.context["confirm_token"]
+        post_res = self.client.post(delete_url, {"confirm_token": token})
+        self.assertEqual(post_res.status_code, 200)
+        self.assertTrue(post_res.context["is_blocked"])
+        self.assertContains(post_res, expected_msg)
+        self.assertTrue(Sach.objects.filter(pk=book.pk).exists())
+        self.assertEqual(TonKho.objects.get(sach=book).so_luong_ton, 1250)
+        self.assertEqual(NhatKyThaoTac.objects.count(), 0)
+
+    def test_delete_refused_when_stock_increases_in_race_conditions(self):
+        self.client.force_login(self.admin_user)
+
+        # Case 1: stock increased between GET confirmation and POST submit.
+        book_after_get = self._create_book("RACE-1", "9780140449136", "Sách race sau GET")
+        url_1 = reverse("books:delete", kwargs={"ma_sach": book_after_get.pk})
+        get_res = self.client.get(url_1)
+        self.assertFalse(get_res.context["is_blocked"])
+        token_1 = get_res.context["confirm_token"]
+        cong_ton_kho({book_after_get.pk: 8})
+
+        post_1 = self.client.post(url_1, {"confirm_token": token_1})
+        self.assertEqual(post_1.status_code, 200)
+        self.assertContains(post_1, "Không thể xóa: sách còn 8 cuốn tồn kho.")
+        self.assertEqual(self._extract_stock_dd(post_1), "8")
+        self.assertTrue(Sach.objects.filter(pk=book_after_get.pk).exists())
+        self.assertEqual(TonKho.objects.get(sach=book_after_get).so_luong_ton, 8)
+
+        # Case 2: stock increased after view loaded Sach, before delete_book acquires lock.
+        book_mid_post = self._create_book("RACE-2", "9780140449266", "Sách race trước lock")
+        url_2 = reverse("books:delete", kwargs={"ma_sach": book_mid_post.pk})
+        token_2 = compute_book_delete_token(book_mid_post)
+
+        def bump_before_lock(target_book, *, user, expected_token):
+            cong_ton_kho({target_book.pk: 12})
+            return delete_book(target_book, user=user, expected_token=expected_token)
+
+        with patch("apps.books.views.delete_book", side_effect=bump_before_lock):
+            post_2 = self.client.post(url_2, {"confirm_token": token_2})
+        self.assertEqual(post_2.status_code, 200)
+        self.assertContains(post_2, "Không thể xóa: sách còn 12 cuốn tồn kho.")
+        self.assertEqual(self._extract_stock_dd(post_2), "12")
+        self.assertTrue(Sach.objects.filter(pk=book_mid_post.pk).exists())
+        self.assertEqual(TonKho.objects.get(sach=book_mid_post).so_luong_ton, 12)
+
+        # Case 3: stock increased after initial read, right before conditional TonKho delete.
+        book_pre_del = self._create_book("RACE-3", "9780306406157", "Sách race trước xóa tồn")
+        url_3 = reverse("books:delete", kwargs={"ma_sach": book_pre_del.pk})
+        token_3 = compute_book_delete_token(book_pre_del)
+
+        def bump_before_ton_kho_delete(target_book):
+            cong_ton_kho({target_book.pk: 3})
+            return build_book_snapshot(target_book)
+
+        with patch(
+            "apps.books.services.build_book_snapshot",
+            side_effect=bump_before_ton_kho_delete,
+        ):
+            post_3 = self.client.post(url_3, {"confirm_token": token_3})
+        self.assertEqual(post_3.status_code, 200)
+        self.assertContains(post_3, "Không thể xóa: sách còn 3 cuốn tồn kho.")
+        self.assertTrue(Sach.objects.filter(pk=book_pre_del.pk).exists())
+        # The simulated in-transaction bump rolls back with delete_book's savepoint.
+        self.assertEqual(TonKho.objects.get(sach=book_pre_del).so_luong_ton, 0)
+
+        # Case 4: missing TonKho row reappears concurrently and triggers ProtectedError.
+        book_protected = self._create_book("RACE-4", "9780321125217", "Sách race ProtectedError")
+        TonKho.objects.filter(sach=book_protected).delete()
+        url_4 = reverse("books:delete", kwargs={"ma_sach": book_protected.pk})
+        token_4 = compute_book_delete_token(book_protected)
+        with patch.object(
+            Sach,
+            "delete",
+            side_effect=ProtectedError(
+                "protected", {TonKho(sach=book_protected, so_luong_ton=4)}
+            ),
+        ):
+            post_4 = self.client.post(url_4, {"confirm_token": token_4})
+        self.assertEqual(post_4.status_code, 200)
+        self.assertContains(post_4, "Không thể xóa: sách còn 4 cuốn tồn kho.")
+        self.assertTrue(Sach.objects.filter(pk=book_protected.pk).exists())
+        self.assertEqual(NhatKyThaoTac.objects.count(), 0)
+
+    def test_other_references_still_block_and_protected_error_rolls_back_ton_kho(self):
+        self.client.force_login(self.admin_user)
+        book = self._create_book("REF-01", "9780140449136", "Sách có tham chiếu")
+        delete_url = reverse("books:delete", kwargs={"ma_sach": book.pk})
+        token = compute_book_delete_token(book)
+
+        class FakeInvoiceLine:
+            _base_manager = SimpleNamespace(
+                filter=lambda **kwargs: SimpleNamespace(exists=lambda: kwargs.get("sach") == book)
+            )
+            _meta = SimpleNamespace(
+                verbose_name_plural="chi tiết hóa đơn",
+                db_table="chi_tiet_hoa_don",
+            )
+
+        fake_relation = SimpleNamespace(
+            many_to_many=False,
+            related_model=FakeInvoiceLine,
+            field=SimpleNamespace(name="sach", unique=False),
+        )
+        original_relations = Sach._meta.related_objects
+        with patch.dict(
+            Sach._meta.__dict__,
+            {"related_objects": original_relations + (fake_relation,)},
+        ):
+            self.assertEqual(get_delete_blockers(book), ["chi tiết hóa đơn"])
+            get_zero = self.client.get(delete_url)
+            self.assertContains(get_zero, DELETE_BLOCKED_MESSAGE)
+            post_zero = self.client.post(delete_url, {"confirm_token": token})
+            self.assertContains(post_zero, DELETE_BLOCKED_MESSAGE)
+
+            cong_ton_kho({book.pk: 5})
+            combined_msg = "Không thể xóa: sách còn 5 cuốn tồn kho và dữ liệu nghiệp vụ liên quan."
+            self.assertEqual(get_delete_blockers(book), ["Tồn kho", "chi tiết hóa đơn"])
+            get_both = self.client.get(delete_url)
+            self.assertContains(get_both, combined_msg)
+            post_both = self.client.post(delete_url, {"confirm_token": token})
+            self.assertContains(post_both, combined_msg)
+
+        # ProtectedError from another PROTECT relation rolls back the TonKho deletion too.
+        book_zero = self._create_book("REF-02", "9780140449266", "Sách rollback tồn kho")
+        zero_url = reverse("books:delete", kwargs={"ma_sach": book_zero.pk})
+        zero_token = compute_book_delete_token(book_zero)
+        with patch.object(Sach, "delete", side_effect=ProtectedError("protected", set())):
+            res = self.client.post(zero_url, {"confirm_token": zero_token})
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, DELETE_BLOCKED_MESSAGE)
+        self.assertTrue(Sach.objects.filter(pk=book_zero.pk).exists())
+        self.assertTrue(TonKho.objects.filter(sach=book_zero, so_luong_ton=0).exists())
+        self.assertEqual(NhatKyThaoTac.objects.count(), 0)
+
 

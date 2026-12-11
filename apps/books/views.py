@@ -20,7 +20,6 @@ from apps.books.search import (
     SORT_DEFAULT,
     SORT_PARAM_NAME,
     STATUS_PARAM_NAME,
-    STOCK_PLACEHOLDER,
     BookSearchCriteria,
     build_book_display,
     can_access_books,
@@ -56,6 +55,8 @@ from apps.books.services import (
     create_book,
     delete_book,
     discontinue_book,
+    format_delete_blocked_message,
+    get_current_book_stock,
     get_delete_blockers,
     tokens_match,
     update_book,
@@ -254,7 +255,6 @@ def _render_book_form_error(
             "form": None,
             "book": book_display,
             "is_edit": is_edit,
-            "stock_placeholder": STOCK_PLACEHOLDER,
             "cancel_url": cancel_url,
             "load_error": load_error,
             "load_error_messages": _error_messages_list(load_error),
@@ -549,7 +549,6 @@ def book_create(request):
         "form": form,
         "book": None,
         "is_edit": False,
-        "stock_placeholder": STOCK_PLACEHOLDER,
         "cancel_url": cancel_url,
         "load_error": "",
         "load_error_messages": [],
@@ -631,7 +630,6 @@ def book_update(request, ma_sach: str):
                 "form": fresh_form,
                 "book": build_book_display(refreshed),
                 "is_edit": True,
-                "stock_placeholder": STOCK_PLACEHOLDER,
                 "cancel_url": _manage_detail_url(refreshed.ma_sach),
                 "load_error": "",
                 "load_error_messages": [],
@@ -750,7 +748,6 @@ def book_update(request, ma_sach: str):
         "form": form,
         "book": book_display,
         "is_edit": True,
-        "stock_placeholder": STOCK_PLACEHOLDER,
         "cancel_url": detail_url,
         "load_error": "",
         "load_error_messages": [],
@@ -899,6 +896,14 @@ def book_discontinue(request, ma_sach: str):
     return render(request, "books/book_discontinue.html", context)
 
 
+def _resolve_delete_block(book: Sach) -> tuple[bool, str]:
+    blockers = get_delete_blockers(book)
+    if not blockers:
+        return False, ""
+    stock_quantity = get_current_book_stock(book.pk)
+    return True, format_delete_blocked_message(blockers, stock_quantity=stock_quantity)
+
+
 @login_required
 def book_delete(request, ma_sach: str):
     _require_book_delete_access(request)
@@ -932,6 +937,8 @@ def book_delete(request, ma_sach: str):
 
     detail_url = _manage_detail_url(book.ma_sach)
     is_blocked = False
+    blocked_message = ""
+    show_inline_blocked = False
     save_error_recorded = False
     if request.method == "POST":
         expected_token = request.POST.get("confirm_token", "").strip()
@@ -947,7 +954,8 @@ def book_delete(request, ma_sach: str):
                 if refreshed_book is None:
                     return _render_book_not_found(request, ma_sach, manage_list_url)
                 book = refreshed_book
-                is_blocked = bool(get_delete_blockers(book))
+                is_blocked, blocked_message = _resolve_delete_block(book)
+                show_inline_blocked = is_blocked
             except DatabaseError:
                 return render(
                     request,
@@ -962,10 +970,18 @@ def book_delete(request, ma_sach: str):
                         "load_error_messages": [],
                     },
                 )
-        except BookDeleteBlockedError:
+        except BookDeleteBlockedError as exc:
             is_blocked = True
-            messages.error(request, DELETE_BLOCKED_MESSAGE)
+            blocked_message = str(exc) or DELETE_BLOCKED_MESSAGE
+            messages.error(request, blocked_message)
             save_error_recorded = True
+            try:
+                refreshed_book = get_books_base_queryset().filter(pk=ma_sach).first()
+                if refreshed_book is None:
+                    return _render_book_not_found(request, ma_sach, manage_list_url)
+                book = refreshed_book
+            except DatabaseError:
+                pass
         except DatabaseError:
             messages.error(request, SAVE_ERROR_MESSAGE)
             save_error_recorded = True
@@ -974,7 +990,8 @@ def book_delete(request, ma_sach: str):
             return redirect(manage_list_url)
     else:
         try:
-            is_blocked = bool(get_delete_blockers(book))
+            is_blocked, blocked_message = _resolve_delete_block(book)
+            show_inline_blocked = is_blocked
         except DatabaseError:
             return render(
                 request,
@@ -1018,8 +1035,8 @@ def book_delete(request, ma_sach: str):
         "confirm_token": confirm_token,
         "is_blocked": is_blocked,
         "blocked_messages": (
-            _error_messages_list(DELETE_BLOCKED_MESSAGE)
-            if is_blocked and request.method == "GET"
+            _error_messages_list(blocked_message)
+            if show_inline_blocked
             else []
         ),
         "detail_url": detail_url,

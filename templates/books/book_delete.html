@@ -62,6 +62,10 @@
                     <dd class="book-detail-list__value book-detail-list__value--price">{{ book.gia_ban_display }}</dd>
                 </div>
                 <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Số lượng tồn</dt>
+                    <dd class="book-detail-list__value">{{ book.ton_kho_display }}</dd>
+                </div>
+                <div class="book-detail-list__item">
                     <dt class="book-detail-list__term">Trạng thái kinh doanh</dt>
                     <dd class="book-detail-list__value">
                         <span class="badge {% if book.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">

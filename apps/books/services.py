@@ -27,8 +27,9 @@ from apps.books.models import (
     TrangThaiKinhDoanh,
     TrangThaiSuDung,
 )
-from apps.books.search import is_discontinued
+from apps.books.search import format_stock, is_discontinued
 from apps.common.models import NhatKyThaoTac, record_audit_log
+from apps.inventory.models import TonKho
 
 MANAGE_ROLES: frozenset[str] = frozenset({ADMIN, INVENTORY})
 DELETE_ROLES: frozenset[str] = frozenset({ADMIN})
@@ -674,18 +675,68 @@ def compute_book_delete_token(book: Sach) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _get_stock_blocker_label() -> str:
+    return str(TonKho._meta.verbose_name_plural or TonKho._meta.db_table)
+
+
+def get_current_book_stock(ma_sach: str) -> int:
+    """Return the persisted stock quantity for ``ma_sach`` (0 if no ``TonKho`` row)."""
+    quantity = (
+        TonKho._base_manager.filter(sach_id=ma_sach)
+        .values_list("so_luong_ton", flat=True)
+        .first()
+    )
+    return 0 if quantity is None else quantity
+
+
+def format_delete_blocked_message(
+    blockers: Collection[str], *, stock_quantity: int = 0
+) -> str:
+    """Return the Vietnamese refusal message for a blocked book deletion."""
+    if stock_quantity > 0:
+        formatted = format_stock(stock_quantity)
+        stock_label = _get_stock_blocker_label()
+        if any(label != stock_label for label in blockers):
+            return (
+                f"Không thể xóa: sách còn {formatted} cuốn tồn kho "
+                "và dữ liệu nghiệp vụ liên quan."
+            )
+        return f"Không thể xóa: sách còn {formatted} cuốn tồn kho."
+    return DELETE_BLOCKED_MESSAGE
+
+
+def _build_protected_delete_error(
+    exc: ProtectedError | IntegrityError,
+) -> BookDeleteBlockedError:
+    protected_objects = getattr(exc, "protected_objects", ()) or ()
+    stock_quantity = 0
+    has_other_objects = False
+    for obj in protected_objects:
+        if isinstance(obj, TonKho):
+            stock_quantity = max(stock_quantity, obj.so_luong_ton)
+        else:
+            has_other_objects = True
+    if stock_quantity > 0:
+        stock_label = _get_stock_blocker_label()
+        blockers = (
+            [stock_label, "dữ liệu liên quan"] if has_other_objects else [stock_label]
+        )
+        return BookDeleteBlockedError(
+            blockers,
+            format_delete_blocked_message(blockers, stock_quantity=stock_quantity),
+        )
+    return BookDeleteBlockedError([])
+
+
 def get_delete_blockers(book: Sach) -> list[str]:
     """Return labels of related records preventing ``book`` from being deleted.
 
-    Inspects ``Sach._meta.related_objects`` generically so future referencing
-    tables (foreign keys, one-to-one links such as ``ton_kho``, and reverse
-    many-to-many relations including auto-created through tables) block
-    deletion automatically, while ignoring ``Sach``'s own author and category
-    link tables (``SachTacGia``, ``SachTheLoai``).
-
-    Note: once the inventory module is merged, a ``ton_kho`` row with quantity
-    0 may need special handling here so zero-stock books with no other business
-    references can still be deleted.
+    Inspects ``Sach._meta.related_objects`` generically so referencing tables
+    (foreign keys, one-to-one links, and reverse many-to-many relations
+    including auto-created through tables) block deletion automatically, while
+    ignoring ``Sach``'s own author and category link tables (``SachTacGia``,
+    ``SachTheLoai``) and allowing the book's own ``TonKho`` row when
+    ``so_luong_ton == 0`` (deleted atomically alongside ``Sach``).
     """
     blockers: list[str] = []
     direct_relations = []
@@ -702,6 +753,12 @@ def get_delete_blockers(book: Sach) -> list[str]:
         if related_model in ALLOWED_DELETE_THROUGH_MODELS:
             continue
         checked_fk_models.add(related_model)
+        if related_model is TonKho:
+            if related_model._base_manager.filter(
+                **{relation.field.name: book, "so_luong_ton__gt": 0}
+            ).exists():
+                blockers.append(_get_stock_blocker_label())
+            continue
         if related_model._base_manager.filter(**{relation.field.name: book}).exists():
             label = str(
                 related_model._meta.verbose_name_plural
@@ -725,8 +782,15 @@ def get_delete_blockers(book: Sach) -> list[str]:
 
 
 def delete_book(book: Sach, *, user, expected_token: str) -> None:
-    """Delete an unreferenced book matching ``expected_token`` and log atomically."""
+    """Delete a zero-stock, unreferenced book matching ``expected_token`` atomically."""
+    stock_label = _get_stock_blocker_label()
     with transaction.atomic():
+        # Lock TonKho before Sach to stay consistent with apps.inventory.services.
+        ton_kho = (
+            TonKho._base_manager.select_for_update()
+            .filter(sach_id=book.pk)
+            .first()
+        )
         current_book = (
             Sach.objects.select_for_update()
             .select_related("nha_xuat_ban")
@@ -736,20 +800,52 @@ def delete_book(book: Sach, *, user, expected_token: str) -> None:
         if current_book is None:
             raise Sach.DoesNotExist(f"Không tìm thấy sách {book.pk}.")
 
+        if ton_kho is None:
+            ton_kho = (
+                TonKho._base_manager.select_for_update()
+                .filter(sach_id=current_book.pk)
+                .first()
+            )
+
         if not tokens_match(compute_book_delete_token(current_book), expected_token):
             raise BookDeleteStaleError(DELETE_STALE_MESSAGE)
 
+        stock_quantity = ton_kho.so_luong_ton if ton_kho is not None else 0
         blockers = get_delete_blockers(current_book)
-        if blockers:
-            raise BookDeleteBlockedError(blockers)
+        if stock_quantity == 0 and stock_label in blockers:
+            stock_quantity = get_current_book_stock(current_book.pk)
+        if stock_quantity > 0 or blockers:
+            effective_blockers = list(blockers)
+            if stock_quantity > 0 and stock_label not in effective_blockers:
+                effective_blockers.insert(0, stock_label)
+            raise BookDeleteBlockedError(
+                effective_blockers,
+                format_delete_blocked_message(
+                    effective_blockers, stock_quantity=stock_quantity
+                ),
+            )
 
         snapshot = build_book_snapshot(current_book)
         ma_sach = current_book.ma_sach
         reset_token = _in_audited_delete.set(True)
         try:
+            if ton_kho is not None:
+                deleted_rows, _ = TonKho._base_manager.filter(
+                    pk=ton_kho.pk,
+                    so_luong_ton=0,
+                ).delete()
+                if deleted_rows == 0:
+                    latest_stock = get_current_book_stock(current_book.pk)
+                    if latest_stock > 0:
+                        raise BookDeleteBlockedError(
+                            [stock_label],
+                            format_delete_blocked_message(
+                                [stock_label], stock_quantity=latest_stock
+                            ),
+                        )
             current_book.delete()
         except (ProtectedError, IntegrityError) as exc:
-            raise BookDeleteBlockedError([]) from exc
+            raise _build_protected_delete_error(exc) from exc
         finally:
             _in_audited_delete.reset(reset_token)
 
