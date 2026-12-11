@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% load tz %}
+
+{% block title %}{% if receipt %}{{ receipt.code }}{% else %}Chi tiết phiếu nhập{% endif %} | Phiếu nhập sách | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}{% if receipt %}Phiếu nhập {{ receipt.code }}{% else %}Chi tiết phiếu nhập{% endif %}{% endblock %}
+
+{% block page_subtitle %}
+    {% if receipt %}
+        <p class="page-head__subtitle">Mã phiếu nhập: <code>{{ receipt.code }}</code></p>
+    {% endif %}
+{% endblock %}
+
+{% block page_actions %}
+    {% if confirm_url %}
+        {% include "components/button.html" with label="Xác nhận nhập kho" href=confirm_url variant="primary" only %}
+    {% endif %}
+    {% if edit_url %}
+        {% include "components/button.html" with label="Sửa" href=edit_url variant="secondary" only %}
+    {% endif %}
+    {% if cancel_url %}
+        {% include "components/button.html" with label="Hủy phiếu" href=cancel_url variant="danger" only %}
+    {% endif %}
+    {% include "components/button.html" with label="Quay lại" href=back_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    {% if load_error %}
+        {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
+    {% elif receipt %}
+        <section class="card book-detail-card" aria-label="Thông tin chung phiếu nhập">
+            <div class="book-detail-card__head">
+                <h2 class="book-detail-card__title">Thông tin phiếu nhập</h2>
+                <span class="badge {{ receipt.status_badge_class }}">{{ receipt.status_label }}</span>
+            </div>
+
+            <dl class="book-detail-list">
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Mã phiếu nhập</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--mono">{{ receipt.code }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Trạng thái</dt>
+                    <dd class="book-detail-list__value">
+                        <span class="badge {{ receipt.status_badge_class }}">{{ receipt.status_label }}</span>
+                    </dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Thời gian lập</dt>
+                    <dd class="book-detail-list__value book-table__year">{{ receipt.created_at|localtime|date:"d/m/Y H:i" }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Người lập</dt>
+                    <dd class="book-detail-list__value">{{ receipt.creator_display }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Nhà cung cấp</dt>
+                    <dd class="book-detail-list__value">
+                        {{ receipt.supplier_display }}
+                        {% if receipt.supplier_is_discontinued %}
+                            <span class="badge badge--danger">Ngừng hợp tác</span>
+                        {% endif %}
+                    </dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Tổng giá trị</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--price">{{ receipt.total_display }}</dd>
+                </div>
+                {% if receipt.is_confirmed and receipt.confirmed_at %}
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">Thời gian xác nhận</dt>
+                        <dd class="book-detail-list__value book-table__year">{{ receipt.confirmed_at|localtime|date:"d/m/Y H:i" }}</dd>
+                    </div>
+                {% endif %}
+                <div class="book-detail-list__item book-detail-list__item--full">
+                    <dt class="book-detail-list__term">Ghi chú</dt>
+                    <dd class="book-detail-list__value">
+                        {% if receipt.note %}
+                            {{ receipt.note|linebreaksbr }}
+                        {% else %}
+                            <span class="book-detail-list__empty">—</span>
+                        {% endif %}
+                    </dd>
+                </div>
+            </dl>
+        </section>
+
+        {% if receipt.is_cancelled %}
+            <section class="card book-detail-card" aria-label="Thông tin hủy phiếu nhập">
+                <div class="book-detail-card__head">
+                    <h2 class="book-detail-card__title">Thông tin hủy phiếu</h2>
+                    <span class="badge badge--danger">Đã hủy</span>
+                </div>
+
+                <dl class="book-detail-list">
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">Thời điểm hủy</dt>
+                        <dd class="book-detail-list__value book-table__year">
+                            {% if receipt.cancelled_at %}
+                                {{ receipt.cancelled_at|localtime|date:"d/m/Y H:i" }}
+                            {% else %}
+                                —
+                            {% endif %}
+                        </dd>
+                    </div>
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">Người hủy</dt>
+                        <dd class="book-detail-list__value">{{ receipt.cancelled_by_display }}</dd>
+                    </div>
+                    <div class="book-detail-list__item book-detail-list__item--full">
+                        <dt class="book-detail-list__term">Lý do hủy</dt>
+                        <dd class="book-detail-list__value">{{ receipt.cancel_reason|linebreaksbr }}</dd>
+                    </div>
+                </dl>
+            </section>
+        {% endif %}
+
+        <section class="card book-results-card" aria-label="Danh sách sách nhập">
+            <div class="book-detail-card__head">
+                <h2 class="book-detail-card__title">Chi tiết sách nhập</h2>
+                <span class="badge badge--muted">{{ receipt.line_count }} dòng</span>
+            </div>
+
+            <div class="table-responsive" tabindex="0">
+                <table class="data-table data-table--striped book-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Mã sách</th>
+                            <th scope="col">Tên sách</th>
+                            <th scope="col" class="book-table__num">Số lượng</th>
+                            <th scope="col" class="book-table__num">Giá nhập</th>
+                            <th scope="col" class="book-table__num">Thành tiền</th>
+                            {% if receipt.is_confirmed %}
+                                <th scope="col" class="book-table__num">Tồn hiện tại</th>
+                            {% endif %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for line in lines %}
+                            <tr>
+                                <td class="book-table__code">{{ line.book_code }}</td>
+                                <td class="book-table__wrap">{{ line.book_title }}</td>
+                                <td class="book-table__num">{{ line.quantity_display }}</td>
+                                <td class="book-table__num">{{ line.unit_price_display }}</td>
+                                <td class="book-table__num">{{ line.line_total_display }}</td>
+                                {% if receipt.is_confirmed %}
+                                    <td class="book-table__num">{{ line.current_stock_display }}</td>
+                                {% endif %}
+                            </tr>
+                        {% empty %}
+                            <tr>
+                                <td colspan="{% if receipt.is_confirmed %}6{% else %}5{% endif %}" class="data-table__empty">
+                                    Phiếu nhập chưa có dòng sách nào.
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                    {% if lines %}
+                        <tfoot>
+                            <tr class="import-lines-table__total-row">
+                                <th scope="row" colspan="4" class="book-table__num">Tổng giá trị</th>
+                                <td class="book-table__num">{{ receipt.total_display }}</td>
+                                {% if receipt.is_confirmed %}
+                                    <td></td>
+                                {% endif %}
+                            </tr>
+                        </tfoot>
+                    {% endif %}
+                </table>
+            </div>
+        </section>
+    {% endif %}
+{% endblock %}

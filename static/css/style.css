@@ -1693,6 +1693,79 @@ code {
     max-width: 340px;
 }
 
+/* Import receipt pages (CN10) */
+.import-search-grid > .import-search-grid__date {
+    flex: 1 1 125px;
+}
+
+.import-search-grid > .import-search-grid__code {
+    flex: 1 1 120px;
+}
+
+.import-search-grid > .import-search-grid__status {
+    flex: 1 1 150px;
+}
+
+.import-lines-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.import-lines-section__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.import-lines-table__book-col {
+    min-width: 260px;
+}
+
+.import-lines-table__qty-col {
+    width: 130px;
+    min-width: 110px;
+}
+
+.import-lines-table__price-col {
+    width: 180px;
+    min-width: 150px;
+}
+
+.import-lines-table__total-col {
+    width: 150px;
+    min-width: 130px;
+}
+
+.import-lines-table__action-col {
+    width: 100px;
+}
+
+.import-lines-table__cell {
+    vertical-align: top;
+    white-space: normal !important;
+}
+
+.import-lines-table__field {
+    margin: 0;
+}
+
+.import-lines-table__line-total,
+.import-lines-table__action-cell {
+    vertical-align: middle;
+}
+
+.import-lines-table__total-row th,
+.import-lines-table__total-row td {
+    background-color: var(--color-surface-muted);
+    font-weight: 700;
+    color: var(--color-primary);
+    border-top: 2px solid var(--color-border-strong);
+    border-bottom: 0;
+}
+
 /* ==========================================================================
    Standalone Pages: Login & Error Pages (403 / 404)
    ========================================================================== */
