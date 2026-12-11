@@ -287,6 +287,36 @@
                 }
             });
 
+            // Clicking anywhere on an option row (text, padding) toggles its checkbox
+            // explicitly instead of relying on native label activation, and keeps the
+            // panel open. Clicks on the checkbox itself use the native behaviour.
+            function getOptionRow(target) {
+                var row = target && target.closest ? target.closest("[data-multiselect-option]") : null;
+                return row && details.contains(row) ? row : null;
+            }
+
+            details.addEventListener("mousedown", function (event) {
+                // Keep focus inside the panel so focusout never treats the click as leaving it.
+                if (getOptionRow(event.target) && !event.target.matches("[data-multiselect-checkbox]")) {
+                    event.preventDefault();
+                }
+            });
+
+            details.addEventListener("click", function (event) {
+                var row = getOptionRow(event.target);
+                if (!row || event.target.matches("[data-multiselect-checkbox]")) {
+                    return;
+                }
+                event.preventDefault();
+                var checkbox = row.querySelector("[data-multiselect-checkbox]");
+                if (!checkbox) {
+                    return;
+                }
+                checkbox.checked = !checkbox.checked;
+                checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+                checkbox.focus({ preventScroll: true });
+            });
+
             if (clearBtn) {
                 clearBtn.addEventListener("click", function () {
                     var checkboxes = getCheckboxes();
@@ -368,7 +398,10 @@
                     continue;
                 }
                 var clickedLabel = instance.labelEl && instance.labelEl.contains(event.target);
-                if (!instance.details.contains(event.target) && !clickedLabel) {
+                var path = typeof event.composedPath === "function" ? event.composedPath() : [];
+                var insideDetails =
+                    instance.details.contains(event.target) || path.indexOf(instance.details) !== -1;
+                if (!insideDetails && !clickedLabel) {
                     instance.details.open = false;
                 }
             }

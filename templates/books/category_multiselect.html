@@ -30,11 +30,11 @@
                     class="category-multiselect__clear"
                     data-multiselect-clear
                     {% if not widget.selected_count %}disabled{% endif %}
-                >Bỏ chọn</button>
+                >Bỏ chọn tất cả</button>
             </div>
             <div class="category-multiselect__list">
                 {% for opt in widget.options %}
-                    <label class="category-multiselect__option" for="{{ opt.id }}">
+                    <label class="category-multiselect__option" for="{{ opt.id }}" data-multiselect-option>
                         <input
                             type="checkbox"
                             name="{{ widget.name }}"
