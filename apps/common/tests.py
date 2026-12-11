@@ -394,7 +394,7 @@ class RoleBasedNavigationTests(TestCase):
         # Same 3 queries: session, user, and one cached group-membership query.
         with self.assertNumQueries(3) as ctx:
             response = self.client.get(
-                reverse("module_placeholder", kwargs={"slug": "catalog"})
+                reverse("module_placeholder", kwargs={"slug": "suppliers"})
             )
 
         self.assertEqual(response.status_code, 200)
@@ -421,7 +421,7 @@ class ModulePlaceholderTests(TestCase):
     def test_disallowed_placeholder_returns_403(self):
         cases = [
             (self.sales_user, "returns"),
-            (self.sales_user, "catalog"),
+            (self.sales_user, "suppliers"),
             (self.sales_user, "reports"),
             (self.admin_user, "pos"),
             (self.inv_user, "invoices"),

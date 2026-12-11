@@ -111,6 +111,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Danh mục sách",
                 srs="CN-08",
                 roles=frozenset({ADMIN, INVENTORY}),
+                url_name="books:catalog_index",
             ),
             MenuItem(
                 slug="suppliers",
