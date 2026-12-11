@@ -35,6 +35,8 @@ from apps.books.services import (
 MAX_KEYWORD_LENGTH = 255
 MAX_RAW_ISBN_LENGTH = 64
 STRICT_INT_PATTERN = re.compile(r"^-?[0-9]+$")
+# Spinner step for price inputs (VND); typed values need not be multiples of it.
+PRICE_INPUT_STEP = "10000"
 
 
 class _FallbackSortChoiceField(forms.ChoiceField):
@@ -79,7 +81,7 @@ class BookSearchForm(forms.Form):
             attrs={
                 "placeholder": "VD: 50000",
                 "min": "0",
-                "step": "1",
+                "step": PRICE_INPUT_STEP,
             }
         ),
         error_messages={
@@ -95,7 +97,7 @@ class BookSearchForm(forms.Form):
             attrs={
                 "placeholder": "VD: 200000",
                 "min": "0",
-                "step": "1",
+                "step": PRICE_INPUT_STEP,
             }
         ),
         error_messages={
@@ -499,7 +501,7 @@ class BookForm(forms.Form):
             attrs={
                 "placeholder": "VD: 120000",
                 "min": "1",
-                "step": "1",
+                "step": PRICE_INPUT_STEP,
             }
         ),
         error_messages={
@@ -623,6 +625,9 @@ class BookForm(forms.Form):
         self.fields["nam_xuat_ban"].widget.attrs["max"] = str(
             timezone.localdate().year
         )
+        # Anchor the price spinner at 0 so arrows land on round amounts
+        # (10.000, 20.000, ...); clean() still rejects prices below 1.
+        self.fields["gia_ban_hien_hanh"].widget.attrs["min"] = "0"
 
         if instance is not None:
             self.fields["book_token"] = forms.CharField(

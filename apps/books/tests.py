@@ -18,7 +18,7 @@ from django.utils import timezone
 
 from apps.accounts.roles import ADMIN, INVENTORY, SALES
 from apps.books import views as book_views
-from apps.books.forms import BookForm, CatalogChoiceIterator
+from apps.books.forms import BookForm, BookSearchForm, CatalogChoiceIterator
 from apps.books.search import (
     SORT_CHOICES,
     BookSearchCriteria,
@@ -563,6 +563,26 @@ class BookSearchHelpersTests(TestCase):
         self.assertEqual(format_vnd(68000), "68.000 ₫")
         self.assertEqual(format_vnd(100000), "100.000 ₫")
         self.assertEqual(format_vnd(1250000), "1.250.000 ₫")
+
+
+class PriceInputStepTests(TestCase):
+    def test_search_price_inputs_step_by_ten_thousand_from_zero(self):
+        form = BookSearchForm()
+        for name in ("gia_tu", "gia_den"):
+            attrs = form.fields[name].widget.attrs
+            self.assertEqual(attrs["step"], "10000")
+            self.assertEqual(str(attrs["min"]), "0")
+
+    def test_book_price_input_steps_by_ten_thousand_from_zero(self):
+        attrs = BookForm().fields["gia_ban_hien_hanh"].widget.attrs
+        self.assertEqual(attrs["step"], "10000")
+        self.assertEqual(attrs["min"], "0")
+
+    def test_search_accepts_price_not_multiple_of_step(self):
+        form = BookSearchForm(data={"gia_tu": "89000", "gia_den": "123456"})
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["gia_tu"], 89000)
+        self.assertEqual(form.cleaned_data["gia_den"], 123456)
 
 
 class BookSearchViewTests(TestCase):
