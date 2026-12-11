@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}{% if is_create %}Thêm khách hàng{% else %}Cập nhật {{ customer.ma_khach_hang }}{% endif %} | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}{% if is_create %}Thêm khách hàng{% else %}Cập nhật khách hàng{% endif %}{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">
+        {% if is_create %}Hồ sơ mới mặc định ở trạng thái Đang hoạt động, điểm tích lũy ban đầu bằng 0.{% else %}Mã khách hàng: <strong>{{ customer.ma_khach_hang }}</strong>. Điểm tích lũy không chỉnh sửa tại đây.{% endif %}
+    </p>
+{% endblock %}
+
+{% block content %}
+    <section class="card customer-form-card">
+        {% if is_create %}
+            {% url 'customers:list' as cancel_url %}
+        {% else %}
+            {% url 'customers:detail' customer.ma_khach_hang as cancel_url %}
+        {% endif %}
+        {% include "components/form.html" with form=form submit_label="Lưu" cancel_href=cancel_url cancel_label="Hủy" novalidate=True %}
+    </section>
+{% endblock %}

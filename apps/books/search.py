@@ -7,6 +7,7 @@ from django.db.models import Prefetch, QuerySet
 
 from apps.accounts.roles import ADMIN, INVENTORY, SALES
 from apps.books.models import Sach, TacGia, TheLoai, TrangThaiKinhDoanh
+from apps.inventory.models import TonKho
 
 ALLOWED_ROLES: frozenset[str] = frozenset({ADMIN, SALES, INVENTORY})
 DISCONTINUED_VISIBLE_ROLES: frozenset[str] = frozenset({ADMIN, INVENTORY})
@@ -54,7 +55,6 @@ COMBINE_MODE_CHOICES: tuple[tuple[str, str], ...] = (
 STATUS_PARAM_NAME = "trang_thai"
 STATUS_FILTER_CHOICES: tuple[tuple[str, str], ...] = tuple(TrangThaiKinhDoanh.choices)
 
-STOCK_PLACEHOLDER = "—"
 EMPTY_FIELD_PLACEHOLDER = "—"
 
 EMPTY_SCOPE_MESSAGE = "Chưa có sách nào để hiển thị."
@@ -142,6 +142,24 @@ def format_vnd(amount: int) -> str:
     return f"{amount:,}".replace(",", ".") + " ₫"
 
 
+def format_stock(quantity: int) -> str:
+    """Format an integer stock quantity with Vietnamese dot thousands separators."""
+    return f"{quantity:,}".replace(",", ".")
+
+
+def get_book_stock_quantity(book: Sach) -> int:
+    """Return stock quantity for ``book``, defaulting to 0 when ``TonKho`` is absent.
+
+    Reads the reverse ``ton_kho`` relation directly so querysets created with
+    ``select_related("ton_kho")`` issue no extra query, matching
+    ``apps.inventory.services.lay_so_luong_ton`` for missing rows.
+    """
+    try:
+        return book.ton_kho.so_luong_ton
+    except TonKho.DoesNotExist:
+        return 0
+
+
 def get_category_choices() -> list[tuple[str, str]]:
     """Return all category primary keys and names regardless of usage status."""
     return list(
@@ -154,7 +172,7 @@ def get_category_choices() -> list[tuple[str, str]]:
 def get_books_base_queryset() -> QuerySet[Sach]:
     """Return the base ``Sach`` queryset with related data prefetched."""
     return (
-        Sach.objects.select_related("nha_xuat_ban")
+        Sach.objects.select_related("nha_xuat_ban", "ton_kho")
         .prefetch_related(AUTHORS_PREFETCH, CATEGORIES_PREFETCH)
         .order_by(*DEFAULT_BOOK_ORDERING)
     )
@@ -283,11 +301,19 @@ def is_discontinued(book: Sach) -> bool:
     return book.trang_thai_kinh_doanh == TrangThaiKinhDoanh.NGUNG_KINH_DOANH
 
 
-def build_book_display(book: Sach, detail_url: str | None = None) -> dict:
+def build_book_display(
+    book: Sach,
+    detail_url: str | None = None,
+    *,
+    stock_quantity: int | None = None,
+) -> dict:
     """Build display-ready fields for rendering a prefetched ``Sach`` in templates."""
     authors = [author.ten_tac_gia for author in book.tac_gia.all()]
     categories = [category.ten_the_loai for category in book.the_loai.all()]
     discontinued = is_discontinued(book)
+    resolved_stock = (
+        get_book_stock_quantity(book) if stock_quantity is None else stock_quantity
+    )
     return {
         "ma_sach": book.ma_sach,
         "isbn": book.isbn,
@@ -299,7 +325,8 @@ def build_book_display(book: Sach, detail_url: str | None = None) -> dict:
         "nha_xuat_ban": book.nha_xuat_ban.ten_nha_xuat_ban,
         "nam_xuat_ban": book.nam_xuat_ban,
         "gia_ban_display": format_vnd(book.gia_ban_hien_hanh),
-        "ton_kho_display": STOCK_PLACEHOLDER,
+        "so_luong_ton": resolved_stock,
+        "ton_kho_display": format_stock(resolved_stock),
         "trang_thai_label": book.get_trang_thai_kinh_doanh_display(),
         "is_discontinued": discontinued,
         "mo_ta": book.mo_ta or "",

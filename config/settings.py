@@ -25,6 +25,8 @@ INSTALLED_APPS = [
     "apps.accounts.apps.AccountsConfig",
     "apps.staff.apps.StaffConfig",
     "apps.books.apps.BooksConfig",
+    "apps.inventory.apps.InventoryConfig",
+    "apps.customers.apps.CustomersConfig",
 ]
 
 MIDDLEWARE = [

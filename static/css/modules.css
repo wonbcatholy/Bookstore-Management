@@ -1,0 +1,140 @@
+/* Shared styles for business modules (customers CN12–CN13, inventory CN11) – builds on tokens in style.css */
+
+.customer-search {
+    margin-bottom: var(--space-4);
+}
+
+.customer-search__form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-3);
+}
+
+.customer-search__keyword {
+    flex: 2 1 280px;
+}
+
+.customer-search__status {
+    flex: 1 1 180px;
+}
+
+.customer-search__actions {
+    display: flex;
+    gap: var(--space-2);
+}
+
+.customer-results__summary {
+    margin: 0 0 var(--space-3);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+
+.data-table td a {
+    color: var(--color-primary);
+    font-weight: 600;
+}
+
+.data-table__actions {
+    text-align: right;
+}
+
+.badge--status-active {
+    background-color: var(--color-success-bg);
+    color: var(--color-success);
+    border: 1px solid var(--color-success-border);
+}
+
+.pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+    margin-top: var(--space-4);
+}
+
+.pagination__info {
+    font-size: var(--text-sm);
+    color: var(--color-text-secondary);
+}
+
+.customer-form-card {
+    max-width: 640px;
+}
+
+.section-title {
+    margin: 0 0 var(--space-4);
+    font-size: var(--text-lg);
+}
+
+.customer-detail {
+    margin: 0;
+    display: grid;
+    gap: var(--space-3);
+}
+
+.customer-detail__row {
+    display: grid;
+    grid-template-columns: minmax(140px, 200px) 1fr;
+    gap: var(--space-3);
+}
+
+.customer-detail dt {
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+}
+
+.customer-detail dd {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-text);
+    font-weight: 500;
+}
+
+@media (max-width: 560px) {
+    .customer-detail__row {
+        grid-template-columns: 1fr;
+        gap: var(--space-1);
+    }
+}
+
+.data-table__number {
+    text-align: right;
+}
+
+.card + .card {
+    margin-top: var(--space-4);
+}
+
+.points-positive {
+    color: var(--color-success);
+    font-weight: 600;
+}
+
+.points-negative {
+    color: var(--color-danger);
+    font-weight: 600;
+}
+
+.confirm-card {
+    max-width: 640px;
+}
+
+.confirm-card__text {
+    margin: 0 0 var(--space-4);
+    font-size: var(--text-sm);
+    color: var(--color-text-secondary);
+}
+
+.card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+}
+
+.card-actions form {
+    margin: 0;
+}

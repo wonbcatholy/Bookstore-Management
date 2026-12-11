@@ -47,9 +47,12 @@
                 <div class="book-detail-list__item">
                     <dt class="book-detail-list__term">Số lượng tồn</dt>
                     <dd class="book-detail-list__value">
-                        {{ stock_placeholder }}
-                        {% if not is_edit %}
-                            <span class="book-detail-list__empty">(mặc định 0, chỉ đọc)</span>
+                        {% if is_edit and book %}
+                            {{ book.ton_kho_display }}
+                            <span class="book-detail-list__empty">(chỉ đọc)</span>
+                        {% else %}
+                            0
+                            <span class="book-detail-list__empty">(mặc định, chỉ đọc)</span>
                         {% endif %}
                     </dd>
                 </div>

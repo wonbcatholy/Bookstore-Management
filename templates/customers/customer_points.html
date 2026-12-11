@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Lịch sử điểm {{ customer.ma_khach_hang }} | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Lịch sử điểm{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">{{ customer.ma_khach_hang }} - {{ customer.ho_ten }} &middot; Điểm hiện tại: <strong>{{ customer.diem_hien_tai }}</strong> (chỉ đọc)</p>
+{% endblock %}
+
+{% block page_actions %}
+    {% url 'customers:detail' customer.ma_khach_hang as detail_url %}
+    {% include "components/button.html" with label="Hồ sơ khách hàng" href=detail_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    <div class="table-responsive" tabindex="0">
+        <table class="data-table data-table--striped">
+            <thead>
+                <tr>
+                    <th scope="col">Thời điểm</th>
+                    <th scope="col">Loại</th>
+                    <th scope="col" class="data-table__number">Thay đổi</th>
+                    <th scope="col" class="data-table__number">Điểm trước</th>
+                    <th scope="col" class="data-table__number">Điểm sau</th>
+                    <th scope="col">Giao dịch nguồn</th>
+                    <th scope="col">Người thực hiện</th>
+                    <th scope="col">Lý do</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for entry in entries %}
+                    <tr>
+                        <td>{{ entry.thoi_diem|date:"d/m/Y H:i" }}</td>
+                        <td>{{ entry.get_loai_phat_sinh_display }}</td>
+                        <td class="data-table__number {% if entry.so_diem_thay_doi > 0 %}points-positive{% else %}points-negative{% endif %}">{% if entry.so_diem_thay_doi > 0 %}+{% endif %}{{ entry.so_diem_thay_doi }}</td>
+                        <td class="data-table__number">{{ entry.diem_truoc }}</td>
+                        <td class="data-table__number">{{ entry.diem_sau }}</td>
+                        <td>{{ entry.get_nguon_phat_sinh_display }}: {{ entry.ma_nguon_phat_sinh }}</td>
+                        <td>{{ entry.tai_khoan.get_username|default:"Hệ thống" }}</td>
+                        <td>{{ entry.ly_do|default:"—" }}</td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="8" class="data-table__empty">Chưa có lịch sử điểm.</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    {% include "components/pagination.html" with page_obj=page_obj label="Phân trang lịch sử điểm" only %}
+{% endblock %}
