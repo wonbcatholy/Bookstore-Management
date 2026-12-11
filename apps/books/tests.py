@@ -11,9 +11,10 @@ from urllib.parse import parse_qs, urlparse
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.management import call_command
-from django.db import DatabaseError, IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, OperationalError, connection, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import Client, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import resolve, reverse
 from django.utils import timezone
 
@@ -26,6 +27,7 @@ from apps.books.forms import (
     CatalogChoiceIterator,
 )
 from apps.books.search import (
+    LOAD_ERROR_MESSAGE,
     SORT_CHOICES,
     STATUS_FILTER_CHOICES,
     BookSearchCriteria,
@@ -38,7 +40,11 @@ from apps.books.seed_catalog import compute_isbn13
 from apps.books.services import (
     BOOK_DISCONTINUED_EDIT_MESSAGE,
     DELETE_BLOCKED_MESSAGE,
+    DELETE_STALE_MESSAGE,
     MAX_BOOK_PRICE,
+    SAVE_ERROR_MESSAGE,
+    BookDeleteBlockedError,
+    BookDeleteStaleError,
     BookDiscontinuedEditError,
     BookStaleError,
     build_book_snapshot,
@@ -55,7 +61,7 @@ from apps.books.services import (
 )
 from apps.common.models import NhatKyThaoTac
 from apps.inventory.models import TonKho
-from apps.inventory.services import cong_ton_kho, lay_so_luong_ton
+from apps.inventory.services import cong_ton_kho, lay_so_luong_ton, tru_ton_kho
 
 from .models import (
     NhaXuatBan,
@@ -5616,11 +5622,19 @@ class BookStockIntegrationTests(TestCase):
             "apps.books.services.build_book_snapshot",
             side_effect=bump_before_ton_kho_delete,
         ):
+            with self.assertRaises(BookDeleteBlockedError) as exc_ctx_3:
+                delete_book(book_pre_del, user=self.admin_user, expected_token=token_3)
             post_3 = self.client.post(url_3, {"confirm_token": token_3})
+        self.assertEqual(str(exc_ctx_3.exception), "Không thể xóa: sách còn 3 cuốn tồn kho.")
+        self.assertEqual(exc_ctx_3.exception.stock_quantity, 3)
         self.assertEqual(post_3.status_code, 200)
-        self.assertContains(post_3, "Không thể xóa: sách còn 3 cuốn tồn kho.")
+        # Because the simulated in-transaction bump rolls back to 0 on exit, the
+        # re-rendered page reflects the real post-rollback DB stock (0) consistently.
+        self.assertEqual(self._extract_stock_dd(post_3), "0")
+        self.assertFalse(post_3.context["is_blocked"])
+        self.assertContains(post_3, DELETE_STALE_MESSAGE)
+        self.assertNotContains(post_3, "3 cuốn")
         self.assertTrue(Sach.objects.filter(pk=book_pre_del.pk).exists())
-        # The simulated in-transaction bump rolls back with delete_book's savepoint.
         self.assertEqual(TonKho.objects.get(sach=book_pre_del).so_luong_ton, 0)
 
         # Case 4: missing TonKho row reappears concurrently and triggers ProtectedError.
@@ -5635,9 +5649,16 @@ class BookStockIntegrationTests(TestCase):
                 "protected", {TonKho(sach=book_protected, so_luong_ton=4)}
             ),
         ):
+            with self.assertRaises(BookDeleteBlockedError) as exc_ctx_4:
+                delete_book(book_protected, user=self.admin_user, expected_token=token_4)
             post_4 = self.client.post(url_4, {"confirm_token": token_4})
+        self.assertEqual(str(exc_ctx_4.exception), "Không thể xóa: sách còn 4 cuốn tồn kho.")
+        self.assertEqual(exc_ctx_4.exception.stock_quantity, 4)
         self.assertEqual(post_4.status_code, 200)
-        self.assertContains(post_4, "Không thể xóa: sách còn 4 cuốn tồn kho.")
+        self.assertEqual(self._extract_stock_dd(post_4), "0")
+        self.assertFalse(post_4.context["is_blocked"])
+        self.assertContains(post_4, DELETE_STALE_MESSAGE)
+        self.assertNotContains(post_4, "4 cuốn")
         self.assertTrue(Sach.objects.filter(pk=book_protected.pk).exists())
         self.assertEqual(NhatKyThaoTac.objects.count(), 0)
 
@@ -5691,5 +5712,194 @@ class BookStockIntegrationTests(TestCase):
         self.assertTrue(Sach.objects.filter(pk=book_zero.pk).exists())
         self.assertTrue(TonKho.objects.filter(sach=book_zero, so_luong_ton=0).exists())
         self.assertEqual(NhatKyThaoTac.objects.count(), 0)
+
+    def _assert_delete_button_state(self, response, *, disabled: bool) -> None:
+        match = re.search(
+            r"<button\b([^>]*)>\s*Xác nhận xóa\s*</button>",
+            response.content.decode("utf-8"),
+        )
+        self.assertIsNotNone(match, "Expected delete submit button to be rendered.")
+        has_disabled = bool(re.search(r"\bdisabled\b", match.group(1)))
+        self.assertEqual(has_disabled, disabled)
+
+    def test_delete_get_uses_single_stock_read_when_stock_changes_mid_request(self):
+        self.client.force_login(self.admin_user)
+        book_zero = self._create_book("CON-G1", "9780140449136", "Sách GET nhất quán 0")
+        url_zero = reverse("books:delete", kwargs={"ma_sach": book_zero.pk})
+
+        with CaptureQueriesContext(connection) as queries:
+            plain_res = self.client.get(url_zero)
+        self.assertEqual(plain_res.status_code, 200)
+        ton_kho_queries = [q for q in queries if "ton_kho" in q["sql"]]
+        self.assertEqual(len(ton_kho_queries), 1)
+
+        def receive_mid_get(target_book, *, stock_quantity=None):
+            cong_ton_kho({target_book.pk: 12})
+            return get_delete_blockers(target_book, stock_quantity=stock_quantity)
+
+        with patch("apps.books.views.get_delete_blockers", side_effect=receive_mid_get):
+            res_zero = self.client.get(url_zero)
+        self.assertEqual(res_zero.status_code, 200)
+        self.assertEqual(self._extract_stock_dd(res_zero), "0")
+        self.assertFalse(res_zero.context["is_blocked"])
+        self.assertNotContains(res_zero, "Không thể xóa")
+        self._assert_delete_button_state(res_zero, disabled=False)
+
+        book_five = self._create_book("CON-G2", "9780140449266", "Sách GET nhất quán 5")
+        cong_ton_kho({book_five.pk: 5})
+        url_five = reverse("books:delete", kwargs={"ma_sach": book_five.pk})
+
+        def receive_more_mid_get(target_book, *, stock_quantity=None):
+            cong_ton_kho({target_book.pk: 7})
+            return get_delete_blockers(target_book, stock_quantity=stock_quantity)
+
+        with patch("apps.books.views.get_delete_blockers", side_effect=receive_more_mid_get):
+            res_five = self.client.get(url_five)
+        self.assertEqual(res_five.status_code, 200)
+        self.assertEqual(self._extract_stock_dd(res_five), "5")
+        self.assertTrue(res_five.context["is_blocked"])
+        self.assertContains(res_five, "Không thể xóa: sách còn 5 cuốn tồn kho.")
+        self.assertNotContains(res_five, "12 cuốn")
+        self._assert_delete_button_state(res_five, disabled=True)
+
+        book_reader = self._create_book("CON-G3", "9780306406157", "Sách GET patch reader")
+        with patch(
+            "apps.books.views.get_book_stock_quantity", side_effect=[0, 12]
+        ) as mock_reader:
+            res_reader = self.client.get(
+                reverse("books:delete", kwargs={"ma_sach": book_reader.pk})
+            )
+        mock_reader.assert_called_once()
+        self.assertEqual(self._extract_stock_dd(res_reader), "0")
+        self.assertFalse(res_reader.context["is_blocked"])
+        self.assertNotContains(res_reader, "Không thể xóa")
+        self._assert_delete_button_state(res_reader, disabled=False)
+
+    def test_delete_post_refused_rereads_current_stock_and_handles_reload_error(self):
+        self.client.force_login(self.admin_user)
+        book = self._create_book("CON-P1", "9780140449136", "Sách POST từ chối")
+        delete_url = reverse("books:delete", kwargs={"ma_sach": book.pk})
+        token = compute_book_delete_token(book)
+
+        # Stock rises from 0 to 8 before delete_book executes.
+        cong_ton_kho({book.pk: 8})
+        res_8 = self.client.post(delete_url, {"confirm_token": token})
+        self.assertEqual(res_8.status_code, 200)
+        self.assertEqual(self._extract_stock_dd(res_8), "8")
+        self.assertTrue(res_8.context["is_blocked"])
+        self.assertContains(res_8, "Không thể xóa: sách còn 8 cuốn tồn kho.")
+        self._assert_delete_button_state(res_8, disabled=True)
+
+        # Stock is 8 inside delete_book, then climbs to 12 before the page re-read.
+        def refuse_at_8_then_bump_to_12(target_book, *, user, expected_token):
+            try:
+                delete_book(target_book, user=user, expected_token=expected_token)
+            except BookDeleteBlockedError:
+                cong_ton_kho({target_book.pk: 4})
+                raise
+
+        with patch("apps.books.views.delete_book", side_effect=refuse_at_8_then_bump_to_12):
+            res_12 = self.client.post(delete_url, {"confirm_token": token})
+        self.assertEqual(res_12.status_code, 200)
+        self.assertEqual(self._extract_stock_dd(res_12), "12")
+        self.assertTrue(res_12.context["is_blocked"])
+        self.assertContains(res_12, "Không thể xóa: sách còn 12 cuốn tồn kho.")
+        self.assertNotContains(res_12, "8 cuốn")
+        self._assert_delete_button_state(res_12, disabled=True)
+
+        # Stock is 12 inside delete_book, then drops to 0 before the page re-read.
+        def refuse_at_12_then_clear(target_book, *, user, expected_token):
+            try:
+                delete_book(target_book, user=user, expected_token=expected_token)
+            except BookDeleteBlockedError:
+                tru_ton_kho({target_book.pk: 12})
+                raise
+
+        with patch("apps.books.views.delete_book", side_effect=refuse_at_12_then_clear):
+            res_0 = self.client.post(delete_url, {"confirm_token": token})
+        self.assertEqual(res_0.status_code, 200)
+        self.assertEqual(self._extract_stock_dd(res_0), "0")
+        self.assertFalse(res_0.context["is_blocked"])
+        self.assertContains(res_0, DELETE_STALE_MESSAGE)
+        self.assertNotContains(res_0, "12 cuốn")
+        self._assert_delete_button_state(res_0, disabled=False)
+
+        # Re-read fails after refusal -> show refusal + load error and do not offer delete.
+        cong_ton_kho({book.pk: 6})
+        with patch(
+            "apps.books.views._load_delete_page_state",
+            side_effect=DatabaseError("read failed"),
+        ):
+            res_err = self.client.post(delete_url, {"confirm_token": token})
+        self.assertEqual(res_err.status_code, 200)
+        self.assertIsNone(res_err.context["book"])
+        self.assertContains(res_err, "Không thể xóa: sách còn 6 cuốn tồn kho.")
+        self.assertContains(res_err, LOAD_ERROR_MESSAGE)
+        self.assertNotContains(res_err, "Xác nhận xóa")
+
+    def test_delete_post_database_and_stale_errors_reread_current_stock(self):
+        self.client.force_login(self.admin_user)
+        book = self._create_book("CON-DB", "9780140449136", "Sách POST lỗi DB")
+        delete_url = reverse("books:delete", kwargs={"ma_sach": book.pk})
+        token = self.client.get(delete_url).context["confirm_token"]
+
+        def lock_after_receipt(target_book, *, user, expected_token):
+            cong_ton_kho({target_book.pk: 12})
+            raise OperationalError("database is locked")
+
+        with patch("apps.books.views.delete_book", side_effect=lock_after_receipt):
+            db_res = self.client.post(delete_url, {"confirm_token": token})
+        self.assertEqual(db_res.status_code, 200)
+        self.assertContains(db_res, SAVE_ERROR_MESSAGE, count=1)
+        self.assertEqual(self._extract_stock_dd(db_res), "12")
+        self.assertTrue(db_res.context["is_blocked"])
+        self.assertContains(db_res, "Không thể xóa: sách còn 12 cuốn tồn kho.")
+        self._assert_delete_button_state(db_res, disabled=True)
+
+        with (
+            patch(
+                "apps.books.views.delete_book",
+                side_effect=OperationalError("database is locked"),
+            ),
+            patch(
+                "apps.books.views._load_delete_page_state",
+                side_effect=DatabaseError("still locked"),
+            ),
+        ):
+            db_reload_err = self.client.post(delete_url, {"confirm_token": token})
+        self.assertEqual(db_reload_err.status_code, 200)
+        self.assertIsNone(db_reload_err.context["book"])
+        self.assertContains(db_reload_err, SAVE_ERROR_MESSAGE, count=1)
+        self.assertNotContains(db_reload_err, "Xác nhận xóa")
+
+        with patch(
+            "apps.books.views.delete_book",
+            side_effect=BookDeleteStaleError(DELETE_STALE_MESSAGE),
+        ):
+            stale_res = self.client.post(delete_url, {"confirm_token": token})
+        self.assertEqual(stale_res.status_code, 200)
+        self.assertContains(stale_res, DELETE_STALE_MESSAGE)
+        self.assertEqual(self._extract_stock_dd(stale_res), "12")
+        self.assertTrue(stale_res.context["is_blocked"])
+        self.assertContains(stale_res, "Không thể xóa: sách còn 12 cuốn tồn kho.")
+        self._assert_delete_button_state(stale_res, disabled=True)
+
+        with (
+            patch(
+                "apps.books.views.delete_book",
+                side_effect=BookDeleteStaleError(DELETE_STALE_MESSAGE),
+            ),
+            patch(
+                "apps.books.views._load_delete_page_state",
+                side_effect=DatabaseError("reload fail"),
+            ),
+        ):
+            stale_reload_err = self.client.post(delete_url, {"confirm_token": token})
+        self.assertEqual(stale_reload_err.status_code, 200)
+        self.assertIsNone(stale_reload_err.context["book"])
+        self.assertContains(stale_reload_err, DELETE_STALE_MESSAGE)
+        self.assertContains(stale_reload_err, LOAD_ERROR_MESSAGE)
+        self.assertNotContains(stale_reload_err, "Xác nhận xóa")
+
 
 

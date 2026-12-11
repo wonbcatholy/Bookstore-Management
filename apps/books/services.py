@@ -100,9 +100,25 @@ class BookAlreadyDiscontinuedError(BookServiceError):
 class BookDeleteBlockedError(BookServiceError):
     """Raised when deleting a book that still has blocking related records."""
 
-    def __init__(self, blockers: list[str], message: str = DELETE_BLOCKED_MESSAGE):
+    def __init__(
+        self,
+        blockers: list[str],
+        message: str = DELETE_BLOCKED_MESSAGE,
+        *,
+        stock_quantity: int = 0,
+    ):
         super().__init__(message)
         self.blockers = blockers
+        self.stock_quantity = stock_quantity
+
+    @property
+    def is_stock_only(self) -> bool:
+        stock_label = _get_stock_blocker_label()
+        return (
+            self.stock_quantity > 0
+            and bool(self.blockers)
+            and all(label == stock_label for label in self.blockers)
+        )
 
 
 class BookStaleError(BookServiceError):
@@ -724,11 +740,14 @@ def _build_protected_delete_error(
         return BookDeleteBlockedError(
             blockers,
             format_delete_blocked_message(blockers, stock_quantity=stock_quantity),
+            stock_quantity=stock_quantity,
         )
     return BookDeleteBlockedError([])
 
 
-def get_delete_blockers(book: Sach) -> list[str]:
+def get_delete_blockers(
+    book: Sach, *, stock_quantity: int | None = None
+) -> list[str]:
     """Return labels of related records preventing ``book`` from being deleted.
 
     Inspects ``Sach._meta.related_objects`` generically so referencing tables
@@ -737,6 +756,9 @@ def get_delete_blockers(book: Sach) -> list[str]:
     ignoring ``Sach``'s own author and category link tables (``SachTacGia``,
     ``SachTheLoai``) and allowing the book's own ``TonKho`` row when
     ``so_luong_ton == 0`` (deleted atomically alongside ``Sach``).
+
+    When ``stock_quantity`` is provided, that snapshot is reused instead of
+    issuing another query against ``TonKho``.
     """
     blockers: list[str] = []
     direct_relations = []
@@ -754,9 +776,14 @@ def get_delete_blockers(book: Sach) -> list[str]:
             continue
         checked_fk_models.add(related_model)
         if related_model is TonKho:
-            if related_model._base_manager.filter(
-                **{relation.field.name: book, "so_luong_ton__gt": 0}
-            ).exists():
+            has_stock = (
+                stock_quantity > 0
+                if stock_quantity is not None
+                else related_model._base_manager.filter(
+                    **{relation.field.name: book, "so_luong_ton__gt": 0}
+                ).exists()
+            )
+            if has_stock:
                 blockers.append(_get_stock_blocker_label())
             continue
         if related_model._base_manager.filter(**{relation.field.name: book}).exists():
@@ -823,6 +850,7 @@ def delete_book(book: Sach, *, user, expected_token: str) -> None:
                 format_delete_blocked_message(
                     effective_blockers, stock_quantity=stock_quantity
                 ),
+                stock_quantity=stock_quantity,
             )
 
         snapshot = build_book_snapshot(current_book)
@@ -842,6 +870,7 @@ def delete_book(book: Sach, *, user, expected_token: str) -> None:
                             format_delete_blocked_message(
                                 [stock_label], stock_quantity=latest_stock
                             ),
+                            stock_quantity=latest_stock,
                         )
             current_book.delete()
         except (ProtectedError, IntegrityError) as exc:

@@ -301,12 +301,19 @@ def is_discontinued(book: Sach) -> bool:
     return book.trang_thai_kinh_doanh == TrangThaiKinhDoanh.NGUNG_KINH_DOANH
 
 
-def build_book_display(book: Sach, detail_url: str | None = None) -> dict:
+def build_book_display(
+    book: Sach,
+    detail_url: str | None = None,
+    *,
+    stock_quantity: int | None = None,
+) -> dict:
     """Build display-ready fields for rendering a prefetched ``Sach`` in templates."""
     authors = [author.ten_tac_gia for author in book.tac_gia.all()]
     categories = [category.ten_the_loai for category in book.the_loai.all()]
     discontinued = is_discontinued(book)
-    stock_quantity = get_book_stock_quantity(book)
+    resolved_stock = (
+        get_book_stock_quantity(book) if stock_quantity is None else stock_quantity
+    )
     return {
         "ma_sach": book.ma_sach,
         "isbn": book.isbn,
@@ -318,8 +325,8 @@ def build_book_display(book: Sach, detail_url: str | None = None) -> dict:
         "nha_xuat_ban": book.nha_xuat_ban.ten_nha_xuat_ban,
         "nam_xuat_ban": book.nam_xuat_ban,
         "gia_ban_display": format_vnd(book.gia_ban_hien_hanh),
-        "so_luong_ton": stock_quantity,
-        "ton_kho_display": format_stock(stock_quantity),
+        "so_luong_ton": resolved_stock,
+        "ton_kho_display": format_stock(resolved_stock),
         "trang_thai_label": book.get_trang_thai_kinh_doanh_display(),
         "is_discontinued": discontinued,
         "mo_ta": book.mo_ta or "",
