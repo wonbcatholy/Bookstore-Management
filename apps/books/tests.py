@@ -1289,6 +1289,55 @@ class BookSearchViewTests(TestCase):
             [f"FLT-{idx:03d}" for idx in range(23, 0, -1)],
         )
 
+    def test_filtered_search_applies_every_sort_option_with_tie_breaks(self):
+        extra = [
+            ("BK-005", "9786041000005", "Dế Mèn phiêu lưu ký", 2024, 120000),
+            ("BK-006", "9786041000006", "Zebra guide", 2025, 250000),
+            ("BK-007", "9786041000007", "ánh sáng", 2021, 90000),
+            ("BK-008", "9786041000008", "anh sáng", 2021, 90000),
+            ("BK-009", "9786041000009", "Bình minh", 2026, 70000),
+        ]
+        for code, isbn, title, year, price in extra:
+            book = Sach.objects.create(
+                ma_sach=code,
+                isbn=isbn,
+                ten_sach=title,
+                nam_xuat_ban=year,
+                gia_ban_hien_hanh=price,
+                nha_xuat_ban=self.nxb_tre,
+            )
+            book.the_loai.add(self.tl_kn)
+
+        expected_orders = {
+            "": ["BK-009", "BK-008", "BK-007", "BK-006", "BK-005", "BK-003", "BK-002"],
+            "ma_asc": ["BK-002", "BK-003", "BK-005", "BK-006", "BK-007", "BK-008", "BK-009"],
+            "ten_asc": ["BK-007", "BK-008", "BK-009", "BK-003", "BK-002", "BK-005", "BK-006"],
+            "ten_desc": ["BK-006", "BK-005", "BK-002", "BK-003", "BK-009", "BK-007", "BK-008"],
+            "gia_asc": ["BK-009", "BK-007", "BK-008", "BK-002", "BK-005", "BK-003", "BK-006"],
+            "gia_desc": ["BK-003", "BK-006", "BK-002", "BK-005", "BK-007", "BK-008", "BK-009"],
+            "nam_desc": ["BK-009", "BK-003", "BK-006", "BK-002", "BK-005", "BK-007", "BK-008"],
+            "nam_asc": ["BK-007", "BK-008", "BK-002", "BK-005", "BK-003", "BK-006", "BK-009"],
+        }
+        self.assertEqual(set(expected_orders), {value for value, _ in SORT_CHOICES})
+
+        self.client.force_login(self.admin_user)
+        for sort_value, expected in expected_orders.items():
+            with self.subTest(sap_xep=sort_value):
+                params = {"the_loai": "TL-KN"}
+                if sort_value:
+                    params["sap_xep"] = sort_value
+                res = self.client.get(reverse("books:search"), params)
+                self.assertEqual(res.status_code, 200)
+                self.assertTrue(res.context["is_search"])
+                self.assertEqual(self._result_codes(res), expected)
+
+        explicit_empty = self.client.get(
+            reverse("books:search"),
+            {"the_loai": "TL-KN", "sap_xep": ""},
+        )
+        self.assertTrue(explicit_empty.context["is_search"])
+        self.assertEqual(self._result_codes(explicit_empty), expected_orders[""])
+
     def test_invalid_sort_falls_back_to_default_order(self):
         self.client.force_login(self.admin_user)
         unfiltered = self.client.get(reverse("books:search"), {"sap_xep": "abc"})
