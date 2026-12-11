@@ -184,17 +184,61 @@
 
     var multiselectNodes = document.querySelectorAll("[data-category-multiselect]");
     if (multiselectNodes.length > 0) {
+        var PANEL_VIEWPORT_GUTTER = 16;
+        var PANEL_MAX_WIDTH = 320;
         var multiselectInstances = [];
 
         var initCategoryMultiselect = function (details) {
             var trigger = details.querySelector("[data-multiselect-trigger]");
             var summary = details.querySelector("[data-multiselect-summary]");
+            var panel = details.querySelector("[data-multiselect-panel]");
             var actions = details.querySelector("[data-multiselect-actions]");
             var clearBtn = details.querySelector("[data-multiselect-clear]");
             var labelId = details.getAttribute("data-label-id");
             var labelEl = labelId ? document.getElementById(labelId) : null;
             var emptyLabel = details.getAttribute("data-empty-label") || "Tất cả";
             var countSuffix = details.getAttribute("data-count-suffix") || "thể loại";
+
+            function resetPanelAlignment() {
+                if (!panel) {
+                    return;
+                }
+                panel.style.left = "";
+                panel.style.right = "";
+                panel.style.maxWidth = "";
+            }
+
+            function alignPanel() {
+                if (!panel || !details.open) {
+                    return;
+                }
+                resetPanelAlignment();
+                var viewportWidth =
+                    (document.documentElement && document.documentElement.clientWidth) ||
+                    window.innerWidth ||
+                    0;
+                if (!viewportWidth) {
+                    return;
+                }
+                var availableWidth = Math.max(0, viewportWidth - PANEL_VIEWPORT_GUTTER * 2);
+                panel.style.maxWidth = Math.min(PANEL_MAX_WIDTH, availableWidth) + "px";
+                var hostRect = details.getBoundingClientRect();
+                var panelWidth = panel.getBoundingClientRect().width;
+                var maxRight = viewportWidth - PANEL_VIEWPORT_GUTTER;
+
+                if (hostRect.left >= PANEL_VIEWPORT_GUTTER && hostRect.left + panelWidth <= maxRight) {
+                    return;
+                }
+                if (hostRect.right <= maxRight && hostRect.right - panelWidth >= PANEL_VIEWPORT_GUTTER) {
+                    panel.style.left = "auto";
+                    panel.style.right = "0";
+                    return;
+                }
+                var maxLeft = Math.max(PANEL_VIEWPORT_GUTTER, maxRight - panelWidth);
+                var clampedLeft = Math.min(Math.max(hostRect.left, PANEL_VIEWPORT_GUTTER), maxLeft);
+                panel.style.left = Math.floor(clampedLeft - hostRect.left) + "px";
+                panel.style.right = "auto";
+            }
 
             function getCheckboxes() {
                 return details.querySelectorAll('input[type="checkbox"][data-multiselect-checkbox]');
@@ -233,6 +277,9 @@
                 actions.hidden = false;
             }
             updateSummary();
+            if (details.open) {
+                alignPanel();
+            }
 
             details.addEventListener("change", function (event) {
                 if (event.target && event.target.matches("[data-multiselect-checkbox]")) {
@@ -258,6 +305,11 @@
             if (labelEl) {
                 labelEl.addEventListener("click", function () {
                     details.open = !details.open;
+                    if (details.open) {
+                        alignPanel();
+                    } else {
+                        resetPanelAlignment();
+                    }
                     if (trigger) {
                         trigger.focus();
                     }
@@ -266,6 +318,7 @@
 
             details.addEventListener("toggle", function () {
                 if (!details.open) {
+                    resetPanelAlignment();
                     return;
                 }
                 for (var i = 0; i < multiselectInstances.length; i += 1) {
@@ -274,12 +327,14 @@
                         other.open = false;
                     }
                 }
+                alignPanel();
             });
 
             details.addEventListener("keydown", function (event) {
                 if (event.key === "ArrowDown" && event.target === trigger) {
                     event.preventDefault();
                     details.open = true;
+                    alignPanel();
                     var checkboxes = getCheckboxes();
                     if (checkboxes.length > 0) {
                         checkboxes[0].focus();
@@ -298,6 +353,7 @@
                 trigger: trigger,
                 labelEl: labelEl,
                 updateSummary: updateSummary,
+                alignPanel: alignPanel,
             });
         };
 
@@ -345,6 +401,14 @@
                 event.preventDefault();
                 if (triggerToFocus) {
                     triggerToFocus.focus();
+                }
+            }
+        });
+
+        window.addEventListener("resize", function () {
+            for (var i = 0; i < multiselectInstances.length; i += 1) {
+                if (multiselectInstances[i].details.open) {
+                    multiselectInstances[i].alignPanel();
                 }
             }
         });
