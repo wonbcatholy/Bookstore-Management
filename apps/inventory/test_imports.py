@@ -441,6 +441,13 @@ class ImportListAndFilterTests(ImportTestBase):
         res = self.client.get(self.list_url)
         self.assertEqual([row["code"] for row in res.context["rows"]], [r_confirmed.pk, r_no_sup.pk])
         self.assertContains(res, reverse("inventory:import_detail", kwargs={"code": r_confirmed.pk}))
+        # The whole row opens the receipt detail (code stays a real link too).
+        for receipt in (r_confirmed, r_no_sup):
+            self.assertContains(
+                res,
+                'data-row-href="%s"'
+                % reverse("inventory:import_detail", kwargs={"code": receipt.pk}),
+            )
         self.assertContains(res, "Công ty Fahasa")
         self.assertNotContains(res, "Tên NCC Đã Đổi")
         self.assertContains(res, "10/12/2026 08:45")

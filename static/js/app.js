@@ -455,4 +455,38 @@
             }
         });
     }
+    // Clickable table rows: <tr data-row-href="..."> opens the URL when the row is
+    // clicked. Real links/buttons inside the row keep their own behaviour, text
+    // selection does not navigate, and Ctrl/Cmd/middle click opens a new tab.
+    // The row still contains a normal <a> for keyboard and screen-reader users.
+    document.addEventListener("click", function (event) {
+        var row = event.target.closest ? event.target.closest("tr[data-row-href]") : null;
+        if (!row || event.defaultPrevented || event.button !== 0) {
+            return;
+        }
+        if (event.target.closest("a, button, input, select, textarea, label, summary")) {
+            return;
+        }
+        var selection = window.getSelection ? window.getSelection() : null;
+        if (selection && String(selection).length > 0) {
+            return;
+        }
+        var href = row.getAttribute("data-row-href");
+        if (!href) {
+            return;
+        }
+        if (event.ctrlKey || event.metaKey || event.shiftKey) {
+            window.open(href, "_blank");
+        } else {
+            window.location.href = href;
+        }
+    });
+
+    document.addEventListener("auxclick", function (event) {
+        var row = event.target.closest ? event.target.closest("tr[data-row-href]") : null;
+        if (!row || event.button !== 1 || event.target.closest("a, button")) {
+            return;
+        }
+        window.open(row.getAttribute("data-row-href"), "_blank");
+    });
 })();
