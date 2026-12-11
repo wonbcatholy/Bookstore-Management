@@ -1,0 +1,55 @@
+<details
+    class="category-multiselect"
+    id="{{ widget.id }}"
+    data-category-multiselect
+    data-label-id="{{ widget.label_id }}"
+    data-empty-label="{{ widget.empty_label }}"
+    data-count-suffix="{{ widget.count_suffix }}"
+>
+    <summary
+        class="category-multiselect__trigger"
+        id="{{ widget.id }}_trigger"
+        data-multiselect-trigger
+        title="{{ widget.summary_title }}"
+        aria-labelledby="{{ widget.label_id }} {{ widget.id }}_summary"
+        {% if widget.described_by %}aria-describedby="{{ widget.described_by }}"{% endif %}
+        {% if widget.is_invalid %}aria-invalid="true"{% endif %}
+    >
+        <span class="category-multiselect__value" id="{{ widget.id }}_summary" data-multiselect-summary>{{ widget.summary_text }}</span>
+    </summary>
+    <div
+        class="category-multiselect__panel"
+        role="group"
+        aria-labelledby="{{ widget.label_id }}"
+        data-multiselect-panel
+    >
+        {% if widget.options %}
+            <div class="category-multiselect__actions" data-multiselect-actions hidden>
+                <button
+                    type="button"
+                    class="category-multiselect__clear"
+                    data-multiselect-clear
+                    {% if not widget.selected_count %}disabled{% endif %}
+                >Bỏ chọn tất cả</button>
+            </div>
+            <div class="category-multiselect__list">
+                {% for opt in widget.options %}
+                    <label class="category-multiselect__option" for="{{ opt.id }}" data-multiselect-option>
+                        <input
+                            type="checkbox"
+                            name="{{ widget.name }}"
+                            value="{{ opt.value }}"
+                            id="{{ opt.id }}"
+                            data-multiselect-checkbox
+                            data-label="{{ opt.label }}"
+                            {% if opt.selected %}checked{% endif %}
+                        >
+                        <span class="category-multiselect__option-label">{{ opt.label }}</span>
+                    </label>
+                {% endfor %}
+            </div>
+        {% else %}
+            <p class="category-multiselect__empty">Không có thể loại.</p>
+        {% endif %}
+    </div>
+</details>

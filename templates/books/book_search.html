@@ -14,11 +14,11 @@
         <form method="get" action="{{ book_search_url }}" class="ui-form" novalidate>
             <div class="book-search-grid">
                 {% include "components/form_field.html" with field=form.q extra_class="book-search-grid__keyword" only %}
-                {% include "components/form_field.html" with field=form.the_loai extra_class="book-search-grid__category" only %}
+                {% include "books/multiselect_filter_field.html" with field=form.the_loai extra_class="book-search-grid__category" only %}
                 {% include "components/form_field.html" with field=form.gia_tu extra_class="book-search-grid__price" only %}
                 {% include "components/form_field.html" with field=form.gia_den extra_class="book-search-grid__price" only %}
                 {% if "trang_thai" in form.fields %}
-                    {% include "components/form_field.html" with field=form.trang_thai only %}
+                    {% include "books/multiselect_filter_field.html" with field=form.trang_thai only %}
                 {% endif %}
                 {% include "components/form_field.html" with field=form.ket_hop extra_class="book-search-grid__combine" only %}
                 {% include "components/form_field.html" with field=form.sap_xep extra_class="book-search-grid__sort" only %}
@@ -37,11 +37,11 @@
             {% if result_count > 0 %}
                 <p class="book-results-card__summary">
                     {% if is_search %}
-                        Tìm thấy <strong>{{ result_count }}</strong> sách phù hợp.
+                        Tìm thấy <strong>{{ result_count }}</strong> sách phù hợp (hiển thị {{ page_obj.start_index }}–{{ page_obj.end_index }}).
                     {% elif has_custom_sort %}
-                        Hiển thị <strong>{{ result_count }}</strong> sách (tối đa {{ default_limit }} sách) theo thứ tự: {{ sort_label }}.
+                        Hiển thị <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> trong tổng số <strong>{{ result_count }}</strong> sách theo thứ tự: {{ sort_label }}.
                     {% else %}
-                        Hiển thị <strong>{{ result_count }}</strong> sách mới nhất (tối đa {{ default_limit }} sách).
+                        Hiển thị <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> trong tổng số <strong>{{ result_count }}</strong> sách, mới nhất trước.
                     {% endif %}
                 </p>
             {% endif %}
@@ -88,6 +88,32 @@
                     </tbody>
                 </table>
             </div>
+
+            {% if page_items %}
+                <nav class="book-pagination" aria-label="Phân trang kết quả tra cứu sách">
+                    {% if prev_page_url %}
+                        {% include "components/button.html" with label="Trước" href=prev_page_url variant="secondary" size="sm" only %}
+                    {% else %}
+                        {% include "components/button.html" with label="Trước" variant="secondary" size="sm" disabled=True only %}
+                    {% endif %}
+
+                    {% for item in page_items %}
+                        {% if item.is_ellipsis %}
+                            <span class="book-pagination__ellipsis" aria-hidden="true">{{ item.label }}</span>
+                        {% elif item.is_current %}
+                            {% include "components/button.html" with label=item.label variant="primary" size="sm" disabled=True only %}
+                        {% else %}
+                            {% include "components/button.html" with label=item.label href=item.url variant="secondary" size="sm" only %}
+                        {% endif %}
+                    {% endfor %}
+
+                    {% if next_page_url %}
+                        {% include "components/button.html" with label="Sau" href=next_page_url variant="secondary" size="sm" only %}
+                    {% else %}
+                        {% include "components/button.html" with label="Sau" variant="secondary" size="sm" disabled=True only %}
+                    {% endif %}
+                </nav>
+            {% endif %}
         </section>
     {% endif %}
 {% endblock %}

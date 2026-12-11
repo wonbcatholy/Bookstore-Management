@@ -181,4 +181,278 @@
             listEl.remove();
         }
     });
+
+    var multiselectNodes = document.querySelectorAll("[data-category-multiselect]");
+    if (multiselectNodes.length > 0) {
+        var PANEL_VIEWPORT_GUTTER = 16;
+        var PANEL_MAX_WIDTH = 320;
+        var multiselectInstances = [];
+
+        var initCategoryMultiselect = function (details) {
+            var trigger = details.querySelector("[data-multiselect-trigger]");
+            var summary = details.querySelector("[data-multiselect-summary]");
+            var panel = details.querySelector("[data-multiselect-panel]");
+            var actions = details.querySelector("[data-multiselect-actions]");
+            var clearBtn = details.querySelector("[data-multiselect-clear]");
+            var labelId = details.getAttribute("data-label-id");
+            var labelEl = labelId ? document.getElementById(labelId) : null;
+            var emptyLabel = details.getAttribute("data-empty-label") || "Tất cả";
+            var countSuffix = details.getAttribute("data-count-suffix") || "thể loại";
+
+            function resetPanelAlignment() {
+                if (!panel) {
+                    return;
+                }
+                panel.style.left = "";
+                panel.style.right = "";
+                panel.style.maxWidth = "";
+            }
+
+            function alignPanel() {
+                if (!panel || !details.open) {
+                    return;
+                }
+                resetPanelAlignment();
+                var viewportWidth =
+                    (document.documentElement && document.documentElement.clientWidth) ||
+                    window.innerWidth ||
+                    0;
+                if (!viewportWidth) {
+                    return;
+                }
+                var availableWidth = Math.max(0, viewportWidth - PANEL_VIEWPORT_GUTTER * 2);
+                panel.style.maxWidth = Math.min(PANEL_MAX_WIDTH, availableWidth) + "px";
+                var hostRect = details.getBoundingClientRect();
+                var panelWidth = panel.getBoundingClientRect().width;
+                var maxRight = viewportWidth - PANEL_VIEWPORT_GUTTER;
+
+                if (hostRect.left >= PANEL_VIEWPORT_GUTTER && hostRect.left + panelWidth <= maxRight) {
+                    return;
+                }
+                if (hostRect.right <= maxRight && hostRect.right - panelWidth >= PANEL_VIEWPORT_GUTTER) {
+                    panel.style.left = "auto";
+                    panel.style.right = "0";
+                    return;
+                }
+                var maxLeft = Math.max(PANEL_VIEWPORT_GUTTER, maxRight - panelWidth);
+                var clampedLeft = Math.min(Math.max(hostRect.left, PANEL_VIEWPORT_GUTTER), maxLeft);
+                panel.style.left = Math.floor(clampedLeft - hostRect.left) + "px";
+                panel.style.right = "auto";
+            }
+
+            function getCheckboxes() {
+                return details.querySelectorAll('input[type="checkbox"][data-multiselect-checkbox]');
+            }
+
+            function updateSummary() {
+                if (!summary) {
+                    return;
+                }
+                var checkboxes = getCheckboxes();
+                var selectedLabels = [];
+                for (var i = 0; i < checkboxes.length; i += 1) {
+                    if (checkboxes[i].checked) {
+                        selectedLabels.push(checkboxes[i].getAttribute("data-label") || "");
+                    }
+                }
+                var text = emptyLabel;
+                var titleText = emptyLabel;
+                if (selectedLabels.length === 1) {
+                    text = selectedLabels[0];
+                    titleText = selectedLabels[0];
+                } else if (selectedLabels.length > 1) {
+                    text = selectedLabels.length + " " + countSuffix;
+                    titleText = selectedLabels.join(", ");
+                }
+                summary.textContent = text;
+                if (trigger) {
+                    trigger.setAttribute("title", titleText);
+                }
+                if (clearBtn) {
+                    clearBtn.disabled = selectedLabels.length === 0;
+                }
+            }
+
+            if (actions) {
+                actions.hidden = false;
+            }
+            updateSummary();
+            if (details.open) {
+                alignPanel();
+            }
+
+            details.addEventListener("change", function (event) {
+                if (event.target && event.target.matches("[data-multiselect-checkbox]")) {
+                    updateSummary();
+                }
+            });
+
+            // Clicking anywhere on an option row (text, padding) toggles its checkbox
+            // explicitly instead of relying on native label activation, and keeps the
+            // panel open. Clicks on the checkbox itself use the native behaviour.
+            function getOptionRow(target) {
+                var row = target && target.closest ? target.closest("[data-multiselect-option]") : null;
+                return row && details.contains(row) ? row : null;
+            }
+
+            details.addEventListener("mousedown", function (event) {
+                // Keep focus inside the panel so focusout never treats the click as leaving it.
+                if (getOptionRow(event.target) && !event.target.matches("[data-multiselect-checkbox]")) {
+                    event.preventDefault();
+                }
+            });
+
+            details.addEventListener("click", function (event) {
+                var row = getOptionRow(event.target);
+                if (!row || event.target.matches("[data-multiselect-checkbox]")) {
+                    return;
+                }
+                event.preventDefault();
+                var checkbox = row.querySelector("[data-multiselect-checkbox]");
+                if (!checkbox) {
+                    return;
+                }
+                checkbox.checked = !checkbox.checked;
+                checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+                checkbox.focus({ preventScroll: true });
+            });
+
+            if (clearBtn) {
+                clearBtn.addEventListener("click", function () {
+                    var checkboxes = getCheckboxes();
+                    for (var i = 0; i < checkboxes.length; i += 1) {
+                        checkboxes[i].checked = false;
+                    }
+                    updateSummary();
+                    if (checkboxes.length > 0) {
+                        checkboxes[0].focus();
+                    } else if (trigger) {
+                        trigger.focus();
+                    }
+                });
+            }
+
+            if (labelEl) {
+                labelEl.addEventListener("click", function () {
+                    details.open = !details.open;
+                    if (details.open) {
+                        alignPanel();
+                    } else {
+                        resetPanelAlignment();
+                    }
+                    if (trigger) {
+                        trigger.focus();
+                    }
+                });
+            }
+
+            details.addEventListener("toggle", function () {
+                if (!details.open) {
+                    resetPanelAlignment();
+                    return;
+                }
+                for (var i = 0; i < multiselectInstances.length; i += 1) {
+                    var other = multiselectInstances[i].details;
+                    if (other !== details && other.open) {
+                        other.open = false;
+                    }
+                }
+                alignPanel();
+            });
+
+            details.addEventListener("keydown", function (event) {
+                if (event.key === "ArrowDown" && event.target === trigger) {
+                    event.preventDefault();
+                    details.open = true;
+                    alignPanel();
+                    var checkboxes = getCheckboxes();
+                    if (checkboxes.length > 0) {
+                        checkboxes[0].focus();
+                    }
+                }
+            });
+
+            details.addEventListener("focusout", function (event) {
+                if (details.open && event.relatedTarget && !details.contains(event.relatedTarget)) {
+                    details.open = false;
+                }
+            });
+
+            multiselectInstances.push({
+                details: details,
+                trigger: trigger,
+                labelEl: labelEl,
+                updateSummary: updateSummary,
+                alignPanel: alignPanel,
+            });
+        };
+
+        for (var idx = 0; idx < multiselectNodes.length; idx += 1) {
+            initCategoryMultiselect(multiselectNodes[idx]);
+        }
+
+        document.addEventListener("click", function (event) {
+            for (var i = 0; i < multiselectInstances.length; i += 1) {
+                var instance = multiselectInstances[i];
+                if (!instance.details.open) {
+                    continue;
+                }
+                var clickedLabel = instance.labelEl && instance.labelEl.contains(event.target);
+                var path = typeof event.composedPath === "function" ? event.composedPath() : [];
+                var insideDetails =
+                    instance.details.contains(event.target) || path.indexOf(instance.details) !== -1;
+                if (!insideDetails && !clickedLabel) {
+                    instance.details.open = false;
+                }
+            }
+        });
+
+        document.addEventListener("keydown", function (event) {
+            if (event.key !== "Escape") {
+                return;
+            }
+            var active = document.activeElement;
+            var closedAny = false;
+            var triggerToFocus = null;
+            for (var i = 0; i < multiselectInstances.length; i += 1) {
+                var instance = multiselectInstances[i];
+                if (!instance.details.open) {
+                    continue;
+                }
+                var focusInsideOrBody =
+                    !active ||
+                    active === document.body ||
+                    active === document.documentElement ||
+                    instance.details.contains(active);
+                instance.details.open = false;
+                closedAny = true;
+                if (focusInsideOrBody && instance.trigger && !triggerToFocus) {
+                    triggerToFocus = instance.trigger;
+                }
+            }
+            if (closedAny) {
+                event.preventDefault();
+                if (triggerToFocus) {
+                    triggerToFocus.focus();
+                }
+            }
+        });
+
+        window.addEventListener("resize", function () {
+            for (var i = 0; i < multiselectInstances.length; i += 1) {
+                if (multiselectInstances[i].details.open) {
+                    multiselectInstances[i].alignPanel();
+                }
+            }
+        });
+
+        window.addEventListener("pageshow", function (event) {
+            if (!event.persisted) {
+                return;
+            }
+            for (var i = 0; i < multiselectInstances.length; i += 1) {
+                multiselectInstances[i].updateSummary();
+            }
+        });
+    }
 })();
