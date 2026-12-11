@@ -1,6 +1,9 @@
-"""Mô hình kho và nhập hàng theo ERD v0.2: tồn kho (CN11) và nhà cung cấp (CN09)."""
+"""Mô hình kho và nhập hàng theo ERD v0.2: tồn kho (CN11), nhà cung cấp (CN09) và phiếu nhập (CN10)."""
 
+from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 from apps.books.models import Sach
 
@@ -124,3 +127,193 @@ class TonKho(models.Model):
 
     def __str__(self):
         return f"{self.sach_id}: {self.so_luong_ton}"
+
+
+class TrangThaiPhieuNhap(models.TextChoices):
+    """Trạng thái xử lý của phiếu nhập sách (ERD v0.2 – phieu_nhap)."""
+
+    NHAP = "NHAP", "Nháp"
+    DA_XAC_NHAN = "DA_XAC_NHAN", "Đã xác nhận"
+    DA_HUY = "DA_HUY", "Đã hủy"
+
+
+class PhieuNhap(models.Model):
+    """Phiếu nhập sách từ nhà cung cấp (CN10) theo ERD v0.2 – bảng ``phieu_nhap``."""
+
+    ma_phieu_nhap = models.CharField(
+        "Mã phiếu nhập",
+        max_length=64,
+        primary_key=True,
+        editable=False,
+    )
+    ngay_tao = models.DateTimeField(
+        "Thời gian lập",
+        default=timezone.now,
+        editable=False,
+    )
+    trang_thai = models.CharField(
+        "Trạng thái",
+        max_length=32,
+        choices=TrangThaiPhieuNhap.choices,
+        default=TrangThaiPhieuNhap.NHAP,
+    )
+    ghi_chu = models.TextField(
+        "Ghi chú",
+        null=True,
+        blank=True,
+        default=None,
+    )
+    tong_gia_tri = models.BigIntegerField(
+        "Tổng giá trị",
+        default=0,
+        validators=[MinValueValidator(0)],
+    )
+    ngay_xac_nhan = models.DateTimeField(
+        "Thời gian xác nhận",
+        null=True,
+        blank=True,
+        default=None,
+    )
+    da_ap_dung_ton_kho = models.BooleanField(
+        "Đã áp dụng tồn kho",
+        default=False,
+    )
+    thoi_diem_huy = models.DateTimeField(
+        "Thời điểm hủy",
+        null=True,
+        blank=True,
+        default=None,
+    )
+    ly_do_huy = models.CharField(
+        "Lý do hủy",
+        max_length=255,
+        null=True,
+        blank=True,
+        default=None,
+    )
+    ten_nha_cung_cap_da_ghi_nhan = models.CharField(
+        "Tên nhà cung cấp đã ghi nhận",
+        max_length=255,
+        null=True,
+        blank=True,
+        default=None,
+    )
+    ma_nha_cung_cap = models.ForeignKey(
+        NhaCungCap,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        default=None,
+        db_column="ma_nha_cung_cap",
+        related_name="phieu_nhap",
+        verbose_name="Nhà cung cấp",
+    )
+    nguoi_lap = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        editable=False,
+        related_name="phieu_nhap_da_lap",
+        verbose_name="Người lập",
+    )
+    nguoi_huy = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        default=None,
+        related_name="phieu_nhap_da_huy",
+        verbose_name="Người hủy",
+    )
+    phien_ban = models.PositiveIntegerField(
+        "Phiên bản",
+        default=1,
+        editable=False,
+    )
+
+    class Meta:
+        db_table = "phieu_nhap"
+        ordering = ("-ngay_tao", "-ma_phieu_nhap")
+        verbose_name = "Phiếu nhập"
+        verbose_name_plural = "Phiếu nhập"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(trang_thai__in=TrangThaiPhieuNhap.values),
+                name="check_phieu_nhap_trang_thai",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(tong_gia_tri__gte=0),
+                name="check_phieu_nhap_tong_gia_tri_khong_am",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(phien_ban__gte=1),
+                name="check_phieu_nhap_phien_ban_duong",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.ma_phieu_nhap} ({self.get_trang_thai_display()})"
+
+
+class ChiTietPhieuNhap(models.Model):
+    """Dòng sách chi tiết thuộc phiếu nhập (CN10) – bảng ``chi_tiet_phieu_nhap``."""
+
+    id = models.BigAutoField(primary_key=True)
+    ma_phieu_nhap = models.ForeignKey(
+        PhieuNhap,
+        on_delete=models.CASCADE,
+        db_column="ma_phieu_nhap",
+        related_name="chi_tiet",
+        verbose_name="Phiếu nhập",
+    )
+    ma_sach = models.ForeignKey(
+        Sach,
+        on_delete=models.PROTECT,
+        db_column="ma_sach",
+        related_name="chi_tiet_phieu_nhap",
+        verbose_name="Sách",
+    )
+    so_luong = models.IntegerField(
+        "Số lượng",
+        validators=[MinValueValidator(1)],
+    )
+    don_gia_nhap = models.BigIntegerField(
+        "Đơn giá nhập",
+        validators=[MinValueValidator(0)],
+    )
+    thanh_tien = models.BigIntegerField(
+        "Thành tiền",
+        default=0,
+        validators=[MinValueValidator(0)],
+    )
+    ten_sach_da_ghi_nhan = models.CharField(
+        "Tên sách đã ghi nhận",
+        max_length=255,
+    )
+
+    class Meta:
+        db_table = "chi_tiet_phieu_nhap"
+        ordering = ("id",)
+        verbose_name = "Chi tiết phiếu nhập"
+        verbose_name_plural = "Chi tiết phiếu nhập"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("ma_phieu_nhap", "ma_sach"),
+                name="unique_chi_tiet_phieu_nhap_sach",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(so_luong__gt=0),
+                name="check_chi_tiet_phieu_nhap_so_luong_duong",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(don_gia_nhap__gte=0),
+                name="check_chi_tiet_phieu_nhap_don_gia_khong_am",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(thanh_tien__gte=0),
+                name="check_chi_tiet_phieu_nhap_thanh_tien_khong_am",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.ma_phieu_nhap_id} - {self.ma_sach_id} ({self.so_luong})"
+
