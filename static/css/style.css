@@ -537,6 +537,18 @@ code {
     border: 1px solid var(--color-border);
 }
 
+.badge--success {
+    background-color: var(--color-success-bg);
+    color: var(--color-success);
+    border: 1px solid var(--color-success-border);
+}
+
+.badge--danger {
+    background-color: var(--color-danger-bg);
+    color: var(--color-danger);
+    border: 1px solid var(--color-danger-border);
+}
+
 /* ==========================================================================
    Component: Buttons
    ========================================================================== */
@@ -1103,6 +1115,133 @@ code {
     border-radius: var(--radius-md);
 }
 
+/* Book lookup & detail pages (CN06) */
+.book-search-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-4);
+    align-items: start;
+}
+
+.book-search-grid__keyword {
+    grid-column: span 2;
+}
+
+.book-results-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.book-results-card__summary {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-text-secondary);
+}
+
+.book-table__code {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+}
+
+.book-table__link {
+    text-decoration: none;
+    color: var(--color-primary);
+}
+
+.book-table__link:hover {
+    text-decoration: underline;
+    color: var(--color-primary-hover);
+}
+
+.book-table__title {
+    font-weight: 600;
+}
+
+.book-table__wrap {
+    white-space: normal !important;
+    min-width: 160px;
+}
+
+.book-table__num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.book-table__center {
+    text-align: center;
+}
+
+.book-detail-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+.book-detail-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--color-border);
+}
+
+.book-detail-card__title {
+    margin: 0;
+    font-size: var(--text-lg);
+    color: var(--color-primary);
+}
+
+.book-detail-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4) var(--space-6);
+    margin: 0;
+}
+
+.book-detail-list__item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.book-detail-list__item--full {
+    grid-column: 1 / -1;
+}
+
+.book-detail-list__term {
+    font-size: var(--text-xs);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--color-text-muted);
+}
+
+.book-detail-list__value {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-text);
+    word-break: break-word;
+}
+
+.book-detail-list__value--mono {
+    font-family: var(--font-mono);
+}
+
+.book-detail-list__value--price {
+    font-weight: 700;
+    color: var(--color-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.book-detail-list__empty {
+    color: var(--color-text-muted);
+    font-style: italic;
+}
+
 /* ==========================================================================
    Standalone Pages: Login & Error Pages (403 / 404)
    ========================================================================== */
@@ -1256,8 +1395,14 @@ code {
         padding: var(--space-4);
     }
 
-    .uikit-two-col {
+    .uikit-two-col,
+    .book-search-grid,
+    .book-detail-list {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .book-search-grid__keyword {
+        grid-column: auto;
     }
 }
 

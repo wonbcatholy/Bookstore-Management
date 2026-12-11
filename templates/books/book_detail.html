@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+
+{% block title %}{% if book %}{{ book.ten_sach }}{% else %}Chi tiết sách{% endif %} | Tra cứu sách | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}{% if book %}{{ book.ten_sach }}{% else %}Chi tiết sách{% endif %}{% endblock %}
+
+{% block page_subtitle %}
+    {% if book %}
+        <p class="page-head__subtitle">Mã sách: <code>{{ book.ma_sach }}</code></p>
+    {% endif %}
+{% endblock %}
+
+{% block page_actions %}
+    {% include "components/button.html" with label="Quay lại" href=back_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    {% if load_error %}
+        {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
+    {% elif book %}
+        <section class="card book-detail-card" aria-label="Thông tin chi tiết sách">
+            <div class="book-detail-card__head">
+                <h2 class="book-detail-card__title">Thông tin sách</h2>
+                <span class="badge {% if book.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
+                    {{ book.trang_thai_label }}
+                </span>
+            </div>
+
+            <dl class="book-detail-list">
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Mã sách</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--mono">{{ book.ma_sach }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">ISBN</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--mono">{{ book.isbn }}</dd>
+                </div>
+                <div class="book-detail-list__item book-detail-list__item--full">
+                    <dt class="book-detail-list__term">Tên sách</dt>
+                    <dd class="book-detail-list__value">{{ book.ten_sach }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Tác giả</dt>
+                    <dd class="book-detail-list__value">{{ book.tac_gia_display }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Thể loại</dt>
+                    <dd class="book-detail-list__value">{{ book.the_loai_display }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Nhà xuất bản</dt>
+                    <dd class="book-detail-list__value">{{ book.nha_xuat_ban }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Năm xuất bản</dt>
+                    <dd class="book-detail-list__value">{{ book.nam_xuat_ban }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Giá bán hiện hành</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--price">{{ book.gia_ban_display }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Số lượng tồn</dt>
+                    <dd class="book-detail-list__value">{{ book.ton_kho_display }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Trạng thái kinh doanh</dt>
+                    <dd class="book-detail-list__value">
+                        <span class="badge {% if book.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
+                            {{ book.trang_thai_label }}
+                        </span>
+                    </dd>
+                </div>
+                <div class="book-detail-list__item book-detail-list__item--full">
+                    <dt class="book-detail-list__term">Mô tả</dt>
+                    <dd class="book-detail-list__value">
+                        {% if book.mo_ta %}
+                            {{ book.mo_ta|linebreaksbr }}
+                        {% else %}
+                            <span class="book-detail-list__empty">Chưa có mô tả.</span>
+                        {% endif %}
+                    </dd>
+                </div>
+            </dl>
+        </section>
+    {% endif %}
+{% endblock %}

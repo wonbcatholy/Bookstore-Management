@@ -97,6 +97,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Tra cứu sách",
                 srs="CN-06",
                 roles=frozenset({ADMIN, SALES, INVENTORY}),
+                url_name="books:search",
             ),
             MenuItem(
                 slug="books",
