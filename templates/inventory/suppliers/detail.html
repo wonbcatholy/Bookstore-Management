@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% load tz %}
+
+{% block title %}{% if supplier %}{{ supplier.name }}{% else %}Chi tiết nhà cung cấp{% endif %} | Nhà cung cấp | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}{% if supplier %}{{ supplier.name }}{% else %}Chi tiết nhà cung cấp{% endif %}{% endblock %}
+
+{% block page_subtitle %}
+    {% if supplier %}
+        <p class="page-head__subtitle">Mã nhà cung cấp: <code>{{ supplier.code }}</code></p>
+    {% endif %}
+{% endblock %}
+
+{% block page_actions %}
+    {% if can_manage and edit_url %}
+        {% include "components/button.html" with label="Sửa" href=edit_url variant="primary" only %}
+    {% endif %}
+    {% if can_manage and discontinue_url %}
+        {% include "components/button.html" with label="Ngừng hợp tác" href=discontinue_url variant="secondary" only %}
+    {% endif %}
+    {% if can_manage and reactivate_url %}
+        {% include "components/button.html" with label="Hợp tác lại" href=reactivate_url variant="secondary" only %}
+    {% endif %}
+    {% if can_manage and delete_url %}
+        {% include "components/button.html" with label="Xóa" href=delete_url variant="danger" only %}
+    {% endif %}
+    {% include "components/button.html" with label="Quay lại" href=back_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    {% if load_error %}
+        {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
+    {% elif supplier %}
+        <section class="card book-detail-card" aria-label="Thông tin chi tiết nhà cung cấp">
+            <div class="book-detail-card__head">
+                <h2 class="book-detail-card__title">Thông tin nhà cung cấp</h2>
+                <span class="badge {% if supplier.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
+                    {{ supplier.status_label }}
+                </span>
+            </div>
+
+            <dl class="book-detail-list">
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Mã nhà cung cấp</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--mono">{{ supplier.code }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Trạng thái hợp tác</dt>
+                    <dd class="book-detail-list__value">
+                        <span class="badge {% if supplier.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
+                            {{ supplier.status_label }}
+                        </span>
+                    </dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Tên nhà cung cấp</dt>
+                    <dd class="book-detail-list__value">{{ supplier.name }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Số điện thoại</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--mono">{{ supplier.phone }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Email</dt>
+                    <dd class="book-detail-list__value">
+                        {% if supplier.email %}
+                            {{ supplier.email }}
+                        {% else %}
+                            <span class="book-detail-list__empty">Chưa cập nhật.</span>
+                        {% endif %}
+                    </dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Mã số thuế</dt>
+                    <dd class="book-detail-list__value{% if supplier.tax_code %} book-detail-list__value--mono{% endif %}">
+                        {% if supplier.tax_code %}
+                            {{ supplier.tax_code }}
+                        {% else %}
+                            <span class="book-detail-list__empty">Chưa cập nhật.</span>
+                        {% endif %}
+                    </dd>
+                </div>
+                <div class="book-detail-list__item book-detail-list__item--full">
+                    <dt class="book-detail-list__term">Địa chỉ</dt>
+                    <dd class="book-detail-list__value">{{ supplier.address }}</dd>
+                </div>
+            </dl>
+        </section>
+
+        {% if latest_status_log %}
+            <section class="card book-detail-card" aria-label="Lịch sử thay đổi trạng thái hợp tác gần nhất">
+                <div class="book-detail-card__head">
+                    <h2 class="book-detail-card__title">Thay đổi trạng thái gần nhất</h2>
+                    <span class="badge {% if latest_status_log.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
+                        {{ latest_status_log.action_label }}
+                    </span>
+                </div>
+
+                <dl class="book-detail-list">
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">Người thực hiện</dt>
+                        <dd class="book-detail-list__value">{{ latest_status_log.actor }}</dd>
+                    </div>
+                    <div class="book-detail-list__item">
+                        <dt class="book-detail-list__term">Thời điểm</dt>
+                        <dd class="book-detail-list__value">{{ latest_status_log.timestamp|localtime|date:"d/m/Y H:i:s" }}</dd>
+                    </div>
+                    <div class="book-detail-list__item book-detail-list__item--full">
+                        <dt class="book-detail-list__term">Lý do</dt>
+                        <dd class="book-detail-list__value">{{ latest_status_log.reason|linebreaksbr }}</dd>
+                    </div>
+                </dl>
+            </section>
+        {% endif %}
+    {% endif %}
+{% endblock %}
