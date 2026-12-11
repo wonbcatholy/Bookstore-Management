@@ -49,6 +49,7 @@ AUDIT_ACTION_DISCONTINUE = "NGUNG_KINH_DOANH"
 AUDIT_ACTION_DELETE = "XOA"
 
 ALLOWED_DELETE_THROUGH_MODELS = frozenset({SachTacGia, SachTheLoai})
+UNSET: object = object()
 
 CREATE_SUCCESS_MESSAGE = "Thêm sách thành công"
 UPDATE_SUCCESS_MESSAGE = "Cập nhật sách thành công"
@@ -415,33 +416,44 @@ def _has_locked_field_changes(
     *,
     existing_author_pks: set[str],
     existing_category_pks: set[str],
-    ten_sach: str | None,
-    isbn: str | None,
-    nam_xuat_ban: int | str | None,
-    gia_ban_hien_hanh: int | str | None,
-    nha_xuat_ban: NhaXuatBan | str | None,
-    authors: Collection[TacGia | str] | None,
-    categories: Collection[TheLoai | str] | None,
+    ten_sach: object,
+    isbn: object,
+    nam_xuat_ban: object,
+    gia_ban_hien_hanh: object,
+    nha_xuat_ban: object,
+    authors: object,
+    categories: object,
 ) -> bool:
-    """Return True when any field locked on a discontinued book differs from storage."""
-    if ten_sach is None or ten_sach.strip() != current_book.ten_sach.strip():
+    """Return True when any submitted field locked on a discontinued book differs from storage."""
+    if ten_sach is not UNSET and (
+        ten_sach is None or str(ten_sach).strip() != current_book.ten_sach.strip()
+    ):
         return True
-    if isbn is None or normalize_isbn(isbn) != normalize_isbn(current_book.isbn):
+    if isbn is not UNSET and (
+        isbn is None or normalize_isbn(str(isbn)) != normalize_isbn(current_book.isbn)
+    ):
         return True
-    if not _same_int_field(nam_xuat_ban, current_book.nam_xuat_ban):
+    if nam_xuat_ban is not UNSET and not _same_int_field(
+        nam_xuat_ban, current_book.nam_xuat_ban
+    ):
         return True
-    if not _same_int_field(gia_ban_hien_hanh, current_book.gia_ban_hien_hanh):
+    if gia_ban_hien_hanh is not UNSET and not _same_int_field(
+        gia_ban_hien_hanh, current_book.gia_ban_hien_hanh
+    ):
         return True
-    submitted_publisher_pk = (
-        str(nha_xuat_ban.pk)
-        if isinstance(nha_xuat_ban, NhaXuatBan)
-        else ("" if nha_xuat_ban is None else str(nha_xuat_ban).strip())
-    )
-    if submitted_publisher_pk != str(current_book.nha_xuat_ban_id):
+    if nha_xuat_ban is not UNSET:
+        submitted_publisher_pk = (
+            str(nha_xuat_ban.pk)
+            if isinstance(nha_xuat_ban, NhaXuatBan)
+            else ("" if nha_xuat_ban is None else str(nha_xuat_ban).strip())
+        )
+        if submitted_publisher_pk != str(current_book.nha_xuat_ban_id):
+            return True
+    if authors is not UNSET and not _same_catalog_pks(authors, existing_author_pks):
         return True
-    if not _same_catalog_pks(authors, existing_author_pks):
-        return True
-    if not _same_catalog_pks(categories, existing_category_pks):
+    if categories is not UNSET and not _same_catalog_pks(
+        categories, existing_category_pks
+    ):
         return True
     return False
 
@@ -449,19 +461,23 @@ def _has_locked_field_changes(
 def update_book(
     book: Sach,
     *,
-    ten_sach: str | None = None,
-    isbn: str | None = None,
-    nam_xuat_ban: int | str | None = None,
-    gia_ban_hien_hanh: int | str | None = None,
+    ten_sach: str | None | object = UNSET,
+    isbn: str | None | object = UNSET,
+    nam_xuat_ban: int | str | None | object = UNSET,
+    gia_ban_hien_hanh: int | str | None | object = UNSET,
     mo_ta: str,
-    nha_xuat_ban: NhaXuatBan | str | None = None,
-    authors: Collection[TacGia | str] | None = None,
-    categories: Collection[TheLoai | str] | None = None,
+    nha_xuat_ban: NhaXuatBan | str | None | object = UNSET,
+    authors: Collection[TacGia | str] | None | object = UNSET,
+    categories: Collection[TheLoai | str] | None | object = UNSET,
     expected_token: str,
-    description_only: bool = False,
     require_discontinued: bool = False,
 ) -> Sach:
-    """Update book details and links atomically, allowing only ``mo_ta`` when discontinued."""
+    """Update book details and links atomically, allowing only ``mo_ta`` when discontinued.
+
+    When the locked database row is discontinued, omitted locked fields (``UNSET``)
+    are left untouched, matching submitted values are accepted, and any differing
+    submitted locked field raises ``BookDiscontinuedEditError`` without saving.
+    """
     normalized_isbn = ""
     try:
         with transaction.atomic():
@@ -475,22 +491,25 @@ def update_book(
             ):
                 raise BookStaleError(BOOK_STALE_MESSAGE)
 
-            if description_only:
-                current_book.mo_ta = mo_ta
-                current_book.save(update_fields=["mo_ta"])
-                return current_book
-
-            existing_author_pks = set(
-                SachTacGia.objects.filter(sach_id=current_book.pk).values_list(
-                    "tac_gia_id", flat=True
-                )
-            )
-            existing_category_pks = set(
-                SachTheLoai.objects.filter(sach_id=current_book.pk).values_list(
-                    "the_loai_id", flat=True
-                )
-            )
             if is_discontinued(current_book):
+                existing_author_pks = (
+                    set(
+                        SachTacGia.objects.filter(sach_id=current_book.pk).values_list(
+                            "tac_gia_id", flat=True
+                        )
+                    )
+                    if authors is not UNSET
+                    else set()
+                )
+                existing_category_pks = (
+                    set(
+                        SachTheLoai.objects.filter(sach_id=current_book.pk).values_list(
+                            "the_loai_id", flat=True
+                        )
+                    )
+                    if categories is not UNSET
+                    else set()
+                )
                 if _has_locked_field_changes(
                     current_book,
                     existing_author_pks=existing_author_pks,
@@ -511,6 +530,30 @@ def update_book(
             if require_discontinued:
                 raise BookStaleError(BOOK_STALE_MESSAGE)
 
+            if any(
+                value is UNSET
+                for value in (
+                    ten_sach,
+                    isbn,
+                    nam_xuat_ban,
+                    gia_ban_hien_hanh,
+                    nha_xuat_ban,
+                    authors,
+                    categories,
+                )
+            ):
+                raise ValueError("Thiếu thông tin bắt buộc khi cập nhật sách đang kinh doanh.")
+
+            existing_author_pks = set(
+                SachTacGia.objects.filter(sach_id=current_book.pk).values_list(
+                    "tac_gia_id", flat=True
+                )
+            )
+            existing_category_pks = set(
+                SachTheLoai.objects.filter(sach_id=current_book.pk).values_list(
+                    "the_loai_id", flat=True
+                )
+            )
             normalized_isbn = normalize_isbn(isbn)
             _ensure_catalog_links_allowed(
                 nha_xuat_ban=nha_xuat_ban,

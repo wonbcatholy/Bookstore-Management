@@ -3216,6 +3216,13 @@ class BookManagementServiceTests(TestCase):
                 require_discontinued=True,
             )
 
+        with self.assertRaises(ValueError):
+            update_book(
+                book,
+                mo_ta="Thiếu trường khi đang kinh doanh",
+                expected_token=token,
+            )
+
         # Flip status in DB while caller still holds the in-memory active instance.
         Sach.objects.filter(pk=book.pk).update(
             trang_thai_kinh_doanh=TrangThaiKinhDoanh.NGUNG_KINH_DOANH
@@ -3233,8 +3240,16 @@ class BookManagementServiceTests(TestCase):
                 categories=[self.category],
                 expected_token=token,
             )
+        with self.assertRaises(BookDiscontinuedEditError):
+            update_book(
+                book,
+                gia_ban_hien_hanh=999999,
+                mo_ta="Không được lưu khi đổi một trường",
+                expected_token=token,
+            )
         book.refresh_from_db()
         self.assertEqual(book.ten_sach, "Sách kiểm tra khóa")
+        self.assertEqual(book.gia_ban_hien_hanh, 95000)
         self.assertEqual(book.mo_ta, "Mô tả ban đầu")
         self.assertEqual(book.nha_xuat_ban_id, self.publisher.pk)
 
@@ -3253,24 +3268,19 @@ class BookManagementServiceTests(TestCase):
         self.assertEqual(updated.mo_ta, "Chỉ đổi mô tả")
         self.assertEqual(updated.isbn, "9780306406157")
 
-        updated_desc_only = update_book(
+        updated_omitted = update_book(
             book,
-            ten_sach="Bị bỏ qua",
-            isbn="INVALID",
-            nam_xuat_ban=2099,
-            gia_ban_hien_hanh=999999,
-            mo_ta="Cập nhật mô tả trực tiếp",
-            nha_xuat_ban=other_publisher,
-            authors=[],
-            categories=[],
+            mo_ta="Cập nhật mô tả khi bỏ trống trường khóa",
             expected_token=token,
-            description_only=True,
+            require_discontinued=True,
         )
-        self.assertEqual(updated_desc_only.mo_ta, "Cập nhật mô tả trực tiếp")
-        self.assertEqual(updated_desc_only.ten_sach, "Sách kiểm tra khóa")
-        self.assertEqual(updated_desc_only.nha_xuat_ban_id, self.publisher.pk)
-        self.assertEqual(list(updated_desc_only.tac_gia.all()), [self.author])
-        self.assertEqual(list(updated_desc_only.the_loai.all()), [self.category])
+        self.assertEqual(
+            updated_omitted.mo_ta, "Cập nhật mô tả khi bỏ trống trường khóa"
+        )
+        self.assertEqual(updated_omitted.ten_sach, "Sách kiểm tra khóa")
+        self.assertEqual(updated_omitted.nha_xuat_ban_id, self.publisher.pk)
+        self.assertEqual(list(updated_omitted.tac_gia.all()), [self.author])
+        self.assertEqual(list(updated_omitted.the_loai.all()), [self.category])
 
     def test_get_delete_blockers_ignores_m2m_links_and_detects_other_models(self):
         book = Sach.objects.create(
@@ -3953,11 +3963,13 @@ class BookManagementViewTests(TestCase):
         self.assertNotIn("disabled", parser.controls["mo_ta"][0])
 
         token = form["book_token"].value()
+        self.assertNotIn("form_status", form.fields)
+
+        # Normal discontinued edit submit: locked fields absent from POST.
         desc_only_res = self.client.post(
             edit_url,
             {
                 "book_token": token,
-                "form_status": TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
                 "mo_ta": "  Cập nhật mô tả hợp lệ.  ",
             },
             follow=True,
@@ -3967,32 +3979,96 @@ class BookManagementViewTests(TestCase):
         self.book_stopped.refresh_from_db()
         self.assertEqual(self.book_stopped.mo_ta, "Cập nhật mô tả hợp lệ.")
 
-        for include_status in (True, False):
-            new_desc = (
-                "Mô tả sau crafted POST có status."
-                if include_status
-                else ""
-            )
-            payload = {
+        # Clearing description remains allowed when locked fields are absent.
+        clear_desc_res = self.client.post(
+            edit_url,
+            {"book_token": token, "mo_ta": ""},
+            follow=True,
+        )
+        self.assertRedirects(clear_desc_res, detail_url)
+        self.book_stopped.refresh_from_db()
+        self.assertEqual(self.book_stopped.mo_ta, "")
+
+        # Submitting locked fields equal to stored (normalized) values saves description only.
+        matching_res = self.client.post(
+            edit_url,
+            {
                 "book_token": token,
-                "ten_sach": "Sách ngừng bán (bị sửa trái phép)",
-                "isbn": "9780306406157",
-                "nam_xuat_ban": "2024",
-                "gia_ban_hien_hanh": "999999",
-                "trang_thai_kinh_doanh": TrangThaiKinhDoanh.DANG_KINH_DOANH,
-                "tac_gia": [self.tg_active.pk, self.tg_active_2.pk],
-                "the_loai": [self.tl_active.pk],
-                "nha_xuat_ban": self.nxb_active.pk,
-                "mo_ta": new_desc,
-            }
-            if include_status:
-                payload["form_status"] = TrangThaiKinhDoanh.NGUNG_KINH_DOANH
-            with self.subTest(include_status=include_status):
-                post_res = self.client.post(edit_url, payload, follow=True)
-                self.assertRedirects(post_res, detail_url)
-                self.assertContains(post_res, "Cập nhật sách thành công")
+                "ten_sach": "  Sách ngừng bán  ",
+                "isbn": "978-0-262-03384-8",
+                "nam_xuat_ban": "2020",
+                "gia_ban_hien_hanh": "180000",
+                "tac_gia": [self.tg_inactive_linked.pk],
+                "the_loai": [self.tl_inactive_linked.pk],
+                "nha_xuat_ban": self.nxb_inactive_linked.pk,
+                "mo_ta": "Mô tả giữ nguyên trường khóa.",
+            },
+            follow=True,
+        )
+        self.assertRedirects(matching_res, detail_url)
+        self.assertContains(matching_res, "Cập nhật sách thành công")
+        self.book_stopped.refresh_from_db()
+        self.assertEqual(self.book_stopped.mo_ta, "Mô tả giữ nguyên trường khóa.")
+
+        # Crafted POSTs carrying modified locked values are refused without saving anything.
+        crafted_cases = (
+            (
+                "all_fields_without_status",
+                {
+                    "book_token": token,
+                    "ten_sach": "Sách ngừng bán (bị sửa trái phép)",
+                    "isbn": "9780306406157",
+                    "nam_xuat_ban": "2024",
+                    "gia_ban_hien_hanh": "999999",
+                    "trang_thai_kinh_doanh": TrangThaiKinhDoanh.DANG_KINH_DOANH,
+                    "tac_gia": [self.tg_active.pk, self.tg_active_2.pk],
+                    "the_loai": [self.tl_active.pk],
+                    "nha_xuat_ban": self.nxb_active.pk,
+                    "mo_ta": "Không được lưu.",
+                },
+            ),
+            (
+                "all_fields_with_discontinued_status",
+                {
+                    "book_token": token,
+                    "form_status": TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+                    "ten_sach": "Sách ngừng bán (bị sửa trái phép)",
+                    "isbn": "9780306406157",
+                    "nam_xuat_ban": "2024",
+                    "gia_ban_hien_hanh": "999999",
+                    "tac_gia": [self.tg_active.pk],
+                    "the_loai": [self.tl_active.pk],
+                    "nha_xuat_ban": self.nxb_active.pk,
+                    "mo_ta": "Không được lưu.",
+                },
+            ),
+            (
+                "partial_price_only",
+                {
+                    "book_token": token,
+                    "gia_ban_hien_hanh": "999999",
+                    "mo_ta": "Không được lưu.",
+                },
+            ),
+            (
+                "partial_author_only",
+                {
+                    "book_token": token,
+                    "tac_gia": [self.tg_active.pk],
+                    "mo_ta": "Không được lưu.",
+                },
+            ),
+        )
+        for case_name, payload in crafted_cases:
+            with self.subTest(case=case_name):
+                post_res = self.client.post(edit_url, payload)
+                self.assertEqual(post_res.status_code, 200)
+                self.assertContains(post_res, BOOK_DISCONTINUED_EDIT_MESSAGE)
+                self.assertTrue(post_res.context["form"].is_discontinued_edit)
                 self.book_stopped.refresh_from_db()
-                self.assertEqual(self.book_stopped.mo_ta, new_desc)
+                self.assertEqual(
+                    self.book_stopped.mo_ta, "Mô tả giữ nguyên trường khóa."
+                )
                 self.assertEqual(self.book_stopped.ten_sach, "Sách ngừng bán")
                 self.assertEqual(self.book_stopped.isbn, "9780262033848")
                 self.assertEqual(self.book_stopped.nam_xuat_ban, 2020)
@@ -4041,11 +4117,11 @@ class BookManagementViewTests(TestCase):
         self.assertContains(get_res, "9780306406158")
         self.assertContains(get_res, str(future_year))
 
+        legacy_token = get_res.context["form"]["book_token"].value()
         post_res = self.client.post(
             edit_url,
             {
-                "book_token": get_res.context["form"]["book_token"].value(),
-                "form_status": TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+                "book_token": legacy_token,
                 "mo_ta": "Bổ sung ghi chú lưu trữ.",
             },
             follow=True,
@@ -4054,6 +4130,25 @@ class BookManagementViewTests(TestCase):
         self.assertContains(post_res, "Cập nhật sách thành công")
         legacy_book.refresh_from_db()
         self.assertEqual(legacy_book.mo_ta, "Bổ sung ghi chú lưu trữ.")
+
+        matching_legacy_res = self.client.post(
+            edit_url,
+            {
+                "book_token": legacy_token,
+                "ten_sach": "Sách dữ liệu cũ",
+                "isbn": "9780306406158",
+                "nam_xuat_ban": str(future_year),
+                "gia_ban_hien_hanh": "75000",
+                "nha_xuat_ban": self.nxb_inactive_linked.pk,
+                "tac_gia": [""],
+                "the_loai": [self.tl_inactive_linked.pk],
+                "mo_ta": "Ghi chú lần hai.",
+            },
+            follow=True,
+        )
+        self.assertRedirects(matching_legacy_res, detail_url)
+        legacy_book.refresh_from_db()
+        self.assertEqual(legacy_book.mo_ta, "Ghi chú lần hai.")
         self.assertEqual(legacy_book.isbn, "9780306406158")
         self.assertEqual(legacy_book.nam_xuat_ban, future_year)
         self.assertEqual(legacy_book.nha_xuat_ban_id, self.nxb_inactive_linked.pk)
@@ -4067,29 +4162,27 @@ class BookManagementViewTests(TestCase):
         self,
     ):
         self.client.force_login(self.admin_user)
+        self.book_active.tac_gia.set([self.tg_active, self.tg_active_2])
         edit_url = reverse("books:update", kwargs={"ma_sach": self.book_active.pk})
         detail_url = (
             reverse("books:detail", kwargs={"ma_sach": self.book_active.pk})
             + "?source=manage"
         )
 
-        # Open form while book is active.
+        # Open form while book is active (no client-side form_status field required).
         open_res = self.client.get(edit_url)
         self.assertEqual(open_res.status_code, 200)
         stale_token = open_res.context["form"]["book_token"].value()
-        stale_status = open_res.context["form"]["form_status"].value()
-        self.assertEqual(stale_status, TrangThaiKinhDoanh.DANG_KINH_DOANH)
 
         def base_stale_payload(**overrides):
             data = {
                 "book_token": stale_token,
-                "form_status": stale_status,
                 "ten_sach": self.book_active.ten_sach,
                 "isbn": self.book_active.isbn,
                 "nam_xuat_ban": str(self.book_active.nam_xuat_ban),
                 "gia_ban_hien_hanh": str(self.book_active.gia_ban_hien_hanh),
                 "nha_xuat_ban": self.book_active.nha_xuat_ban_id,
-                "tac_gia": [self.tg_active.pk],
+                "tac_gia": [self.tg_active.pk, self.tg_active_2.pk],
                 "the_loai": [self.tl_active.pk],
                 "mo_ta": "Mô tả không được lưu",
             }
@@ -4113,38 +4206,59 @@ class BookManagementViewTests(TestCase):
             ("tac_gia_duplicate", [self.tg_active.pk, self.tg_active.pk]),
             ("the_loai", [self.tl_active_2.pk]),
         )
-        for case_name, value in changed_cases:
-            field_name = case_name.split("_invalid")[0].split("_huge")[0].split("_duplicate")[0]
-            with self.subTest(race="between_get_and_post", case=case_name):
-                res = self.client.post(edit_url, base_stale_payload(**{field_name: value}))
-                self.assertEqual(res.status_code, 200)
-                self.assertContains(res, BOOK_DISCONTINUED_EDIT_MESSAGE)
-                self.assertTrue(res.context["form"].is_discontinued_edit)
-                self.assertEqual(
-                    res.context["form"]["form_status"].value(),
-                    TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+        for status_variant, extra in (
+            ("without_form_status", {}),
+            (
+                "tampered_active_form_status",
+                {"form_status": TrangThaiKinhDoanh.DANG_KINH_DOANH},
+            ),
+            (
+                "tampered_stopped_form_status",
+                {"form_status": TrangThaiKinhDoanh.NGUNG_KINH_DOANH},
+            ),
+        ):
+            for case_name, value in changed_cases:
+                field_name = (
+                    case_name.split("_invalid")[0]
+                    .split("_huge")[0]
+                    .split("_duplicate")[0]
                 )
-                self.book_active.refresh_from_db()
-                self.assertEqual(self.book_active.ten_sach, "Mắt biếc")
-                self.assertEqual(self.book_active.isbn, "9780140449136")
-                self.assertEqual(self.book_active.nam_xuat_ban, 2022)
-                self.assertEqual(self.book_active.gia_ban_hien_hanh, 110000)
-                self.assertEqual(self.book_active.nha_xuat_ban_id, self.nxb_active.pk)
-                self.assertEqual(self.book_active.mo_ta, "Ấn bản bìa mềm.")
-                self.assertEqual(
-                    list(self.book_active.tac_gia.values_list("pk", flat=True)),
-                    [self.tg_active.pk],
-                )
-                self.assertEqual(
-                    list(self.book_active.the_loai.values_list("pk", flat=True)),
-                    [self.tl_active.pk],
-                )
+                with self.subTest(
+                    race="between_get_and_post",
+                    status_variant=status_variant,
+                    case=case_name,
+                ):
+                    res = self.client.post(
+                        edit_url, base_stale_payload(**extra, **{field_name: value})
+                    )
+                    self.assertEqual(res.status_code, 200)
+                    self.assertContains(res, BOOK_DISCONTINUED_EDIT_MESSAGE)
+                    self.assertTrue(res.context["form"].is_discontinued_edit)
+                    self.book_active.refresh_from_db()
+                    self.assertEqual(self.book_active.ten_sach, "Mắt biếc")
+                    self.assertEqual(self.book_active.isbn, "9780140449136")
+                    self.assertEqual(self.book_active.nam_xuat_ban, 2022)
+                    self.assertEqual(self.book_active.gia_ban_hien_hanh, 110000)
+                    self.assertEqual(
+                        self.book_active.nha_xuat_ban_id, self.nxb_active.pk
+                    )
+                    self.assertEqual(self.book_active.mo_ta, "Ấn bản bìa mềm.")
+                    self.assertEqual(
+                        set(self.book_active.tac_gia.values_list("pk", flat=True)),
+                        {self.tg_active.pk, self.tg_active_2.pk},
+                    )
+                    self.assertEqual(
+                        list(self.book_active.the_loai.values_list("pk", flat=True)),
+                        [self.tl_active.pk],
+                    )
 
-        # Description-only stale active submission succeeds (hyphenated ISBN normalizes equal).
+        # Description-only stale active submission succeeds when normalized locked values match.
         desc_res = self.client.post(
             edit_url,
             base_stale_payload(
+                ten_sach="  Mắt biếc  ",
                 isbn="978-0-14-044913-6",
+                tac_gia=[self.tg_active_2.pk, self.tg_active.pk],
                 mo_ta="Mô tả cập nhật từ form cũ.",
             ),
             follow=True,

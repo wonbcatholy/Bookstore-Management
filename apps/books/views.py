@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
 from apps.books.forms import BookDiscontinueForm, BookForm, BookSearchForm
-from apps.books.models import NhaXuatBan, Sach, TacGia, TheLoai, TrangThaiKinhDoanh
+from apps.books.models import NhaXuatBan, Sach, TacGia, TheLoai
 from apps.books.search import (
     COMBINE_AND,
     EMPTY_SCOPE_MESSAGE,
@@ -40,6 +40,7 @@ from apps.books.services import (
     DELETE_SUCCESS_MESSAGE,
     DISCONTINUE_SUCCESS_MESSAGE,
     SAVE_ERROR_MESSAGE,
+    UNSET,
     UPDATE_SUCCESS_MESSAGE,
     BookAlreadyDiscontinuedError,
     BookDeleteBlockedError,
@@ -644,23 +645,10 @@ def book_update(request, ma_sach: str):
         return _render_stale_update()
 
     book_is_discontinued = is_discontinued(book)
-    opened_while_active = (
-        is_post
-        and request.POST.get("form_status", "").strip()
-        == TrangThaiKinhDoanh.DANG_KINH_DOANH
-    )
-    is_stale_active_submit = book_is_discontinued and opened_while_active
-    form_data = None
-    if is_post:
-        if is_stale_active_submit:
-            form_data = request.POST.copy()
-            form_data["form_status"] = book.trang_thai_kinh_doanh
-        else:
-            form_data = request.POST
 
     try:
         form = BookForm(
-            data=form_data,
+            data=request.POST if is_post else None,
             instance=book,
             existing_author_pks=existing_author_pks,
             existing_category_pks=existing_category_pks,
@@ -686,26 +674,47 @@ def book_update(request, ma_sach: str):
 
         if is_valid:
             try:
-                if is_stale_active_submit:
+                if book_is_discontinued:
                     updated_book = update_book(
                         book,
-                        ten_sach=request.POST.get("ten_sach", ""),
-                        isbn=request.POST.get("isbn", ""),
-                        nam_xuat_ban=request.POST.get("nam_xuat_ban", ""),
-                        gia_ban_hien_hanh=request.POST.get("gia_ban_hien_hanh", ""),
+                        ten_sach=(
+                            request.POST.get("ten_sach")
+                            if "ten_sach" in request.POST
+                            else UNSET
+                        ),
+                        isbn=(
+                            request.POST.get("isbn")
+                            if "isbn" in request.POST
+                            else UNSET
+                        ),
+                        nam_xuat_ban=(
+                            request.POST.get("nam_xuat_ban")
+                            if "nam_xuat_ban" in request.POST
+                            else UNSET
+                        ),
+                        gia_ban_hien_hanh=(
+                            request.POST.get("gia_ban_hien_hanh")
+                            if "gia_ban_hien_hanh" in request.POST
+                            else UNSET
+                        ),
                         mo_ta=form.cleaned_data["mo_ta"],
-                        nha_xuat_ban=request.POST.get("nha_xuat_ban", ""),
-                        authors=request.POST.getlist("tac_gia"),
-                        categories=request.POST.getlist("the_loai"),
+                        nha_xuat_ban=(
+                            request.POST.get("nha_xuat_ban")
+                            if "nha_xuat_ban" in request.POST
+                            else UNSET
+                        ),
+                        authors=(
+                            request.POST.getlist("tac_gia")
+                            if "tac_gia" in request.POST
+                            else UNSET
+                        ),
+                        categories=(
+                            request.POST.getlist("the_loai")
+                            if "the_loai" in request.POST
+                            else UNSET
+                        ),
                         expected_token=expected_token,
                         require_discontinued=True,
-                    )
-                elif book_is_discontinued:
-                    updated_book = update_book(
-                        book,
-                        mo_ta=form.cleaned_data["mo_ta"],
-                        expected_token=expected_token,
-                        description_only=True,
                     )
                 else:
                     updated_book = update_book(

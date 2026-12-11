@@ -86,7 +86,6 @@ class CategoryMultiSelectWidget(forms.CheckboxSelectMultiple):
 
     def render(self, name, value, attrs=None, renderer=None):
         attrs = attrs or {}
-        is_disabled = bool(attrs.get("disabled") or self.attrs.get("disabled"))
         base_id = attrs.get("id") or f"id_{name}"
         label_id = f"{base_id}_label"
 
@@ -734,7 +733,6 @@ class BookForm(forms.Form):
                 "nha_xuat_ban": instance.nha_xuat_ban_id,
                 "mo_ta": instance.mo_ta or "",
                 "book_token": book_token,
-                "form_status": instance.trang_thai_kinh_doanh,
             }
             initial.update(kwargs.get("initial") or {})
             kwargs["initial"] = initial
@@ -764,11 +762,6 @@ class BookForm(forms.Form):
                 required=False,
                 widget=forms.HiddenInput(),
                 initial=book_token,
-            )
-            self.fields["form_status"] = forms.CharField(
-                required=False,
-                widget=forms.HiddenInput(),
-                initial=instance.trang_thai_kinh_doanh,
             )
             self.fields["nha_xuat_ban"].allowed_inactive_pks = {
                 instance.nha_xuat_ban_id
