@@ -278,22 +278,11 @@ def supplier_list(request):
                 code = supplier.ma_nha_cung_cap
                 row = build_supplier_display(supplier)
                 row["detail_url"] = _supplier_detail_url(code, item_query)
+                # The list only offers "Sửa"; discontinue / re-activate / delete
+                # are available from the supplier detail page.
                 if can_manage:
                     row["edit_url"] = _supplier_action_url(
                         "inventory:supplier_update", code, item_query
-                    )
-                    if row["is_discontinued"]:
-                        row["discontinue_url"] = None
-                        row["reactivate_url"] = _supplier_action_url(
-                            "inventory:supplier_reactivate", code, item_query
-                        )
-                    else:
-                        row["discontinue_url"] = _supplier_action_url(
-                            "inventory:supplier_discontinue", code, item_query
-                        )
-                        row["reactivate_url"] = None
-                    row["delete_url"] = _supplier_action_url(
-                        "inventory:supplier_delete", code, item_query
                     )
                 rows.append(row)
 

@@ -453,6 +453,56 @@ class SupplierListAndDetailTests(SupplierViewTestMixin, TestCase):
         self.assertContains(res, "Chưa có nhà cung cấp.")
         self.assertContains(res, "Thêm nhà cung cấp")
 
+    def test_list_action_column_offers_only_edit(self):
+        active = _make_supplier(code="NCC01")
+        stopped = _make_supplier(
+            code="NCC02",
+            name="Nhà sách Đông Á",
+            tax_code="0309998887",
+            status=TrangThaiHopTac.NGUNG_HOP_TAC,
+        )
+        other_actions = [
+            reverse(name, kwargs={"code": supplier.pk})
+            for supplier in (active, stopped)
+            for name in (
+                "inventory:supplier_discontinue",
+                "inventory:supplier_reactivate",
+                "inventory:supplier_delete",
+            )
+        ]
+
+        res = self.client.get(self.list_url)
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, ">Thao tác<")
+        for supplier in (active, stopped):
+            self.assertContains(
+                res,
+                reverse("inventory:supplier_update", kwargs={"code": supplier.pk}),
+            )
+        for url in other_actions:
+            self.assertNotContains(res, url)
+        # Status words also appear in the filter and badges, so buttons are
+        # checked by URL above; only the removed generic labels are checked here.
+        for label in (">Xem<", ">Xóa<"):
+            self.assertNotContains(res, label)
+
+        # The remaining actions stay on the detail page.
+        detail = self.client.get(
+            reverse("inventory:supplier_detail", kwargs={"code": active.pk})
+        )
+        self.assertContains(detail, "Ngừng hợp tác")
+        self.assertContains(detail, "Xóa")
+
+        # View-only inventory staff: no action column at all.
+        self.client.force_login(self.inventory)
+        inv_res = self.client.get(self.list_url)
+        self.assertEqual(inv_res.status_code, 200)
+        self.assertNotContains(inv_res, ">Thao tác<")
+        self.assertNotContains(
+            inv_res,
+            reverse("inventory:supplier_update", kwargs={"code": active.pk}),
+        )
+
     def test_search_filter_ordering_and_address_truncation(self):
         long_address = "Số 123 Đường Cách Mạng Tháng Tám, Phường Bến Thành, Quận 1, Thành phố Hồ Chí Minh"
         _make_supplier(
