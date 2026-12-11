@@ -21,6 +21,7 @@ from apps.books import views as book_views
 from apps.books.forms import BookForm, BookSearchForm, CatalogChoiceIterator
 from apps.books.search import (
     SORT_CHOICES,
+    STATUS_FILTER_CHOICES,
     BookSearchCriteria,
     format_vnd,
     normalize_search_text,
@@ -1483,6 +1484,339 @@ class BookSearchViewTests(TestCase):
             detail_from_manage.context["back_url"],
             "/books/manage/?the_loai=TL-KN&page=2",
         )
+
+    def test_status_filter_visibility_and_position_by_role(self):
+        for user in (self.admin_user, self.super_user, self.inv_user, self.multi_user):
+            self.client.force_login(user)
+            for url_name in ("books:search", "books:manage_list"):
+                with self.subTest(user=user.username, url_name=url_name):
+                    res = self.client.get(reverse(url_name))
+                    self.assertEqual(res.status_code, 200)
+                    self.assertIn("trang_thai", res.context["form"].fields)
+                    html = res.content.decode("utf-8")
+                    self.assertIn('name="trang_thai"', html)
+                    self.assertLess(
+                        html.index('name="trang_thai"'),
+                        html.index('name="ket_hop"'),
+                    )
+                    for value, label in STATUS_FILTER_CHOICES:
+                        self.assertIn(f'value="{value}"', html)
+                        self.assertIn(label, html)
+
+        self.client.force_login(self.sales_user)
+        sales_res = self.client.get(reverse("books:search"))
+        self.assertEqual(sales_res.status_code, 200)
+        self.assertNotIn("trang_thai", sales_res.context["form"].fields)
+        self.assertNotContains(sales_res, 'name="trang_thai"')
+        self.assertNotContains(sales_res, "Tất cả trạng thái")
+
+    def test_status_filter_values_on_search_and_manage_list(self):
+        cases = (
+            ("", ["BK-004", "BK-003", "BK-002", "BK-001"], False, "Tất cả trạng thái"),
+            (
+                TrangThaiKinhDoanh.DANG_KINH_DOANH,
+                ["BK-003", "BK-002", "BK-001"],
+                True,
+                "Đang kinh doanh",
+            ),
+            (
+                TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+                ["BK-004"],
+                True,
+                "Ngừng kinh doanh",
+            ),
+        )
+        for user in (self.admin_user, self.inv_user):
+            self.client.force_login(user)
+            for url_name in ("books:search", "books:manage_list"):
+                for status_value, expected_codes, expected_is_search, label in cases:
+                    with self.subTest(
+                        user=user.username, url_name=url_name, trang_thai=status_value
+                    ):
+                        res = self.client.get(
+                            reverse(url_name), {"trang_thai": status_value}
+                        )
+                        self.assertEqual(res.status_code, 200)
+                        self.assertEqual(res.context["is_search"], expected_is_search)
+                        self.assertEqual(self._result_codes(res), expected_codes)
+                        self.assertContains(
+                            res,
+                            f'<option value="{status_value}" selected>{label}</option>',
+                        )
+                        if expected_is_search:
+                            self.assertContains(
+                                res,
+                                f"Tìm thấy <strong>{len(expected_codes)}</strong> sách phù hợp",
+                            )
+
+    def test_status_filter_always_applied_as_and_under_or_mode(self):
+        stopped_kn = Sach.objects.create(
+            ma_sach="BK-005",
+            isbn="9786041000005",
+            ten_sach="Kỹ năng ngừng bán",
+            nam_xuat_ban=2021,
+            gia_ban_hien_hanh=95000,
+            trang_thai_kinh_doanh=TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+            nha_xuat_ban=self.nxb_tre,
+        )
+        stopped_kn.tac_gia.add(self.tg_carnegie)
+        stopped_kn.the_loai.add(self.tl_kn)
+
+        stopped_other = Sach.objects.create(
+            ma_sach="BK-006",
+            isbn="9786041000006",
+            ten_sach="Tác phẩm không khớp",
+            nam_xuat_ban=2019,
+            gia_ban_hien_hanh=70000,
+            trang_thai_kinh_doanh=TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+            nha_xuat_ban=self.nxb_kd,
+        )
+        stopped_other.tac_gia.add(self.tg_lan)
+        stopped_other.the_loai.add(self.tl_cu)
+
+        self.client.force_login(self.admin_user)
+        for url_name in ("books:search", "books:manage_list"):
+            with self.subTest(url_name=url_name, mode="discontinued_or"):
+                res = self.client.get(
+                    reverse(url_name),
+                    {
+                        "q": "nguyen",
+                        "the_loai": "TL-KN",
+                        "ket_hop": "OR",
+                        "trang_thai": TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+                    },
+                )
+                self.assertEqual(self._result_codes(res), ["BK-005", "BK-004"])
+
+            with self.subTest(url_name=url_name, mode="active_or"):
+                res = self.client.get(
+                    reverse(url_name),
+                    {
+                        "q": "nguyen",
+                        "the_loai": "TL-KN",
+                        "ket_hop": "OR",
+                        "trang_thai": TrangThaiKinhDoanh.DANG_KINH_DOANH,
+                    },
+                )
+                self.assertEqual(self._result_codes(res), ["BK-003", "BK-002", "BK-001"])
+
+            with self.subTest(url_name=url_name, mode="discontinued_and"):
+                res = self.client.get(
+                    reverse(url_name),
+                    {
+                        "q": "nguyen",
+                        "the_loai": "TL-VH",
+                        "ket_hop": "AND",
+                        "trang_thai": TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+                    },
+                )
+                self.assertEqual(self._result_codes(res), ["BK-004"])
+
+    def test_status_only_search_is_not_capped_at_20(self):
+        extra = [
+            Sach(
+                ma_sach=f"ACT-{idx:03d}",
+                isbn=f"9786043100{idx:03d}",
+                ten_sach=f"Sách đang bán {idx:03d}",
+                nam_xuat_ban=2024,
+                gia_ban_hien_hanh=90000,
+                trang_thai_kinh_doanh=TrangThaiKinhDoanh.DANG_KINH_DOANH,
+                nha_xuat_ban=self.nxb_tre,
+            )
+            for idx in range(1, 23)
+        ] + [
+            Sach(
+                ma_sach=f"STP-{idx:03d}",
+                isbn=f"9786043200{idx:03d}",
+                ten_sach=f"Sách ngừng bán {idx:03d}",
+                nam_xuat_ban=2020,
+                gia_ban_hien_hanh=90000,
+                trang_thai_kinh_doanh=TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+                nha_xuat_ban=self.nxb_kd,
+            )
+            for idx in range(1, 23)
+        ]
+        Sach.objects.bulk_create(extra)
+
+        self.client.force_login(self.admin_user)
+        active_res = self.client.get(
+            reverse("books:search"),
+            {"trang_thai": TrangThaiKinhDoanh.DANG_KINH_DOANH},
+        )
+        self.assertTrue(active_res.context["is_search"])
+        self.assertEqual(len(self._result_codes(active_res)), 25)
+        self.assertContains(
+            active_res, "Tìm thấy <strong>25</strong> sách phù hợp.", html=True
+        )
+
+        stopped_res = self.client.get(
+            reverse("books:search"),
+            {"trang_thai": TrangThaiKinhDoanh.NGUNG_KINH_DOANH},
+        )
+        self.assertTrue(stopped_res.context["is_search"])
+        self.assertEqual(len(self._result_codes(stopped_res)), 23)
+        self.assertContains(
+            stopped_res, "Tìm thấy <strong>23</strong> sách phù hợp.", html=True
+        )
+
+    def test_sales_ignores_status_parameter(self):
+        self.client.force_login(self.sales_user)
+        for status_value in (
+            TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+            TrangThaiKinhDoanh.DANG_KINH_DOANH,
+            "abc",
+        ):
+            with self.subTest(trang_thai=status_value):
+                res = self.client.get(
+                    reverse("books:search"), {"trang_thai": status_value}
+                )
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(res.context["form"].errors, {})
+                self.assertTrue(res.context["show_results"])
+                self.assertFalse(res.context["is_search"])
+                self.assertEqual(self._result_codes(res), ["BK-003", "BK-002", "BK-001"])
+                self.assertNotIn("trang_thai=", res.context["book_rows"][0]["detail_url"])
+
+        filtered = self.client.get(
+            reverse("books:search"),
+            {"q": "nguyen", "trang_thai": TrangThaiKinhDoanh.NGUNG_KINH_DOANH},
+        )
+        self.assertEqual(filtered.status_code, 200)
+        self.assertEqual(filtered.context["form"].errors, {})
+        self.assertEqual(self._result_codes(filtered), ["BK-001"])
+        self.assertNotIn("trang_thai=", filtered.context["book_rows"][0]["detail_url"])
+
+        detail_res = self.client.get(
+            reverse("books:detail", kwargs={"ma_sach": "BK-001"}),
+            {"q": "nguyen", "trang_thai": TrangThaiKinhDoanh.NGUNG_KINH_DOANH},
+        )
+        self.assertNotIn("trang_thai=", detail_res.context["back_url"])
+
+        direct_codes = [
+            book.ma_sach
+            for book in query_books(
+                {SALES},
+                BookSearchCriteria(trang_thai=TrangThaiKinhDoanh.NGUNG_KINH_DOANH),
+            )
+        ]
+        self.assertEqual(direct_codes, ["BK-003", "BK-002", "BK-001"])
+
+    def test_invalid_status_shows_field_error_without_500(self):
+        self.client.force_login(self.admin_user)
+        for url_name in ("books:search", "books:manage_list"):
+            with self.subTest(url_name=url_name):
+                with patch("apps.books.views.query_books") as mock_query:
+                    res = self.client.get(reverse(url_name), {"trang_thai": "abc"})
+                mock_query.assert_not_called()
+                self.assertEqual(res.status_code, 200)
+                self.assertFalse(res.context["show_results"])
+                self.assertIn("trang_thai", res.context["form"].errors)
+                self.assertEqual(res.context["form"]["trang_thai"].value(), "abc")
+
+    def test_status_filter_preserved_in_back_and_pagination_links(self):
+        self.client.force_login(self.admin_user)
+        search_res = self.client.get(
+            reverse("books:search"),
+            {
+                "trang_thai": TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+                "sap_xep": "gia_asc",
+            },
+        )
+        detail_url = search_res.context["book_rows"][0]["detail_url"]
+        detail_query = parse_qs(urlparse(detail_url).query)
+        self.assertEqual(
+            detail_query.get("trang_thai"), [TrangThaiKinhDoanh.NGUNG_KINH_DOANH]
+        )
+        self.assertEqual(detail_query.get("sap_xep"), ["gia_asc"])
+
+        detail_res = self.client.get(detail_url)
+        back_query = parse_qs(urlparse(detail_res.context["back_url"]).query)
+        self.assertTrue(detail_res.context["back_url"].startswith("/books/?"))
+        self.assertEqual(
+            back_query.get("trang_thai"), [TrangThaiKinhDoanh.NGUNG_KINH_DOANH]
+        )
+        self.assertEqual(back_query.get("sap_xep"), ["gia_asc"])
+
+        Sach.objects.bulk_create(
+            [
+                Sach(
+                    ma_sach=f"PG-{idx:03d}",
+                    isbn=f"9786043300{idx:03d}",
+                    ten_sach=f"Sách phân trang {idx:03d}",
+                    nam_xuat_ban=2024,
+                    gia_ban_hien_hanh=85000,
+                    trang_thai_kinh_doanh=TrangThaiKinhDoanh.DANG_KINH_DOANH,
+                    nha_xuat_ban=self.nxb_tre,
+                )
+                for idx in range(1, 20)
+            ]
+        )
+        page1 = self.client.get(
+            reverse("books:manage_list"),
+            {"trang_thai": TrangThaiKinhDoanh.DANG_KINH_DOANH},
+        )
+        next_url = page1.context["next_page_url"]
+        next_query = parse_qs(urlparse(next_url).query)
+        self.assertEqual(
+            next_query.get("trang_thai"), [TrangThaiKinhDoanh.DANG_KINH_DOANH]
+        )
+        self.assertEqual(next_query.get("page"), ["2"])
+
+        page2 = self.client.get(next_url)
+        self.assertEqual(len(self._result_codes(page2)), 2)
+        prev_query = parse_qs(urlparse(page2.context["prev_page_url"]).query)
+        self.assertEqual(
+            prev_query.get("trang_thai"), [TrangThaiKinhDoanh.DANG_KINH_DOANH]
+        )
+        self.assertEqual(prev_query.get("page"), ["1"])
+
+        manage_detail_url = page2.context["book_rows"][0]["detail_url"]
+        manage_detail_res = self.client.get(f"{manage_detail_url}&sap_xep=gia_asc")
+        manage_back_url = manage_detail_res.context["back_url"]
+        self.assertTrue(manage_back_url.startswith("/books/manage/?"))
+        manage_back_query = parse_qs(urlparse(manage_back_url).query)
+        self.assertEqual(
+            manage_back_query.get("trang_thai"), [TrangThaiKinhDoanh.DANG_KINH_DOANH]
+        )
+        self.assertEqual(manage_back_query.get("page"), ["2"])
+        self.assertNotIn("sap_xep", manage_back_query)
+
+    def test_status_filter_combines_with_sort_on_search_page(self):
+        Sach.objects.create(
+            ma_sach="BK-005",
+            isbn="9786041000005",
+            ten_sach="Bản lưu trữ",
+            nam_xuat_ban=2024,
+            gia_ban_hien_hanh=60000,
+            trang_thai_kinh_doanh=TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+            nha_xuat_ban=self.nxb_tre,
+        )
+        self.client.force_login(self.admin_user)
+        cases = (
+            (TrangThaiKinhDoanh.DANG_KINH_DOANH, "gia_asc", ["BK-001", "BK-002", "BK-003"]),
+            (TrangThaiKinhDoanh.DANG_KINH_DOANH, "ten_asc", ["BK-003", "BK-001", "BK-002"]),
+            (TrangThaiKinhDoanh.DANG_KINH_DOANH, "nam_desc", ["BK-003", "BK-002", "BK-001"]),
+            (TrangThaiKinhDoanh.NGUNG_KINH_DOANH, "gia_asc", ["BK-005", "BK-004"]),
+            (TrangThaiKinhDoanh.NGUNG_KINH_DOANH, "ten_desc", ["BK-005", "BK-004"]),
+            (TrangThaiKinhDoanh.NGUNG_KINH_DOANH, "nam_asc", ["BK-004", "BK-005"]),
+        )
+        for status_value, sort_value, expected_codes in cases:
+            with self.subTest(trang_thai=status_value, sap_xep=sort_value):
+                res = self.client.get(
+                    reverse("books:search"),
+                    {"trang_thai": status_value, "sap_xep": sort_value},
+                )
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(self._result_codes(res), expected_codes)
+
+        with self.assertNumQueries(7):
+            self.client.get(
+                reverse("books:search"),
+                {
+                    "trang_thai": TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+                    "sap_xep": "ten_asc",
+                },
+            )
 
 
 class BookManagementServiceTests(TestCase):
