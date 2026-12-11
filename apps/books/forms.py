@@ -1,7 +1,6 @@
 """Forms for book lookup (SRS CN06) and book management (SRS CN07)."""
 
 from collections.abc import Collection
-import re
 
 from django import forms
 from django.forms.models import ModelChoiceIterator
@@ -27,6 +26,7 @@ from apps.books.services import (
     MAX_REASON_LENGTH,
     MAX_TITLE_LENGTH,
     MAX_YEAR_DIGITS,
+    STRICT_INT_PATTERN,
     find_inactive_items,
     format_inactive_catalog_error,
     is_isbn_duplicate,
@@ -36,7 +36,15 @@ from apps.books.services import (
 
 MAX_KEYWORD_LENGTH = 255
 MAX_RAW_ISBN_LENGTH = 64
-STRICT_INT_PATTERN = re.compile(r"^-?[0-9]+$")
+DISCONTINUED_LOCKED_FIELDS: tuple[str, ...] = (
+    "ten_sach",
+    "isbn",
+    "nam_xuat_ban",
+    "gia_ban_hien_hanh",
+    "tac_gia",
+    "the_loai",
+    "nha_xuat_ban",
+)
 # Spinner step for price inputs (VND); typed values need not be multiples of it.
 PRICE_INPUT_STEP = "10000"
 
@@ -78,6 +86,7 @@ class CategoryMultiSelectWidget(forms.CheckboxSelectMultiple):
 
     def render(self, name, value, attrs=None, renderer=None):
         attrs = attrs or {}
+        is_disabled = bool(attrs.get("disabled") or self.attrs.get("disabled"))
         base_id = attrs.get("id") or f"id_{name}"
         label_id = f"{base_id}_label"
 
@@ -440,6 +449,7 @@ class RepeatableCatalogSelect(forms.SelectMultiple):
 
     def render(self, name, value, attrs=None, renderer=None):
         attrs = attrs or {}
+        is_disabled = bool(attrs.get("disabled") or self.attrs.get("disabled"))
         base_id = attrs.get("id") or f"id_{name}"
         raw_choices = [
             (str(getattr(opt_val, "value", opt_val)), str(opt_label))
@@ -492,6 +502,7 @@ class RepeatableCatalogSelect(forms.SelectMultiple):
             "widget": {
                 "name": name,
                 "base_id": base_id,
+                "disabled": is_disabled,
                 "described_by": attrs.get("aria-describedby", ""),
                 "item_label": self.item_label,
                 "add_label": self.add_label,
@@ -711,6 +722,7 @@ class BookForm(forms.Form):
         **kwargs,
     ):
         self.instance = instance
+        self.is_discontinued_edit = instance is not None and is_discontinued(instance)
         if instance is not None:
             initial = {
                 "ten_sach": instance.ten_sach,
@@ -722,6 +734,7 @@ class BookForm(forms.Form):
                 "nha_xuat_ban": instance.nha_xuat_ban_id,
                 "mo_ta": instance.mo_ta or "",
                 "book_token": book_token,
+                "form_status": instance.trang_thai_kinh_doanh,
             }
             initial.update(kwargs.get("initial") or {})
             kwargs["initial"] = initial
@@ -752,18 +765,37 @@ class BookForm(forms.Form):
                 widget=forms.HiddenInput(),
                 initial=book_token,
             )
+            self.fields["form_status"] = forms.CharField(
+                required=False,
+                widget=forms.HiddenInput(),
+                initial=instance.trang_thai_kinh_doanh,
+            )
             self.fields["nha_xuat_ban"].allowed_inactive_pks = {
                 instance.nha_xuat_ban_id
             }
             self.fields["tac_gia"].allowed_inactive_pks = set(existing_author_pks)
             self.fields["the_loai"].allowed_inactive_pks = set(existing_category_pks)
-            if is_discontinued(instance):
-                price_field = self.fields["gia_ban_hien_hanh"]
-                price_field.disabled = True
-                price_field.required = False
-                price_field.help_text = (
-                    "Không thể thay đổi giá bán của sách đã ngừng kinh doanh."
-                )
+            if self.is_discontinued_edit:
+                for field_name in DISCONTINUED_LOCKED_FIELDS:
+                    locked_field = self.fields[field_name]
+                    locked_field.disabled = True
+                    locked_field.required = False
+                    locked_field.help_text = ""
+
+    def full_clean(self) -> None:
+        if not self.is_discontinued_edit:
+            super().full_clean()
+            return
+        original_fields = self.fields
+        self.fields = {
+            name: field
+            for name, field in original_fields.items()
+            if name not in DISCONTINUED_LOCKED_FIELDS
+        }
+        try:
+            super().full_clean()
+        finally:
+            self.fields = original_fields
 
     def clean_isbn(self) -> str:
         normalized = normalize_isbn(self.cleaned_data["isbn"])

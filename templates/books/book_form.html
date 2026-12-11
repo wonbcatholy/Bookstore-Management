@@ -22,6 +22,13 @@
         {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
     {% elif form %}
         <section class="card book-detail-card" aria-label="{% if is_edit %}Biểu mẫu cập nhật sách{% else %}Biểu mẫu thêm sách{% endif %}">
+            {% if is_edit and book and book.is_discontinued %}
+                <div class="alert alert--info" role="status">
+                    <div class="alert__body">
+                        <p class="alert__text">Sách đã ngừng kinh doanh: chỉ được cập nhật mô tả.</p>
+                    </div>
+                </div>
+            {% endif %}
             <dl class="book-detail-list">
                 {% if is_edit and book %}
                     <div class="book-detail-list__item">

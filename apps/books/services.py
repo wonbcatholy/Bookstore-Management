@@ -36,6 +36,7 @@ DELETE_ROLES: frozenset[str] = frozenset({ADMIN})
 BOOK_CODE_PATTERN = re.compile(r"^S([0-9]{6})$")
 ISBN10_PATTERN = re.compile(r"^[0-9]{9}[0-9X]$")
 ISBN13_PATTERN = re.compile(r"^[0-9]{13}$")
+STRICT_INT_PATTERN = re.compile(r"^-?[0-9]+$")
 
 MAX_CODE_GENERATION_ATTEMPTS = 10
 MAX_BOOK_PRICE = 9_223_372_036_854_775_807
@@ -64,6 +65,10 @@ DELETE_STALE_MESSAGE = (
 BOOK_STALE_MESSAGE = (
     "Sách đã bị xóa hoặc được thay thế kể từ khi mở biểu mẫu. "
     "Vui lòng kiểm tra lại thông tin hiện tại."
+)
+BOOK_DISCONTINUED_EDIT_MESSAGE = (
+    "Sách đã chuyển sang ngừng kinh doanh, chỉ được cập nhật mô tả. "
+    "Vui lòng tải lại trang."
 )
 SAVE_ERROR_MESSAGE = "Thao tác không thành công. Vui lòng thử lại."
 DUPLICATE_ISBN_MESSAGE = "ISBN đã tồn tại trong hệ thống."
@@ -100,6 +105,10 @@ class BookDeleteBlockedError(BookServiceError):
 
 class BookStaleError(BookServiceError):
     """Raised when a submitted form token no longer matches the target book."""
+
+
+class BookDiscontinuedEditError(BookServiceError):
+    """Raised when a full edit attempts to alter locked fields of a discontinued book."""
 
 
 class BookDeleteStaleError(BookStaleError):
@@ -372,21 +381,88 @@ def create_book(
     raise IntegrityError("Không thể sinh mã sách duy nhất sau nhiều lần thử.")
 
 
+def _same_int_field(submitted: int | str | None, current: int) -> bool:
+    """Compare a submitted integer or numeric string against ``current`` without overflow."""
+    if isinstance(submitted, bool) or submitted is None:
+        return False
+    if isinstance(submitted, int):
+        return submitted == current
+    text = str(submitted).strip()
+    if not text or not STRICT_INT_PATTERN.fullmatch(text):
+        return False
+    is_negative = text.startswith("-")
+    digits = (text[1:] if is_negative else text).lstrip("0") or "0"
+    normalized = f"-{digits}" if is_negative and digits != "0" else digits
+    return normalized == str(current)
+
+
+def _same_catalog_pks(submitted: Collection | None, existing_pks: set[str]) -> bool:
+    """Return True when non-blank submitted catalog items match ``existing_pks`` without duplicates."""
+    if submitted is None:
+        return False
+    cleaned: list[str] = []
+    for item in submitted:
+        if item is None:
+            continue
+        pk_text = str(item.pk) if hasattr(item, "pk") else str(item).strip()
+        if pk_text:
+            cleaned.append(pk_text)
+    return len(cleaned) == len(existing_pks) and set(cleaned) == existing_pks
+
+
+def _has_locked_field_changes(
+    current_book: Sach,
+    *,
+    existing_author_pks: set[str],
+    existing_category_pks: set[str],
+    ten_sach: str | None,
+    isbn: str | None,
+    nam_xuat_ban: int | str | None,
+    gia_ban_hien_hanh: int | str | None,
+    nha_xuat_ban: NhaXuatBan | str | None,
+    authors: Collection[TacGia | str] | None,
+    categories: Collection[TheLoai | str] | None,
+) -> bool:
+    """Return True when any field locked on a discontinued book differs from storage."""
+    if ten_sach is None or ten_sach.strip() != current_book.ten_sach.strip():
+        return True
+    if isbn is None or normalize_isbn(isbn) != normalize_isbn(current_book.isbn):
+        return True
+    if not _same_int_field(nam_xuat_ban, current_book.nam_xuat_ban):
+        return True
+    if not _same_int_field(gia_ban_hien_hanh, current_book.gia_ban_hien_hanh):
+        return True
+    submitted_publisher_pk = (
+        str(nha_xuat_ban.pk)
+        if isinstance(nha_xuat_ban, NhaXuatBan)
+        else ("" if nha_xuat_ban is None else str(nha_xuat_ban).strip())
+    )
+    if submitted_publisher_pk != str(current_book.nha_xuat_ban_id):
+        return True
+    if not _same_catalog_pks(authors, existing_author_pks):
+        return True
+    if not _same_catalog_pks(categories, existing_category_pks):
+        return True
+    return False
+
+
 def update_book(
     book: Sach,
     *,
-    ten_sach: str,
-    isbn: str,
-    nam_xuat_ban: int,
-    gia_ban_hien_hanh: int | None,
+    ten_sach: str | None = None,
+    isbn: str | None = None,
+    nam_xuat_ban: int | str | None = None,
+    gia_ban_hien_hanh: int | str | None = None,
     mo_ta: str,
-    nha_xuat_ban: NhaXuatBan,
-    authors: Collection[TacGia],
-    categories: Collection[TheLoai],
+    nha_xuat_ban: NhaXuatBan | str | None = None,
+    authors: Collection[TacGia | str] | None = None,
+    categories: Collection[TheLoai | str] | None = None,
     expected_token: str,
+    description_only: bool = False,
+    require_discontinued: bool = False,
 ) -> Sach:
-    """Update book details and links atomically, locking price when discontinued."""
-    normalized_isbn = normalize_isbn(isbn)
+    """Update book details and links atomically, allowing only ``mo_ta`` when discontinued."""
+    normalized_isbn = ""
     try:
         with transaction.atomic():
             current_book = (
@@ -399,6 +475,11 @@ def update_book(
             ):
                 raise BookStaleError(BOOK_STALE_MESSAGE)
 
+            if description_only:
+                current_book.mo_ta = mo_ta
+                current_book.save(update_fields=["mo_ta"])
+                return current_book
+
             existing_author_pks = set(
                 SachTacGia.objects.filter(sach_id=current_book.pk).values_list(
                     "tac_gia_id", flat=True
@@ -409,6 +490,28 @@ def update_book(
                     "the_loai_id", flat=True
                 )
             )
+            if is_discontinued(current_book):
+                if _has_locked_field_changes(
+                    current_book,
+                    existing_author_pks=existing_author_pks,
+                    existing_category_pks=existing_category_pks,
+                    ten_sach=ten_sach,
+                    isbn=isbn,
+                    nam_xuat_ban=nam_xuat_ban,
+                    gia_ban_hien_hanh=gia_ban_hien_hanh,
+                    nha_xuat_ban=nha_xuat_ban,
+                    authors=authors,
+                    categories=categories,
+                ):
+                    raise BookDiscontinuedEditError(BOOK_DISCONTINUED_EDIT_MESSAGE)
+                current_book.mo_ta = mo_ta
+                current_book.save(update_fields=["mo_ta"])
+                return current_book
+
+            if require_discontinued:
+                raise BookStaleError(BOOK_STALE_MESSAGE)
+
+            normalized_isbn = normalize_isbn(isbn)
             _ensure_catalog_links_allowed(
                 nha_xuat_ban=nha_xuat_ban,
                 authors=authors,
@@ -430,7 +533,7 @@ def update_book(
                 "mo_ta",
                 "nha_xuat_ban",
             ]
-            if not is_discontinued(current_book) and gia_ban_hien_hanh is not None:
+            if gia_ban_hien_hanh is not None:
                 current_book.gia_ban_hien_hanh = gia_ban_hien_hanh
                 update_fields.append("gia_ban_hien_hanh")
 
@@ -439,7 +542,9 @@ def update_book(
             current_book.the_loai.set(categories)
             return current_book
     except IntegrityError as exc:
-        if is_isbn_duplicate(normalized_isbn, exclude_ma_sach=book.pk):
+        if normalized_isbn and is_isbn_duplicate(
+            normalized_isbn, exclude_ma_sach=book.pk
+        ):
             raise DuplicateISBNError(DUPLICATE_ISBN_MESSAGE) from exc
         raise
 
