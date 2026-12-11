@@ -11,7 +11,6 @@ from apps.books.models import Sach, TacGia, TheLoai, TrangThaiKinhDoanh
 ALLOWED_ROLES: frozenset[str] = frozenset({ADMIN, SALES, INVENTORY})
 DISCONTINUED_VISIBLE_ROLES: frozenset[str] = frozenset({ADMIN, INVENTORY})
 
-DEFAULT_LIST_LIMIT = 20
 # Stand-in for "most recently added" until Sach includes a creation timestamp.
 DEFAULT_BOOK_ORDERING: tuple[str, ...] = ("-ma_sach",)
 
@@ -235,34 +234,46 @@ def _sort_books_by_title(books: list[Sach], *, reverse: bool) -> list[Sach]:
     return ordered
 
 
+def get_unfiltered_books_queryset(
+    user_roles: set[str], sort_key: str = SORT_DEFAULT
+) -> QuerySet[Sach] | None:
+    """Return the scoped queryset ordered in SQL for ``sort_key``, or None for title sorts."""
+    resolved_sort = sort_key if sort_key in SORT_LABELS else SORT_DEFAULT
+    db_ordering = DB_SORT_ORDERINGS.get(resolved_sort)
+    if db_ordering is None:
+        return None
+    queryset = get_scoped_books_queryset(user_roles)
+    if db_ordering != DEFAULT_BOOK_ORDERING:
+        queryset = queryset.order_by(*db_ordering)
+    return queryset
+
+
 def query_books(
     user_roles: set[str],
     criteria: BookSearchCriteria,
-    *,
-    limit: int | None = DEFAULT_LIST_LIMIT,
 ) -> list[Sach]:
-    """Return visible books in the requested order, capped by ``limit`` when unfiltered."""
+    """Return all visible books matching ``criteria`` in the requested order."""
     if criteria.has_status and not can_view_discontinued(user_roles):
         criteria = replace(criteria, trang_thai=())
     sort_key = criteria.sap_xep if criteria.sap_xep in SORT_LABELS else SORT_DEFAULT
-    queryset = get_scoped_books_queryset(user_roles)
+    queryset = get_unfiltered_books_queryset(user_roles, sort_key)
+    db_sorted = queryset is not None
+    if queryset is None:
+        queryset = get_scoped_books_queryset(user_roles)
     if criteria.has_status:
         queryset = queryset.filter(trang_thai_kinh_doanh__in=criteria.trang_thai)
-    db_ordering = DB_SORT_ORDERINGS.get(sort_key)
-    if db_ordering is not None and db_ordering != DEFAULT_BOOK_ORDERING:
-        queryset = queryset.order_by(*db_ordering)
 
     if not criteria.has_conditions:
-        if db_ordering is not None:
-            return list(queryset) if limit is None else list(queryset[:limit])
-        books = _sort_books_by_title(
-            list(queryset), reverse=(sort_key == SORT_TITLE_DESC)
+        books = list(queryset)
+        return (
+            books
+            if db_sorted
+            else _sort_books_by_title(books, reverse=(sort_key == SORT_TITLE_DESC))
         )
-        return books if limit is None else books[:limit]
 
     needle = criteria.normalized_keyword
     books = [book for book in queryset if matches_book(book, criteria, needle)]
-    if db_ordering is None:
+    if not db_sorted:
         books = _sort_books_by_title(books, reverse=(sort_key == SORT_TITLE_DESC))
     return books
 

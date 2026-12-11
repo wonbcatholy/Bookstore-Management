@@ -14,7 +14,6 @@ from apps.books.forms import BookDiscontinueForm, BookForm, BookSearchForm
 from apps.books.models import NhaXuatBan, Sach, TacGia, TheLoai
 from apps.books.search import (
     COMBINE_AND,
-    DEFAULT_LIST_LIMIT,
     EMPTY_SCOPE_MESSAGE,
     LOAD_ERROR_MESSAGE,
     NO_RESULTS_MESSAGE,
@@ -28,8 +27,8 @@ from apps.books.search import (
     can_view_discontinued,
     get_books_base_queryset,
     get_category_choices,
-    get_scoped_books_queryset,
     get_sort_label,
+    get_unfiltered_books_queryset,
     is_discontinued,
     query_books,
 )
@@ -63,7 +62,8 @@ from apps.common.context_processors import get_request_user_roles
 
 SEARCH_PARAM_NAMES: tuple[str, ...] = tuple(BookSearchForm.base_fields.keys())
 MULTI_VALUE_SEARCH_PARAMS: frozenset[str] = frozenset({"the_loai", STATUS_PARAM_NAME})
-MANAGE_LIST_PAGE_SIZE = 20
+BOOK_LIST_PAGE_SIZE = 20
+MANAGE_LIST_PAGE_SIZE = BOOK_LIST_PAGE_SIZE
 
 
 def _get_search_param_names(*, allow_sort: bool, allow_status: bool) -> tuple[str, ...]:
@@ -120,20 +120,19 @@ def _build_back_url(
         param_names = _get_search_param_names(
             allow_sort=False, allow_status=allow_status
         )
-        preserved = QueryDict(
-            _build_return_query(params, param_names=param_names),
-            mutable=True,
-        )
-        page = params.get("page")
-        if page:
-            preserved["page"] = page
-        query_string = preserved.urlencode()
     else:
         base_url = reverse("books:search")
         param_names = _get_search_param_names(
             allow_sort=True, allow_status=allow_status
         )
-        query_string = _build_return_query(params, param_names=param_names)
+    preserved = QueryDict(
+        _build_return_query(params, param_names=param_names),
+        mutable=True,
+    )
+    page = params.get("page")
+    if page:
+        preserved["page"] = page
+    query_string = preserved.urlencode()
     return f"{base_url}?{query_string}" if query_string else base_url
 
 
@@ -158,6 +157,62 @@ def _paginate_books(items, raw_page, page_size: int):
             numeric_page = 1
         page_number = 1 if numeric_page < 1 else paginator.num_pages
     return paginator.page(page_number)
+
+
+def _empty_pagination_context() -> dict:
+    return {
+        "page_obj": None,
+        "prev_page_url": None,
+        "next_page_url": None,
+        "page_items": [],
+        "result_count": 0,
+    }
+
+
+def _build_pagination_state(
+    books, raw_page, *, base_url: str, return_query: str
+) -> tuple[object, list, dict]:
+    page_obj = _paginate_books(books, raw_page, BOOK_LIST_PAGE_SIZE)
+    page_books = list(page_obj.object_list)
+    prev_page_url = None
+    next_page_url = None
+    page_items: list[dict] = []
+
+    if page_obj.paginator.num_pages > 1:
+        if page_obj.has_previous():
+            prev_page_url = _build_page_url(
+                base_url, return_query, page_obj.previous_page_number()
+            )
+        if page_obj.has_next():
+            next_page_url = _build_page_url(
+                base_url, return_query, page_obj.next_page_number()
+            )
+        ellipsis = page_obj.paginator.ELLIPSIS
+        for entry in page_obj.paginator.get_elided_page_range(
+            page_obj.number, on_each_side=2, on_ends=1
+        ):
+            if entry == ellipsis:
+                page_items.append({"is_ellipsis": True, "label": str(ellipsis)})
+            else:
+                page_num = int(entry)
+                page_items.append(
+                    {
+                        "is_ellipsis": False,
+                        "number": page_num,
+                        "label": str(page_num),
+                        "url": _build_page_url(base_url, return_query, page_num),
+                        "is_current": page_num == page_obj.number,
+                    }
+                )
+
+    pagination_context = {
+        "page_obj": page_obj,
+        "prev_page_url": prev_page_url,
+        "next_page_url": next_page_url,
+        "page_items": page_items,
+        "result_count": page_obj.paginator.count,
+    }
+    return page_obj, page_books, pagination_context
 
 
 def _load_book_form_catalog() -> dict[str, list]:
@@ -237,8 +292,6 @@ def _execute_book_search(
     request,
     user_roles: set[str],
     *,
-    limit: int | None = DEFAULT_LIST_LIMIT,
-    defer_unfiltered_queryset: bool = False,
     allow_sort: bool = False,
 ):
     allow_status = can_view_discontinued(user_roles)
@@ -312,12 +365,16 @@ def _execute_book_search(
         is_search = criteria.has_conditions
         active_sort = criteria.sap_xep if allow_sort else SORT_DEFAULT
         try:
-            if defer_unfiltered_queryset and not criteria.has_conditions:
-                books = get_scoped_books_queryset(user_roles)
-            elif limit == DEFAULT_LIST_LIMIT:
-                books = query_books(user_roles, criteria)
-            else:
-                books = query_books(user_roles, criteria, limit=limit)
+            deferred_queryset = (
+                None
+                if criteria.has_conditions
+                else get_unfiltered_books_queryset(user_roles, active_sort)
+            )
+            books = (
+                deferred_queryset
+                if deferred_queryset is not None
+                else query_books(user_roles, criteria)
+            )
         except DatabaseError:
             load_error = LOAD_ERROR_MESSAGE
         else:
@@ -330,26 +387,45 @@ def _execute_book_search(
 @require_http_methods(["GET"])
 def book_search(request):
     user_roles = _require_book_access(request)
+    search_url = reverse("books:search")
     form, books, show_results, is_search, load_error, return_query, active_sort = (
         _execute_book_search(request, user_roles, allow_sort=True)
     )
 
     book_rows: list[dict] = []
-    for book in books:
-        detail_url = reverse("books:detail", kwargs={"ma_sach": book.ma_sach})
-        if return_query:
-            detail_url = f"{detail_url}?{return_query}"
-        book_rows.append(build_book_display(book, detail_url=detail_url))
+    pagination_context = _empty_pagination_context()
+
+    if show_results:
+        try:
+            page_obj, page_books, pagination_context = _build_pagination_state(
+                books,
+                request.GET.get("page"),
+                base_url=search_url,
+                return_query=return_query,
+            )
+        except DatabaseError:
+            load_error = LOAD_ERROR_MESSAGE
+            show_results = False
+        else:
+            detail_params = QueryDict(return_query, mutable=True)
+            if page_obj.number > 1:
+                detail_params["page"] = str(page_obj.number)
+            detail_query = detail_params.urlencode()
+
+            for book in page_books:
+                detail_url = reverse("books:detail", kwargs={"ma_sach": book.ma_sach})
+                if detail_query:
+                    detail_url = f"{detail_url}?{detail_query}"
+                book_rows.append(build_book_display(book, detail_url=detail_url))
 
     context = {
         "form": form,
         "book_rows": book_rows,
-        "result_count": len(book_rows),
+        **pagination_context,
         "show_results": show_results,
         "is_search": is_search,
         "has_custom_sort": active_sort != SORT_DEFAULT,
         "sort_label": get_sort_label(active_sort),
-        "default_limit": DEFAULT_LIST_LIMIT,
         "empty_message": NO_RESULTS_MESSAGE if is_search else EMPTY_SCOPE_MESSAGE,
         "load_error": load_error,
         "load_error_messages": _error_messages_list(load_error),
@@ -366,33 +442,23 @@ def book_manage_list(request):
     can_delete = can_delete_books(user_roles)
     manage_list_url = reverse("books:manage_list")
     form, books, show_results, is_search, load_error, return_query, _active_sort = (
-        _execute_book_search(
-            request,
-            user_roles,
-            limit=None,
-            defer_unfiltered_queryset=True,
-            allow_sort=False,
-        )
+        _execute_book_search(request, user_roles, allow_sort=False)
     )
 
     book_rows: list[dict] = []
-    page_obj = None
-    result_count = 0
-    prev_page_url = None
-    next_page_url = None
-    page_items: list[dict] = []
+    pagination_context = _empty_pagination_context()
 
     if show_results:
         try:
-            page_obj = _paginate_books(
-                books, request.GET.get("page"), MANAGE_LIST_PAGE_SIZE
+            page_obj, page_books, pagination_context = _build_pagination_state(
+                books,
+                request.GET.get("page"),
+                base_url=manage_list_url,
+                return_query=return_query,
             )
-            page_books = list(page_obj.object_list)
-            result_count = page_obj.paginator.count
         except DatabaseError:
             load_error = LOAD_ERROR_MESSAGE
             show_results = False
-            page_obj = None
         else:
             detail_params = QueryDict(return_query, mutable=True)
             detail_params["source"] = "manage"
@@ -421,43 +487,10 @@ def book_manage_list(request):
                 )
                 book_rows.append(row)
 
-            if page_obj.paginator.num_pages > 1:
-                if page_obj.has_previous():
-                    prev_page_url = _build_page_url(
-                        manage_list_url, return_query, page_obj.previous_page_number()
-                    )
-                if page_obj.has_next():
-                    next_page_url = _build_page_url(
-                        manage_list_url, return_query, page_obj.next_page_number()
-                    )
-                ellipsis = page_obj.paginator.ELLIPSIS
-                for entry in page_obj.paginator.get_elided_page_range(
-                    page_obj.number, on_each_side=2, on_ends=1
-                ):
-                    if entry == ellipsis:
-                        page_items.append({"is_ellipsis": True, "label": str(ellipsis)})
-                    else:
-                        page_num = int(entry)
-                        page_items.append(
-                            {
-                                "is_ellipsis": False,
-                                "number": page_num,
-                                "label": str(page_num),
-                                "url": _build_page_url(
-                                    manage_list_url, return_query, page_num
-                                ),
-                                "is_current": page_num == page_obj.number,
-                            }
-                        )
-
     context = {
         "form": form,
         "book_rows": book_rows,
-        "page_obj": page_obj,
-        "prev_page_url": prev_page_url,
-        "next_page_url": next_page_url,
-        "page_items": page_items,
-        "result_count": result_count,
+        **pagination_context,
         "show_results": show_results,
         "is_search": is_search,
         "can_delete": can_delete,
