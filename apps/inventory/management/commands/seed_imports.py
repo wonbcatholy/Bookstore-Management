@@ -6,7 +6,8 @@ Raises ``CommandError`` without modifying the database if any prerequisite is mi
 """
 
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone as dt_timezone
+import json
 import random
 
 from django.conf import settings
@@ -16,7 +17,9 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.books.models import Sach, TrangThaiKinhDoanh
-from apps.common.models import NhatKyThaoTac
+from apps.books.seed_catalog import SEED_BOOKS, compute_isbn13
+from apps.books.services import normalize_isbn
+from apps.common.models import NhatKyThaoTac, _serialize_audit_payload
 from apps.inventory.import_services import (
     AUDIT_ACTION_CANCEL,
     AUDIT_ACTION_CONFIRM,
@@ -28,13 +31,18 @@ from apps.inventory.import_services import (
     confirm_import_receipt,
     create_import_receipt,
 )
-from apps.inventory.models import PhieuNhap, TrangThaiPhieuNhap
+from apps.inventory.management.commands.seed_suppliers import NHA_CUNG_CAP_MAU
+from apps.inventory.models import NhaCungCap, PhieuNhap, TrangThaiPhieuNhap
 from apps.inventory.supplier_services import get_active_suppliers
 
 DEMO_NOTE_PREFIX = "[Dữ liệu mẫu]"
 DEMO_KEY_PREFIX = "#CN10-"
 RANDOM_SEED = 20261210
 REQUIRED_USERNAMES: tuple[str, str] = ("inventory_demo", "admin_demo")
+LEGACY_DEMO_BOOK_ISBNS: dict[str, str] = {
+    "S01": "9780306406157",
+    "S02": "9780132350884",
+}
 
 
 @dataclass(frozen=True)
@@ -87,8 +95,73 @@ def _compute_import_price(retail_price: int, rng: random.Random) -> int:
 def _build_local_timestamp(anchor_date, days_ago: int, hour: int, minute: int) -> datetime:
     naive = datetime.combine(anchor_date - timedelta(days=days_ago), time(hour, minute))
     if settings.USE_TZ:
-        return timezone.make_aware(naive, timezone.get_current_timezone())
+        aware = timezone.make_aware(naive, timezone.get_current_timezone())
+        return aware.astimezone(dt_timezone.utc)
     return naive
+
+
+def _get_demo_books() -> list[Sach]:
+    """Return only books seeded by ``seed_data``, matched by code and normalized ISBN."""
+    expected_isbn_by_code = dict(LEGACY_DEMO_BOOK_ISBNS)
+    for index in range(1, len(SEED_BOOKS) + 1):
+        expected_isbn_by_code[f"S{index:06d}"] = compute_isbn13(index)
+    candidates = Sach.objects.filter(ma_sach__in=expected_isbn_by_code).order_by(
+        "ma_sach"
+    )
+    return [
+        book
+        for book in candidates
+        if normalize_isbn(book.isbn) == expected_isbn_by_code[book.ma_sach]
+    ]
+
+
+def _get_active_demo_suppliers() -> list[NhaCungCap]:
+    """Return only active suppliers from ``seed_suppliers``, matched by code and tax code."""
+    expected_code_by_tax = {ma_so_thue: ma for ma, *_rest, ma_so_thue in NHA_CUNG_CAP_MAU}
+    candidates = get_active_suppliers().filter(ma_so_thue__in=expected_code_by_tax)
+    return [
+        supplier
+        for supplier in candidates
+        if expected_code_by_tax.get(supplier.ma_so_thue) == supplier.ma_nha_cung_cap
+    ]
+
+
+def _patch_snapshot_timestamps(
+    raw_payload: str | None,
+    updates: dict[str, str],
+) -> str | None:
+    if raw_payload is None:
+        return None
+    data = json.loads(raw_payload)
+    for key, value in updates.items():
+        if key in data:
+            data[key] = value
+    return _serialize_audit_payload(data)
+
+
+def _backdate_audit_entry(
+    receipt_code: str,
+    action: str,
+    *,
+    timestamp: datetime,
+    before_updates: dict[str, str] | None = None,
+    after_updates: dict[str, str] | None = None,
+) -> None:
+    entry = NhatKyThaoTac.objects.get(
+        loai_doi_tuong=AUDIT_OBJECT_IMPORT,
+        ma_doi_tuong=receipt_code,
+        hanh_dong=action,
+    )
+    update_kwargs = {"thoi_diem": timestamp}
+    if before_updates:
+        update_kwargs["du_lieu_truoc"] = _patch_snapshot_timestamps(
+            entry.du_lieu_truoc, before_updates
+        )
+    if after_updates:
+        update_kwargs["du_lieu_sau"] = _patch_snapshot_timestamps(
+            entry.du_lieu_sau, after_updates
+        )
+    NhatKyThaoTac.objects.filter(pk=entry.pk).update(**update_kwargs)
 
 
 def _select_lines(
@@ -148,17 +221,19 @@ class Command(BaseCommand):
                 "Vui lòng chạy 'python manage.py seed_demo_users' trước."
             )
 
-        books = list(Sach.objects.order_by("ma_sach"))
-        if not books:
+        min_required_books = max(spec.line_count for spec in DEMO_RECEIPT_SPECS)
+        books = _get_demo_books()
+        if len(books) < min_required_books:
             raise CommandError(
-                "Chưa có dữ liệu sách trong hệ thống. "
+                f"Chưa đủ dữ liệu sách mẫu từ seed_data (tìm thấy {len(books)}, "
+                f"cần ít nhất {min_required_books}). "
                 "Vui lòng chạy 'python manage.py seed_data' trước."
             )
 
-        active_suppliers = list(get_active_suppliers())
+        active_suppliers = _get_active_demo_suppliers()
         if not active_suppliers:
             raise CommandError(
-                "Chưa có nhà cung cấp đang hợp tác. "
+                "Chưa có nhà cung cấp mẫu đang hợp tác. "
                 "Vui lòng chạy 'python manage.py seed_suppliers' trước."
             )
 
@@ -195,8 +270,11 @@ class Command(BaseCommand):
                 lines=lines,
             )
 
+            created_iso = created_at.isoformat()
             update_fields = {"ngay_tao": created_at}
-            audit_times = [(AUDIT_ACTION_CREATE, created_at)]
+            audit_backdates: list[tuple[str, datetime, dict[str, str] | None, dict[str, str]]] = [
+                (AUDIT_ACTION_CREATE, created_at, None, {"ngay_tao": created_iso}),
+            ]
 
             if spec.status == TrangThaiPhieuNhap.DA_XAC_NHAN:
                 refreshed = PhieuNhap.objects.select_related("ma_nha_cung_cap").get(
@@ -209,8 +287,16 @@ class Command(BaseCommand):
                     expected_token=confirm_token,
                 )
                 confirmed_at = created_at + timedelta(minutes=spec.action_offset_minutes)
+                confirmed_iso = confirmed_at.isoformat()
                 update_fields["ngay_xac_nhan"] = confirmed_at
-                audit_times.append((AUDIT_ACTION_CONFIRM, confirmed_at))
+                audit_backdates.append(
+                    (
+                        AUDIT_ACTION_CONFIRM,
+                        confirmed_at,
+                        {"ngay_tao": created_iso},
+                        {"ngay_tao": created_iso, "ngay_xac_nhan": confirmed_iso},
+                    )
+                )
                 confirmed_count += 1
             elif spec.status == TrangThaiPhieuNhap.DA_HUY:
                 canceller = creators[(index + 1) % 2]
@@ -220,19 +306,29 @@ class Command(BaseCommand):
                     user=canceller,
                 )
                 cancelled_at = created_at + timedelta(minutes=spec.action_offset_minutes)
+                cancelled_iso = cancelled_at.isoformat()
                 update_fields["thoi_diem_huy"] = cancelled_at
-                audit_times.append((AUDIT_ACTION_CANCEL, cancelled_at))
+                audit_backdates.append(
+                    (
+                        AUDIT_ACTION_CANCEL,
+                        cancelled_at,
+                        {"ngay_tao": created_iso},
+                        {"ngay_tao": created_iso, "thoi_diem_huy": cancelled_iso},
+                    )
+                )
                 cancelled_count += 1
             else:
                 draft_count += 1
 
             PhieuNhap.objects.filter(pk=receipt.pk).update(**update_fields)
-            for action, timestamp in audit_times:
-                NhatKyThaoTac.objects.filter(
-                    loai_doi_tuong=AUDIT_OBJECT_IMPORT,
-                    ma_doi_tuong=receipt.pk,
-                    hanh_dong=action,
-                ).update(thoi_diem=timestamp)
+            for action, timestamp, before_updates, after_updates in audit_backdates:
+                _backdate_audit_entry(
+                    receipt.pk,
+                    action,
+                    timestamp=timestamp,
+                    before_updates=before_updates,
+                    after_updates=after_updates,
+                )
 
         total_created = confirmed_count + draft_count + cancelled_count
         self.stdout.write(
