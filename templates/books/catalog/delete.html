@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block title %}Xóa {{ spec.label_lower }} | Danh mục sách | Quản lý Nhà sách{% endblock %}
+
+{% block page_title %}Xóa {{ spec.label_lower }}{% endblock %}
+
+{% block page_subtitle %}
+    {% if item %}
+        <p class="page-head__subtitle">{{ spec.code_label }}: <code>{{ item.code }}</code></p>
+    {% endif %}
+{% endblock %}
+
+{% block page_actions %}
+    {% include "components/button.html" with label="Quay lại" href=cancel_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    {% if load_error %}
+        {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
+    {% elif item %}
+        <section class="card book-detail-card" aria-label="Xác nhận xóa {{ spec.label_lower }}">
+            {% if blocked_messages %}
+                {% include "components/messages.html" with messages=blocked_messages dismissible=False only %}
+            {% elif not is_blocked %}
+                <div class="alert alert--warning" role="alert">
+                    <div class="alert__body">
+                        <p class="alert__text">
+                            Hành động này sẽ xóa vĩnh viễn {{ spec.label_lower }} khỏi hệ thống và ghi lại bản chụp vào nhật ký thao tác.
+                            Bạn có chắc chắn muốn xóa {{ spec.label_lower }} này?
+                        </p>
+                    </div>
+                </div>
+            {% endif %}
+
+            <dl class="book-detail-list">
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">{{ spec.code_label }}</dt>
+                    <dd class="book-detail-list__value book-detail-list__value--mono">{{ item.code }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Trạng thái sử dụng</dt>
+                    <dd class="book-detail-list__value">
+                        <span class="badge {% if item.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
+                            {{ item.status_label }}
+                        </span>
+                    </dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">{{ spec.name_label }}</dt>
+                    <dd class="book-detail-list__value">{{ item.name }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Số sách liên kết</dt>
+                    <dd class="book-detail-list__value">{{ linked_book_count }}</dd>
+                </div>
+                <div class="book-detail-list__item book-detail-list__item--full">
+                    <dt class="book-detail-list__term">Mô tả</dt>
+                    <dd class="book-detail-list__value">
+                        {% if item.description %}
+                            {{ item.description|linebreaksbr }}
+                        {% else %}
+                            <span class="book-detail-list__empty">Chưa có mô tả.</span>
+                        {% endif %}
+                    </dd>
+                </div>
+            </dl>
+
+            <form method="post" class="ui-form">
+                {% csrf_token %}
+                <div class="ui-form__actions">
+                    {% include "components/button.html" with label="Xác nhận xóa" type="submit" variant="danger" disabled=is_blocked only %}
+                    {% include "components/button.html" with label="Hủy" href=cancel_url variant="secondary" only %}
+                </div>
+            </form>
+        </section>
+    {% endif %}
+{% endblock %}
