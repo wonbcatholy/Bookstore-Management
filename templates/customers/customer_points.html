@@ -46,7 +46,7 @@
                             <td role="cell" class="list-table__num {% if entry.so_diem_thay_doi > 0 %}points-positive{% else %}points-negative{% endif %}" data-label="Thay đổi">{% if entry.so_diem_thay_doi > 0 %}+{% endif %}{{ entry.so_diem_thay_doi }}</td>
                             <td role="cell" class="list-table__num" data-label="Điểm trước">{{ entry.diem_truoc }}</td>
                             <td role="cell" class="list-table__num" data-label="Điểm sau">{{ entry.diem_sau }}</td>
-                            <td role="cell" class="list-table__wrap list-table__stack" data-label="Nguồn">{{ entry.get_nguon_phat_sinh_display }}: {{ entry.ma_nguon_phat_sinh }}</td>
+                            <td role="cell" class="list-table__source list-table__stack" data-label="Nguồn">{{ entry.get_nguon_phat_sinh_display }}: <span class="list-table__code list-table__code--source">{{ entry.ma_nguon_phat_sinh }}</span></td>
                             <td role="cell" class="list-table__wrap" data-label="Người thực hiện">{{ entry.tai_khoan.get_username|default:"Hệ thống" }}</td>
                             <td role="cell" class="list-table__wrap list-table__stack" data-label="Lý do">{{ entry.ly_do|default:"—" }}</td>
                         </tr>

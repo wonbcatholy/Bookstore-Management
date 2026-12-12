@@ -70,7 +70,7 @@
                                 <td role="cell" class="list-table__nowrap" data-label="Thời điểm">{{ entry.thoi_diem|date:"d/m/Y H:i" }}</td>
                                 <td role="cell" class="list-table__wrap" data-label="Loại">{{ entry.get_loai_phat_sinh_display }}</td>
                                 <td role="cell" class="list-table__num {% if entry.so_diem_thay_doi > 0 %}points-positive{% else %}points-negative{% endif %}" data-label="Thay đổi">{% if entry.so_diem_thay_doi > 0 %}+{% endif %}{{ entry.so_diem_thay_doi }}</td>
-                                <td role="cell" class="list-table__wrap list-table__stack" data-label="Nguồn">{{ entry.get_nguon_phat_sinh_display }} {{ entry.ma_nguon_phat_sinh }}</td>
+                                <td role="cell" class="list-table__source list-table__stack" data-label="Nguồn">{{ entry.get_nguon_phat_sinh_display }} <span class="list-table__code list-table__code--source">{{ entry.ma_nguon_phat_sinh }}</span></td>
                             </tr>
                         {% endfor %}
                     </tbody>

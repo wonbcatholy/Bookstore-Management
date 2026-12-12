@@ -796,6 +796,18 @@ class UiKitAndComponentTests(TestCase):
             r"@media\s*\(min-width:\s*1024px\)\s*\{\s*\.table-action-group\s*\{\s*flex-wrap:\s*nowrap;",
         )
 
+        # Source transaction codes stay whole while allowing description wrapping and preventing 375px overflow.
+        source_code_rule = re.search(r"\.list-table__code--source\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(source_code_rule)
+        self.assertIn("display: inline-block;", source_code_rule.group(1))
+        self.assertIn("max-width: 100%;", source_code_rule.group(1))
+        self.assertIn("white-space: nowrap;", source_code_rule.group(1))
+        self.assertIn("overflow-x: auto;", source_code_rule.group(1))
+        source_cell_rule = re.search(r"\.list-table__source\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(source_cell_rule)
+        self.assertIn("overflow-wrap: break-word;", source_cell_rule.group(1))
+        self.assertIn(".list-table--cards tbody td.list-table__source {", mobile_css)
+
         # Warning badge variant exists and keeps accessible contrast.
         warning_badge_rule = re.search(r"\.badge--warning\s*\{([^}]*)\}", css)
         self.assertIsNotNone(warning_badge_rule)

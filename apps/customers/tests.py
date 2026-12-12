@@ -588,19 +588,46 @@ class LoyaltyViewTests(TestCase):
         self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng hoạt động</span>', loy_html)
         self.assertIn('data-label="Điểm hiện tại"', loy_html)
 
-        # Points history sits in card with summary and mobile labels.
+        # Points history sits in card with summary, mobile labels, and non-breaking source transaction codes.
+        hyphen_code = "HD-2026-000123"
+        very_long_code = "HD-2026-" + ("9" * 56)
+        services.cong_diem_ban_hang(
+            ma_khach_hang=self.b.pk,
+            ma_hoa_don=hyphen_code,
+            gia_tri_thanh_toan=100_000,
+            so_tien_moi_diem=10_000,
+        )
+        services.cong_diem_ban_hang(
+            ma_khach_hang=self.b.pk,
+            ma_hoa_don=very_long_code,
+            gia_tri_thanh_toan=100_000,
+            so_tien_moi_diem=10_000,
+        )
         pts_html = self.client.get(reverse("customers:points", args=[self.b.pk])).content.decode("utf-8")
         self.assertIn("list-results-card", pts_html)
         self.assertIn("list-table--cards", pts_html)
         self.assertIn('data-label="Thời điểm"', pts_html)
         self.assertIn('data-label="Thay đổi"', pts_html)
         self.assertIn('data-label="Điểm sau"', pts_html)
-        self.assertIn("Hiển thị <strong>1–1</strong> trong tổng số <strong>1</strong> lượt thay đổi điểm.", pts_html)
+        self.assertIn("Hiển thị <strong>1–3</strong> trong tổng số <strong>3</strong> lượt thay đổi điểm.", pts_html)
+        for code in (hyphen_code, very_long_code):
+            self.assertIn(
+                f'<td role="cell" class="list-table__source list-table__stack" data-label="Nguồn">'
+                f'Hóa đơn bán hàng: <span class="list-table__code list-table__code--source">{code}</span></td>',
+                pts_html,
+            )
 
-        # Customer detail uses dot status badge, card table for recent points, outlined delete button; delete confirm keeps solid red.
+        # Customer detail uses dot status badge, card table for recent points with intact source codes,
+        # outlined delete button; delete confirm keeps solid red.
         detail_html = self.client.get(reverse("customers:detail", args=[self.b.pk])).content.decode("utf-8")
         self.assertIn('<span class="badge badge--dot badge--success">Đang hoạt động</span>', detail_html)
         self.assertIn("list-table--cards", detail_html)
+        for code in (hyphen_code, very_long_code):
+            self.assertIn(
+                f'<td role="cell" class="list-table__source list-table__stack" data-label="Nguồn">'
+                f'Hóa đơn bán hàng <span class="list-table__code list-table__code--source">{code}</span></td>',
+                detail_html,
+            )
         self.assertIn("btn--danger-outline", detail_html)
         self.assertIsNone(solid_danger_re.search(detail_html))
 

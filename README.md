@@ -499,7 +499,8 @@ Một trang danh sách mới sử dụng cùng bộ lớp CSS dùng chung trong 
 3. **Bảng chuyển thẻ trên điện thoại (`.list-table.list-table--cards`)**:
    - Giữ thuộc tính ARIA (`role="table"`, `role="rowgroup"`, `role="row"`, `role="columnheader"`, `role="cell"`) để trình đọc màn hình đọc đúng cấu trúc bảng khi chuyển sang thẻ ở `<= 639.98px`.
    - Gộp tên và mã vào ô chính `.list-table__primary` (`.list-table__title` ở trên, `.list-table__meta` + `.list-table__code` màu chữ phụ bên dưới).
-   - Giữ số điện thoại, ngày, mã, tiền không xuống dòng bằng `.list-table__nowrap` / `.list-table__num`; cho phép tên dài, email, địa chỉ, lý do xuống dòng bằng `.list-table__wrap` (thêm `.list-table__stack` để xếp nhãn trên giá trị trên điện thoại).
+   - Giữ số điện thoại, ngày, mã, tiền không xuống dòng bằng `.list-table__nowrap` / `.list-table__num`; cho phép tên dài, email, địa chỉ, lý do xuống dòng bằng `.list-table__wrap`. Trên điện thoại, mọi ô có `data-label` hiển thị nhãn sát lề trái và giá trị ngắn sát lề phải trên cùng một dòng (gói giá trị nhiều phần tử trong `.list-table__value`), chỉ văn bản dài (địa chỉ, email, mô tả, lý do, sách khớp) dùng thêm `.list-table__stack` để xuống dưới nhãn căn trái; nhãn trạng thái không có `data-label` nằm sát lề trái.
+   - Với ô chứa mô tả kèm mã giao dịch nguồn (như `HD-2026-000123`), dùng `.list-table__source` trên `<td>` và `.list-table__code.list-table__code--source` quanh mã để chỉ phần mô tả xuống dòng mà mã dài không làm tràn ngang ở `375px`.
    - Gắn `data-label="..."` cho các ô có giá trị cần nhãn giải thích trên điện thoại (ngày, giờ, SĐT, điểm, tổng tiền, tồn kho...).
    - Trong bảng và trang chi tiết, nút mở thao tác xóa/hủy/khóa dùng `variant="danger-outline"` hoặc `secondary`; chỉ dùng `variant="danger"` (nền đỏ đặc) ở bước xác nhận cuối.
 

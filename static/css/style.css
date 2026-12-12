@@ -1196,6 +1196,22 @@ code {
     white-space: nowrap;
 }
 
+.list-table__code--source {
+    display: inline-block;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    line-height: 1.35;
+    vertical-align: text-bottom;
+    scrollbar-width: thin;
+}
+
+.list-table__source {
+    white-space: normal !important;
+    overflow-wrap: break-word;
+}
+
 .list-table__wrap {
     white-space: normal !important;
     overflow-wrap: anywhere;
@@ -2816,6 +2832,10 @@ a.pagination__item:hover {
 
     .list-table--cards tbody td a.list-table__link:focus-visible {
         outline-offset: -2px;
+    }
+
+    .list-table--cards tbody td.list-table__source {
+        overflow-wrap: break-word;
     }
 
     .list-table--cards tbody td[data-label].list-table__stack {
