@@ -42,13 +42,13 @@
                                     {% if not item.old_check_in and not item.old_check_out %}
                                         —
                                     {% else %}
-                                        {{ item.old_check_in|time:"H:i"|default:"—" }} – {{ item.old_check_out|time:"H:i"|default:"—" }}
+                                        {{ item.old_check_in|time:"H:i:s"|default:"—" }} – {{ item.old_check_out|time:"H:i:s"|default:"—" }}
                                     {% endif %}
                                     &rarr;
                                     {% if not item.new_check_in and not item.new_check_out %}
                                         —
                                     {% else %}
-                                        {{ item.new_check_in|time:"H:i"|default:"—" }} – {{ item.new_check_out|time:"H:i"|default:"—" }}
+                                        {{ item.new_check_in|time:"H:i:s"|default:"—" }} – {{ item.new_check_out|time:"H:i:s"|default:"—" }}
                                     {% endif %}
                                 </td>
                                 <td>{% if item.edited_by %}{{ item.edited_by.username }}{% else %}—{% endif %}</td>

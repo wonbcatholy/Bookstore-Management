@@ -3,7 +3,7 @@ from django import forms
 from .models import Employee
 
 DATE = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
-TIME = forms.TimeInput(attrs={"type": "time"}, format="%H:%M")
+TIME = forms.TimeInput(attrs={"type": "time", "step": "1"}, format="%H:%M:%S")
 
 
 class EmployeeForm(forms.Form):
