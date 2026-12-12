@@ -22,7 +22,13 @@ def employee_list(request):
         emps = emps.filter(Q(full_name__icontains=q) | Q(code__icontains=q) | Q(phone__icontains=q))
     if status in (Employee.WORKING, Employee.STOPPED):
         emps = emps.filter(status=status)
-    return render(request, "staff/employee_list.html", {"emps": emps, "q": q, "status": status})
+    return render(request, "staff/employee_list.html", {
+        "emps": emps,
+        "q": q,
+        "status": status,
+        "status_choices": Employee.STATUS_CHOICES,
+        "is_filtered": bool(q or status),
+    })
 
 
 @perm_required("CN04")
@@ -126,7 +132,13 @@ def attendance_manage(request):
         df, dt = form.cleaned_data["date_from"] or df, form.cleaned_data["date_to"] or dt
         emp = form.cleaned_data["employee"]
     records = services.attendance_queryset(employee=emp, date_from=df, date_to=dt)
-    return render(request, "staff/attendance_manage.html", {"records": records, "form": form})
+    return render(request, "staff/attendance_manage.html", {
+        "records": records,
+        "form": form,
+        "df": df,
+        "dt": dt,
+        "is_filtered": bool(request.GET.get("employee") or request.GET.get("date_from") or request.GET.get("date_to")),
+    })
 
 
 @perm_required("CN05_MANAGE")
@@ -145,4 +157,5 @@ def attendance_adjust(request):
             return redirect("staff:attendance_manage")
     history = AttendanceHistory.objects.select_related("attendance__employee", "edited_by")[:15]
     return render(request, "hr_form.html", {"form": form, "title": "Bổ sung / điều chỉnh chấm công",
-                                            "back": "staff:attendance_manage", "history": history})
+                                            "back": "staff:attendance_manage", "history": history,
+                                            "show_history": True})

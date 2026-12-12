@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% load static tz %}
+
+{% block title %}{{ title }} | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}{{ title }}{% endblock %}
+
+{% block page_actions %}
+    {% url back as back_url %}
+    {% include "components/button.html" with label="Quay lại" href=back_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    <section class="card customer-form-card" aria-label="{{ title }}">
+        {% url back as back_url %}
+        {% include "components/form.html" with form=form submit_label="Lưu" cancel_href=back_url cancel_label="Hủy" novalidate=True %}
+    </section>
+
+    {% if history or show_history %}
+        <section class="card" aria-labelledby="adjust-history-title">
+            <h2 id="adjust-history-title" class="section-title">Lịch sử điều chỉnh gần đây</h2>
+            <div class="table-responsive" tabindex="0">
+                <table class="data-table data-table--compact data-table--striped">
+                    <thead>
+                        <tr>
+                            <th scope="col">Nhân viên</th>
+                            <th scope="col">Ngày</th>
+                            <th scope="col">Giờ cũ &rarr; Giờ mới</th>
+                            <th scope="col">Người chỉnh sửa</th>
+                            <th scope="col">Thời điểm</th>
+                            <th scope="col">Lý do</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in history %}
+                            <tr>
+                                <td>{{ item.attendance.employee.code }} – {{ item.attendance.employee.full_name }}</td>
+                                <td>{{ item.attendance.work_date|date:"d/m/Y" }}</td>
+                                <td>
+                                    {% if not item.old_check_in and not item.old_check_out %}
+                                        —
+                                    {% else %}
+                                        {{ item.old_check_in|time:"H:i"|default:"—" }} – {{ item.old_check_out|time:"H:i"|default:"—" }}
+                                    {% endif %}
+                                    &rarr;
+                                    {% if not item.new_check_in and not item.new_check_out %}
+                                        —
+                                    {% else %}
+                                        {{ item.new_check_in|time:"H:i"|default:"—" }} – {{ item.new_check_out|time:"H:i"|default:"—" }}
+                                    {% endif %}
+                                </td>
+                                <td>{% if item.edited_by %}{{ item.edited_by.username }}{% else %}—{% endif %}</td>
+                                <td>{{ item.edited_at|localtime|date:"d/m/Y H:i" }}</td>
+                                <td class="staff-table__wrap">{{ item.reason }}</td>
+                            </tr>
+                        {% empty %}
+                            <tr>
+                                <td colspan="6" class="data-table__empty">Chưa có lịch sử điều chỉnh chấm công nào.</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    {% endif %}
+{% endblock %}
