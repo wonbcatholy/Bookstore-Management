@@ -701,10 +701,32 @@ class UiKitAndComponentTests(TestCase):
         self.assertIn("height: auto;", btn_lg_rule.group(1))
         self.assertIn("min-height: 46px;", btn_lg_rule.group(1))
 
-        # Data table cells use compact horizontal padding so wide tables (e.g. suppliers) fit at 1366px.
+        # Shared .data-table cells retain original padding; only suppliers table and book cards tighten horizontally.
         table_cell_rule = re.search(r"\.data-table th,\s*\.data-table td\s*\{([^}]*)\}", css)
         self.assertIsNotNone(table_cell_rule)
-        self.assertIn("padding: 0.65rem var(--space-3);", table_cell_rule.group(1))
+        self.assertIn("padding: 0.7rem var(--space-4);", table_cell_rule.group(1))
+        suppliers_rule = re.search(
+            r'section\[aria-label="Danh sách nhà cung cấp"\] \.data-table th,\s*'
+            r'section\[aria-label="Danh sách nhà cung cấp"\] \.data-table td\s*\{([^}]*)\}',
+            css,
+        )
+        self.assertIsNotNone(suppliers_rule)
+        self.assertIn("padding-left: var(--space-3);", suppliers_rule.group(1))
+        self.assertIn("padding-right: var(--space-3);", suppliers_rule.group(1))
+
+        # Book filter rows top-align inputs so inline field errors never lift controls out of alignment.
+        primary_row_rule = re.search(r"\.book-filter-primary\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(primary_row_rule)
+        self.assertIn("align-items: flex-start;", primary_row_rule.group(1))
+        primary_actions_rule = re.search(r"\.book-filter-primary__actions\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(primary_actions_rule)
+        self.assertIn(
+            "margin-top: calc(var(--filter-label-height) + var(--filter-label-gap));",
+            primary_actions_rule.group(1),
+        )
+        more_panel_rule = re.search(r"\.book-filters-more__panel\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(more_panel_rule)
+        self.assertIn("align-items: flex-start;", more_panel_rule.group(1))
 
         textarea_rule = re.search(r"\.form-control-wrap textarea\s*\{([^}]*)\}", css)
         self.assertIsNotNone(textarea_rule)
