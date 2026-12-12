@@ -1,5 +1,9 @@
 """Tests tồn kho (CN11): model, service cộng/trừ tồn, áp dụng phiếu nhập, trang tra cứu."""
 
+import html as html_lib
+import re
+from urllib.parse import parse_qs, urlparse
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db import IntegrityError, transaction
@@ -219,12 +223,37 @@ class StockListViewTests(InventoryDataMixin, TestCase):
                 nha_xuat_ban=self.nxb,
             )
 
-        res = self.client.get(reverse("inventory:stock"), {"q": "Sách Tồn Kho"})
+        stock_url = reverse("inventory:stock")
+        res = self.client.get(stock_url, {"q": "Sách Tồn Kho"})
         self.assertEqual(res.status_code, 200)
         self.assertContains(res, '<nav class="pagination"')
         self.assertContains(res, 'pagination__item--current" aria-current="page">1</span>')
         self.assertContains(res, ">Sau</a>")
-        self.assertContains(res, "page=2")
+
+        body = res.content.decode("utf-8")
+        next_match = re.search(
+            r'<a[^>]*class="[^"]*pagination__nav[^"]*"[^>]*href="([^"]+)"[^>]*>Sau</a>',
+            body,
+        )
+        self.assertIsNotNone(next_match)
+        next_href = html_lib.unescape(next_match.group(1))
+        next_params = parse_qs(urlparse(next_href).query)
+        self.assertEqual(next_params.get("page"), ["2"])
+        self.assertEqual(next_params.get("q"), ["Sách Tồn Kho"])
+
+        page2_match = re.search(
+            r'<a[^>]*class="pagination__item"[^>]*href="([^"]+)"[^>]*>2</a>',
+            body,
+        )
+        self.assertIsNotNone(page2_match)
+        page2_params = parse_qs(urlparse(html_lib.unescape(page2_match.group(1))).query)
+        self.assertEqual(page2_params.get("page"), ["2"])
+        self.assertEqual(page2_params.get("q"), ["Sách Tồn Kho"])
+
+        page2_res = self.client.get(f"{stock_url}{next_href}" if next_href.startswith("?") else next_href)
+        self.assertEqual(page2_res.status_code, 200)
+        self.assertContains(page2_res, 'pagination__item--current" aria-current="page">2</span>')
+        self.assertEqual(self._codes(page2_res), ["STKP021", "STKP022", "STKP023", "STKP024"])
 
     def test_stock_list_redesign_badges_primary_cell_filters_and_summary(self):
         self.client.force_login(self.users[ADMIN])
