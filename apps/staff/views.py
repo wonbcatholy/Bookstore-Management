@@ -1,6 +1,7 @@
 from django.contrib import messages
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from apps.accounts.permissions import perm_required
@@ -9,7 +10,7 @@ from apps.common.models import AuditLog
 
 from . import services
 from .forms import AdjustForm, AttendanceFilterForm, DateRangeForm, EmployeeForm, StopForm
-from .models import AttendanceHistory, Employee
+from .models import Attendance, AttendanceHistory, Employee
 
 
 # ============================================================ CN04: HỒ SƠ NHÂN VIÊN
@@ -22,7 +23,13 @@ def employee_list(request):
         emps = emps.filter(Q(full_name__icontains=q) | Q(code__icontains=q) | Q(phone__icontains=q))
     if status in (Employee.WORKING, Employee.STOPPED):
         emps = emps.filter(status=status)
-    return render(request, "staff/employee_list.html", {"emps": emps, "q": q, "status": status})
+    return render(request, "staff/employee_list.html", {
+        "emps": emps,
+        "q": q,
+        "status": status,
+        "status_choices": Employee.STATUS_CHOICES,
+        "is_filtered": bool(q or status),
+    })
 
 
 @perm_required("CN04")
@@ -126,12 +133,46 @@ def attendance_manage(request):
         df, dt = form.cleaned_data["date_from"] or df, form.cleaned_data["date_to"] or dt
         emp = form.cleaned_data["employee"]
     records = services.attendance_queryset(employee=emp, date_from=df, date_to=dt)
-    return render(request, "staff/attendance_manage.html", {"records": records, "form": form})
+    return render(request, "staff/attendance_manage.html", {
+        "records": records,
+        "form": form,
+        "df": df,
+        "dt": dt,
+        "is_filtered": bool(request.GET.get("employee") or request.GET.get("date_from") or request.GET.get("date_to")),
+    })
 
 
 @perm_required("CN05_MANAGE")
 def attendance_adjust(request):
-    initial = {k: request.GET.get(k) for k in ("employee", "work_date") if request.GET.get(k)}
+    initial = {}
+    raw_emp = request.GET.get("employee")
+    raw_date = request.GET.get("work_date")
+    emp_id = None
+    work_date = None
+    if raw_emp:
+        try:
+            emp_id = int(raw_emp)
+        except (TypeError, ValueError):
+            emp_id = None
+        else:
+            initial["employee"] = emp_id
+    if raw_date:
+        try:
+            work_date = parse_date(raw_date)
+        except (TypeError, ValueError):
+            work_date = None
+        if work_date is not None:
+            initial["work_date"] = work_date
+    if request.method == "GET" and emp_id is not None and work_date is not None:
+        try:
+            existing = Attendance.objects.filter(employee_id=emp_id, work_date=work_date).first()
+        except OverflowError:
+            existing = None
+        if existing:
+            if existing.check_in is not None:
+                initial["check_in"] = existing.check_in
+            if existing.check_out is not None:
+                initial["check_out"] = existing.check_out
     form = AdjustForm(request.POST or None, initial=initial)
     if request.method == "POST" and form.is_valid():
         d = form.cleaned_data
@@ -145,4 +186,5 @@ def attendance_adjust(request):
             return redirect("staff:attendance_manage")
     history = AttendanceHistory.objects.select_related("attendance__employee", "edited_by")[:15]
     return render(request, "hr_form.html", {"form": form, "title": "Bổ sung / điều chỉnh chấm công",
-                                            "back": "staff:attendance_manage", "history": history})
+                                            "back": "staff:attendance_manage", "history": history,
+                                            "show_history": True})

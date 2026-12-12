@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% load static tz %}
+
+{% block title %}{{ e.code }} - {{ e.full_name }} | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}{{ e.full_name }}{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Hồ sơ nhân viên {{ e.code }}</p>
+{% endblock %}
+
+{% block page_actions %}
+    {% url 'staff:employee_list' as list_url %}
+    {% url 'staff:employee_edit' e.pk as edit_url %}
+    {% include "components/button.html" with label="Danh sách" href=list_url variant="secondary" only %}
+    {% include "components/button.html" with label="Cập nhật" href=edit_url variant="primary" only %}
+{% endblock %}
+
+{% block content %}
+    <section class="card" aria-labelledby="employee-info-title">
+        <h2 id="employee-info-title" class="section-title">Thông tin nhân viên</h2>
+        <dl class="customer-detail">
+            <div class="customer-detail__row">
+                <dt>Mã nhân viên</dt>
+                <dd>{{ e.code }}</dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Họ tên</dt>
+                <dd>{{ e.full_name }}</dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Số điện thoại</dt>
+                <dd>{{ e.phone|default:"—" }}</dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>CCCD</dt>
+                <dd>{{ e.citizen_id|default:"—" }}</dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Email</dt>
+                <dd>{{ e.email|default:"—" }}</dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Địa chỉ</dt>
+                <dd>{{ e.address|default:"—" }}</dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Ngày vào làm</dt>
+                <dd>{{ e.hire_date|date:"d/m/Y" }}</dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Trạng thái</dt>
+                <dd>
+                    {% if e.status == "working" %}
+                        <span class="badge badge--success">{{ e.get_status_display }}</span>
+                    {% else %}
+                        <span class="badge badge--danger">{{ e.get_status_display }}</span>
+                    {% endif %}
+                </dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Tài khoản liên kết</dt>
+                <dd>
+                    {% if e.user %}
+                        {{ e.user.username }}
+                        {% if e.user.is_active %}
+                            <span class="badge badge--success">Đang hoạt động</span>
+                        {% else %}
+                            <span class="badge badge--danger">Đã khóa</span>
+                        {% endif %}
+                    {% else %}
+                        —
+                    {% endif %}
+                </dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Ngày tạo hồ sơ</dt>
+                <dd>{{ e.created_at|localtime|date:"d/m/Y H:i" }}</dd>
+            </div>
+            {% if e.status == "stopped" %}
+                <div class="customer-detail__row">
+                    <dt>Ngày nghỉ</dt>
+                    <dd>{% if e.stop_date %}{{ e.stop_date|date:"d/m/Y" }}{% else %}—{% endif %}</dd>
+                </div>
+                <div class="customer-detail__row">
+                    <dt>Lý do ngừng hoạt động</dt>
+                    <dd>{{ e.stop_reason|default:"—" }}</dd>
+                </div>
+            {% endif %}
+        </dl>
+    </section>
+
+    {% if e.status == "working" %}
+        <section class="card confirm-card" aria-labelledby="employee-stop-title">
+            <h2 id="employee-stop-title" class="section-title">Ngừng hoạt động nhân viên</h2>
+            <p class="confirm-card__text">
+                Khi ngừng hoạt động hồ sơ <strong>{{ e.code }} – {{ e.full_name }}</strong>, tài khoản liên kết (nếu có) cũng sẽ bị khóa tự động và không thể đăng nhập hệ thống.
+            </p>
+            {% url 'staff:employee_stop' e.pk as stop_url %}
+            {% include "components/form.html" with form=stop_form action=stop_url submit_label="Xác nhận ngừng hoạt động" submit_variant="danger" %}
+        </section>
+    {% endif %}
+
+    <section class="card" aria-labelledby="employee-logs-title">
+        <h2 id="employee-logs-title" class="section-title">Lịch sử thay đổi</h2>
+        <div class="table-responsive" tabindex="0">
+            <table class="data-table data-table--compact data-table--striped">
+                <thead>
+                    <tr>
+                        <th scope="col">Thời điểm</th>
+                        <th scope="col">Người thực hiện</th>
+                        <th scope="col">Thao tác</th>
+                        <th scope="col">Chi tiết</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for entry in logs %}
+                        <tr>
+                            <td>{{ entry.created_at|localtime|date:"d/m/Y H:i" }}</td>
+                            <td>{% if entry.actor %}{{ entry.actor.username }}{% else %}—{% endif %}</td>
+                            <td>
+                                {% if entry.action == "employee.create" %}
+                                    Tạo hồ sơ
+                                {% elif entry.action == "employee.update" %}
+                                    Cập nhật hồ sơ
+                                {% elif entry.action == "employee.stop" %}
+                                    Ngừng hoạt động
+                                {% else %}
+                                    {{ entry.action }}
+                                {% endif %}
+                            </td>
+                            <td class="staff-table__wrap">{{ entry.detail|default:"—" }}</td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="4" class="data-table__empty">Chưa có lịch sử thay đổi nào.</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endblock %}

@@ -11,17 +11,42 @@ from apps.common.exceptions import BusinessError
 from apps.staff.models import Employee
 from .forms import AccountCreateForm, AccountEditForm, ReasonForm
 from .permissions import perm_required
-from .roles import ALL_ROLES, ADMIN, get_user_roles
+from .roles import ALL_ROLES, ADMIN, INVENTORY, ROLE_LABELS, SALES, get_role_labels, get_user_roles
 from .services import lock_account
 
 User=get_user_model()
+
+ROLE_DESCRIPTIONS = {
+    ADMIN: 'Toàn quyền quản trị tài khoản, nhân sự, chấm công và vận hành cửa hàng.',
+    SALES: 'Thực hiện bán hàng, quản lý khách hàng và chấm công cá nhân.',
+    INVENTORY: 'Quản lý danh mục sách, nhập kho, nhà cung cấp và chấm công cá nhân.',
+}
+
+PERMISSION_LABELS = {
+    'CN01': ('Đăng nhập và đăng xuất', 'Truy cập hệ thống bằng tài khoản được cấp và kết thúc phiên làm việc.'),
+    'CN02': ('Quản lý tài khoản người dùng', 'Xem danh sách, tạo mới, cập nhật, khóa và mở khóa tài khoản.'),
+    'CN03': ('Vai trò và phân quyền', 'Xem danh sách vai trò và các quyền được gán cho từng vai trò.'),
+    'CN04': ('Quản lý hồ sơ nhân viên', 'Tra cứu, thêm mới, cập nhật và ngừng hoạt động hồ sơ nhân viên.'),
+    'CN05_SELF': ('Chấm công cá nhân', 'Ghi nhận giờ vào ca, ra ca và xem lịch sử chấm công của bản thân.'),
+    'CN05_MANAGE': ('Quản lý chấm công', 'Tra cứu, bổ sung và điều chỉnh dữ liệu chấm công của toàn bộ nhân viên.'),
+}
 
 @perm_required('CN02')
 def user_list(request):
     users=User.objects.prefetch_related('groups').select_related('employee').order_by('username')
     q=request.GET.get('q','').strip()
     if q: users=users.filter(username__icontains=q) | users.filter(email__icontains=q)
-    return render(request,'accounts/user_list.html',{'users':users,'q':q})
+    user_rows=[]
+    for u in users:
+        role_names={g.name for g in u.groups.all() if g.name in ALL_ROLES}
+        if u.is_superuser:
+            role_names.add(ADMIN)
+        try:
+            emp=u.employee
+        except Employee.DoesNotExist:
+            emp=None
+        user_rows.append({'user':u,'employee':emp,'role_labels':get_role_labels(role_names)})
+    return render(request,'accounts/user_list.html',{'users':users,'user_rows':user_rows,'q':q})
 
 @perm_required('CN02')
 def user_create(request):
@@ -40,7 +65,7 @@ def user_create(request):
 @perm_required('CN02')
 def user_edit(request,pk):
     user=get_object_or_404(User,pk=pk)
-    current_roles=sorted(get_user_roles(user)) or [ALL_ROLES[0]]
+    current_roles=sorted(get_user_roles(user))
     form=AccountEditForm(request.POST or None,user=user,initial={'email':user.email,'roles':current_roles})
     if request.method=='POST' and form.is_valid():
         selected_roles=set(form.cleaned_data['roles'])
@@ -51,7 +76,7 @@ def user_edit(request,pk):
             active_admins=User.objects.filter(is_active=True, groups__name=ADMIN).exclude(pk=user.pk).distinct().count()
             active_admins += User.objects.filter(is_active=True, is_superuser=True).exclude(pk=user.pk).count()
             if active_admins == 0:
-                form.add_error('roles','Không thể gỡ vai trò Admin của Admin hoạt động cuối cùng.')
+                form.add_error('roles','Không thể gỡ vai trò Quản trị viên của Quản trị viên hoạt động cuối cùng.')
                 return render(request,'accounts/form.html',{'form':form,'title':f'Cập nhật {user.username}'})
         if request.user.pk == user.pk and selected_roles != get_user_roles(user):
             form.add_error('roles','Bạn không thể tự thay đổi vai trò của chính mình.')
@@ -79,7 +104,7 @@ def user_lock(request,pk):
 def user_unlock(request,pk):
     user=get_object_or_404(User,pk=pk)
     if user.is_active: messages.warning(request,'Tài khoản đang hoạt động.')
-    elif not Employee.objects.filter(user=user,status=Employee.WORKING).exists(): messages.error(request,'Nhân viên đã ngừng làm việc, không thể mở khóa.')
+    elif Employee.objects.filter(user=user).exclude(status=Employee.WORKING).exists(): messages.error(request,'Nhân viên đã ngừng làm việc, không thể mở khóa.')
     else:
         user.is_active=True; user.save(update_fields=['is_active']); log(request.user,'account.unlock',f'user:{user.pk}','Mở khóa tài khoản')
         messages.success(request,'Đã mở khóa tài khoản.')
@@ -88,10 +113,39 @@ def user_unlock(request,pk):
 @perm_required('CN03')
 def role_list(request):
     groups=Group.objects.filter(name__in=ALL_ROLES).order_by('name').prefetch_related('user_set')
-    return render(request,'accounts/role_list.html',{'groups':groups})
+    groups_by_name={g.name:g for g in groups}
+    superuser_ids=set(User.objects.filter(is_superuser=True).values_list('pk',flat=True))
+    role_rows=[]
+    for r in ALL_ROLES:
+        if r not in groups_by_name:
+            continue
+        group_user_ids={u.pk for u in groups_by_name[r].user_set.all()}
+        if r == ADMIN:
+            group_user_ids |= superuser_ids
+        role_rows.append({
+            'group':groups_by_name[r],
+            'name':r,
+            'label':ROLE_LABELS.get(r,r),
+            'description':ROLE_DESCRIPTIONS.get(r,''),
+            'user_count':len(group_user_ids),
+        })
+    return render(request,'accounts/role_list.html',{'groups':groups,'role_rows':role_rows})
 
 @perm_required('CN03')
 def role_permissions(request,role_name):
     if role_name not in ALL_ROLES: raise PermissionDenied
     from .permissions import ROLE_PERMISSIONS
-    return render(request,'accounts/role_permissions.html',{'role':role_name,'permissions':sorted(ROLE_PERMISSIONS.get(role_name,set()))})
+    codes=sorted(ROLE_PERMISSIONS.get(role_name,set()))
+    permission_items=[
+        {
+            'title':PERMISSION_LABELS[c][0] if c in PERMISSION_LABELS else f'Quyền khác ({c})',
+            'description':PERMISSION_LABELS[c][1] if c in PERMISSION_LABELS else 'Quyền được cấu hình bổ sung cho vai trò này.',
+        }
+        for c in codes
+    ]
+    return render(request,'accounts/role_permissions.html',{
+        'role':role_name,
+        'role_label':ROLE_LABELS.get(role_name,role_name),
+        'permissions':codes,
+        'permission_items':permission_items,
+    })
