@@ -88,3 +88,407 @@ class AttendanceTests(TestCase):
         history = AttendanceHistory.objects.filter(attendance=attendance).first()
         self.assertEqual((history.old_check_in, history.new_check_in), (time(8), time(8, 30)))
         self.assertEqual(AttendanceHistory.objects.filter(attendance=attendance).count(), 2)
+
+
+class StaffViewsTests(TestCase):
+    def setUp(self):
+        from apps.accounts.roles import INVENTORY
+
+        self.admin_emp = emp(1, full_name="Nguyễn Quản Trị", hire_date=date(2024, 5, 15))
+        self.admin = account(self.admin_emp, "staff_admin", ADMIN)
+
+        self.sales_emp = emp(2, full_name="Trần Bán Hàng", hire_date=date(2025, 1, 5))
+        self.sales_user = account(self.sales_emp, "staff_sales", SALES)
+
+        self.inv_emp = emp(3, full_name="Lê Thủ Kho", hire_date=date(2025, 2, 20))
+        self.inv_user = account(self.inv_emp, "staff_inv", INVENTORY)
+
+        self.no_role_user = User.objects.create_user("staff_norole", "nr@example.test", PW)
+        self.unlinked_sales = User.objects.create_user("demo_sales", "ds@example.test", PW)
+        self.unlinked_sales.groups.add(Group.objects.get(name=SALES))
+
+    def test_anonymous_redirected_and_forbidden_roles_receive_403(self):
+        from django.urls import reverse
+
+        admin_only_gets = [
+            reverse("staff:employee_list"),
+            reverse("staff:employee_create"),
+            reverse("staff:employee_detail", kwargs={"pk": self.sales_emp.pk}),
+            reverse("staff:employee_edit", kwargs={"pk": self.sales_emp.pk}),
+            reverse("staff:attendance_manage"),
+            reverse("staff:attendance_adjust"),
+        ]
+        all_gets = admin_only_gets + [reverse("staff:attendance_me")]
+
+        login_url = reverse("login")
+        for url in all_gets:
+            with self.subTest(anon_url=url):
+                res = self.client.get(url)
+                self.assertRedirects(res, f"{login_url}?next={url}", fetch_redirect_response=False)
+
+        for forbidden_user in (self.sales_user, self.inv_user, self.no_role_user):
+            self.client.force_login(forbidden_user)
+            for url in admin_only_gets:
+                with self.subTest(user=forbidden_user.username, url=url):
+                    res = self.client.get(url)
+                    self.assertEqual(res.status_code, 403)
+            res_stop = self.client.post(
+                reverse("staff:employee_stop", kwargs={"pk": self.sales_emp.pk}),
+                {"reason": "test", "stop_date": "2025-06-01"},
+            )
+            self.assertEqual(res_stop.status_code, 403)
+
+        # User with no role gets 403 on attendance_me / check_in / check_out
+        self.client.force_login(self.no_role_user)
+        self.assertEqual(self.client.get(reverse("staff:attendance_me")).status_code, 403)
+        self.assertEqual(self.client.post(reverse("staff:check_in")).status_code, 403)
+        self.assertEqual(self.client.post(reverse("staff:check_out")).status_code, 403)
+
+    def test_employee_list_renders_search_filter_and_empty_states(self):
+        from django.urls import reverse
+
+        stopped_emp = emp(4, full_name="Phạm Đã Nghỉ", hire_date=date(2024, 3, 1))
+        services.stop_employee(self.admin, stopped_emp, "Chuyển nơi ở", date(2025, 3, 1))
+
+        self.client.force_login(self.admin)
+        url = reverse("staff:employee_list")
+
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, 200)
+        self.assertTemplateUsed(res, "staff/employee_list.html")
+        self.assertContains(res, "<title>Nhân viên | Quản lý Nhà sách</title>", html=True)
+        self.assertContains(res, "Thêm nhân viên")
+        self.assertContains(res, reverse("staff:employee_create"))
+        self.assertContains(res, self.sales_emp.code)
+        self.assertContains(res, "Trần Bán Hàng")
+        self.assertContains(res, "05/01/2025")
+        self.assertContains(res, "staff_sales")
+        self.assertContains(res, reverse("staff:employee_detail", kwargs={"pk": self.sales_emp.pk}))
+        self.assertNotContains(res, "Xóa bộ lọc")
+        self.assertNotContains(res, "CN-04")
+        self.assertNotContains(res, "CN04")
+        self.assertNotContains(res, "sr-only")
+
+        # Filter by q and status keeps values and shows clear link
+        res_filtered = self.client.get(url, {"q": "Nghỉ", "status": Employee.STOPPED})
+        self.assertEqual(res_filtered.status_code, 200)
+        self.assertContains(res_filtered, 'value="Nghỉ"')
+        self.assertContains(res_filtered, f'value="{Employee.STOPPED}" selected')
+        self.assertContains(res_filtered, "Xóa bộ lọc")
+        self.assertContains(res_filtered, stopped_emp.code)
+        self.assertNotContains(res_filtered, self.sales_emp.code)
+
+        # Empty filtered state
+        res_empty_filter = self.client.get(url, {"q": "KhongTonTaiXYZ"})
+        self.assertEqual(res_empty_filter.status_code, 200)
+        self.assertContains(res_empty_filter, "Không tìm thấy nhân viên phù hợp")
+
+        # Empty table state with zero employees
+        superuser = User.objects.create_superuser("super_empty", "se@example.test", PW)
+        Attendance.objects.all().delete()
+        Employee.objects.all().delete()
+        self.client.force_login(superuser)
+        res_empty = self.client.get(url)
+        self.assertEqual(res_empty.status_code, 200)
+        self.assertContains(res_empty, "Chưa có hồ sơ nhân viên nào.")
+
+    def test_employee_detail_working_stopped_empty_fields_and_null_actor_logs(self):
+        from django.urls import reverse
+        from apps.common.models import AuditLog
+
+        self.client.force_login(self.admin)
+
+        # WORKING employee with empty optional fields and null-actor AuditLog (created by emp() helper with actor=None)
+        working_url = reverse("staff:employee_detail", kwargs={"pk": self.sales_emp.pk})
+        res = self.client.get(working_url)
+        self.assertEqual(res.status_code, 200)
+        self.assertTemplateUsed(res, "staff/employee_detail.html")
+        self.assertContains(res, self.sales_emp.code)
+        self.assertContains(res, self.sales_emp.full_name)
+        self.assertContains(res, "05/01/2025")
+        self.assertContains(res, "staff_sales")
+        self.assertContains(res, "—")
+        self.assertContains(res, reverse("staff:employee_edit", kwargs={"pk": self.sales_emp.pk}))
+        # Stop section is present and mentions locking linked account
+        stop_url = reverse("staff:employee_stop", kwargs={"pk": self.sales_emp.pk})
+        self.assertContains(res, f'action="{stop_url}"')
+        self.assertContains(res, "tài khoản liên kết")
+        self.assertContains(res, "khóa")
+        self.assertContains(res, "csrfmiddlewaretoken")
+        # Null actor log renders cleanly
+        self.assertContains(res, "Tạo hồ sơ")
+
+        # STOPPED employee shows stop_reason + stop_date and NO stop form
+        services.stop_employee(self.admin, self.sales_emp, "Nghỉ việc cá nhân", date(2025, 6, 15))
+        res_stopped = self.client.get(working_url)
+        self.assertEqual(res_stopped.status_code, 200)
+        self.assertContains(res_stopped, "Nghỉ việc cá nhân")
+        self.assertContains(res_stopped, "15/06/2025")
+        self.assertContains(res_stopped, "Đã ngừng hoạt động")
+        self.assertContains(res_stopped, "staff_admin")
+        self.assertNotContains(res_stopped, f'action="{stop_url}"')
+
+        # Empty logs state
+        AuditLog.objects.filter(target=f"employee:{self.sales_emp.pk}").delete()
+        res_no_logs = self.client.get(working_url)
+        self.assertEqual(res_no_logs.status_code, 200)
+        self.assertContains(res_no_logs, "Chưa có lịch sử thay đổi nào.")
+
+    def test_employee_create_and_edit_hr_form_errors_and_date_preservation(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin)
+
+        # GET create: no duplicate stars, cancel links to employee_list, no adjustment history section
+        create_url = reverse("staff:employee_create")
+        res_create = self.client.get(create_url)
+        self.assertEqual(res_create.status_code, 200)
+        self.assertTemplateUsed(res_create, "hr_form.html")
+        self.assertContains(res_create, "<title>Thêm nhân viên | Quản lý Nhà sách</title>", html=True)
+        self.assertContains(res_create, f'href="{reverse("staff:employee_list")}"')
+        self.assertNotContains(res_create, "Họ tên *")
+        self.assertNotContains(res_create, "Ngày vào làm *")
+        self.assertNotContains(res_create, "Lịch sử điều chỉnh gần đây")
+
+        # Failed submit on create (BusinessError non-field error) keeps date input value
+        res_create_fail = self.client.post(
+            create_url,
+            {
+                "full_name": "Nguyễn Thử Nghiệm",
+                "phone": "12345",  # invalid phone triggers BusinessError
+                "hire_date": "2025-04-12",
+            },
+        )
+        self.assertEqual(res_create_fail.status_code, 200)
+        self.assertContains(res_create_fail, "alert--error")
+        self.assertContains(res_create_fail, "SĐT phải gồm 10 chữ số")
+        self.assertContains(res_create_fail, 'value="2025-04-12"')
+
+        # GET edit keeps ISO hire_date value for <input type="date">
+        edit_url = reverse("staff:employee_edit", kwargs={"pk": self.sales_emp.pk})
+        res_edit = self.client.get(edit_url)
+        self.assertEqual(res_edit.status_code, 200)
+        self.assertTemplateUsed(res_edit, "hr_form.html")
+        self.assertContains(res_edit, 'value="2025-01-05"')
+        self.assertContains(res_edit, f'href="{reverse("staff:employee_list")}"')
+
+        # Failed POST on edit preserves updated date value and shows error
+        res_edit_fail = self.client.post(
+            edit_url,
+            {
+                "full_name": "Trần Bán Hàng",
+                "phone": self.admin_emp.phone,  # duplicate phone triggers BusinessError
+                "hire_date": "2025-03-19",
+            },
+        )
+        self.assertEqual(res_edit_fail.status_code, 200)
+        self.assertContains(res_edit_fail, "SĐT đã thuộc về nhân viên khác.")
+        self.assertContains(res_edit_fail, 'value="2025-03-19"')
+
+    def test_attendance_me_emp_none_working_button_states_stopped_and_filter(self):
+        from django.urls import reverse
+
+        me_url = reverse("staff:attendance_me")
+        check_in_url = reverse("staff:check_in")
+        check_out_url = reverse("staff:check_out")
+
+        # 1. emp is None (demo account not linked to employee)
+        self.client.force_login(self.unlinked_sales)
+        res_none = self.client.get(me_url)
+        self.assertEqual(res_none.status_code, 200)
+        self.assertTemplateUsed(res_none, "staff/attendance_me.html")
+        self.assertContains(res_none, "chưa được liên kết với hồ sơ nhân viên")
+        self.assertNotContains(res_none, f'action="{check_in_url}"')
+        self.assertNotContains(res_none, f'action="{check_out_url}"')
+
+        # 2. Inventory staff can also view attendance_me
+        self.client.force_login(self.inv_user)
+        res_inv = self.client.get(me_url)
+        self.assertEqual(res_inv.status_code, 200)
+        self.assertContains(res_inv, self.inv_emp.code)
+
+        # 3. WORKING, not checked in yet: only "Vào ca" button, empty records, active period shown
+        self.client.force_login(self.sales_user)
+        res_before = self.client.get(me_url)
+        self.assertEqual(res_before.status_code, 200)
+        self.assertContains(res_before, f'action="{check_in_url}"')
+        self.assertContains(res_before, "Vào ca")
+        self.assertNotContains(res_before, f'action="{check_out_url}"')
+        self.assertContains(res_before, "csrfmiddlewaretoken")
+        df, dt = services.default_range()
+        self.assertContains(res_before, df.strftime("%d/%m/%Y"))
+        self.assertContains(res_before, dt.strftime("%d/%m/%Y"))
+        self.assertContains(res_before, "Không có dữ liệu chấm công")
+
+        # 4. WORKING, checked in but not out: only "Ra ca" button
+        services.check_in(self.sales_user)
+        res_in = self.client.get(me_url)
+        self.assertEqual(res_in.status_code, 200)
+        self.assertNotContains(res_in, f'action="{check_in_url}"')
+        self.assertContains(res_in, f'action="{check_out_url}"')
+        self.assertContains(res_in, "Ra ca")
+
+        # 5. WORKING, checked in and out: neither button
+        services.check_out(self.sales_user)
+        res_done = self.client.get(me_url)
+        self.assertEqual(res_done.status_code, 200)
+        self.assertNotContains(res_done, f'action="{check_in_url}"')
+        self.assertNotContains(res_done, f'action="{check_out_url}"')
+        self.assertContains(res_done, "Đủ ca")
+
+        # 6. Date filter updates active period and keeps values
+        Attendance.objects.create(
+            employee=self.sales_emp,
+            work_date=date(2025, 2, 10),
+            check_in=time(8, 0),
+            check_out=time(17, 0),
+        )
+        res_filter = self.client.get(me_url, {"date_from": "2025-02-01", "date_to": "2025-02-28"})
+        self.assertEqual(res_filter.status_code, 200)
+        self.assertContains(res_filter, "01/02/2025")
+        self.assertContains(res_filter, "28/02/2025")
+        self.assertContains(res_filter, "10/02/2025")
+        self.assertContains(res_filter, "Xóa bộ lọc")
+
+        # 7. STOPPED employee (with active user account) sees neither button
+        self.inv_emp.status = Employee.STOPPED
+        self.inv_emp.save(update_fields=["status"])
+        self.client.force_login(self.inv_user)
+        res_stopped = self.client.get(me_url)
+        self.assertEqual(res_stopped.status_code, 200)
+        self.assertNotContains(res_stopped, f'action="{check_in_url}"')
+        self.assertNotContains(res_stopped, f'action="{check_out_url}"')
+        self.assertContains(res_stopped, "Đã ngừng hoạt động")
+
+    def test_attendance_manage_iso_prefill_link_filter_and_empty_state(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin)
+        manage_url = reverse("staff:attendance_manage")
+        adjust_url = reverse("staff:attendance_adjust")
+
+        # Empty state
+        res_empty = self.client.get(manage_url)
+        self.assertEqual(res_empty.status_code, 200)
+        self.assertTemplateUsed(res_empty, "staff/attendance_manage.html")
+        self.assertContains(res_empty, adjust_url)
+        self.assertContains(res_empty, "Không có dữ liệu chấm công phù hợp.")
+        self.assertNotContains(res_empty, "sr-only")
+
+        # Record shows ISO prefill link (?employee=<id>&work_date=YYYY-MM-DD), not dd/mm/yyyy
+        work_day = date(2025, 3, 5)
+        Attendance.objects.create(
+            employee=self.sales_emp,
+            work_date=work_day,
+            check_in=time(8, 15),
+            check_out=time(17, 30),
+        )
+        res = self.client.get(
+            manage_url,
+            {
+                "employee": str(self.sales_emp.pk),
+                "date_from": "2025-03-01",
+                "date_to": "2025-03-31",
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "05/03/2025")
+        self.assertContains(
+            res,
+            f'href="{adjust_url}?employee={self.sales_emp.pk}&amp;work_date=2025-03-05"',
+        )
+        self.assertNotContains(res, "work_date=05/03/2025")
+        self.assertContains(res, "Xóa bộ lọc")
+
+    def test_attendance_adjust_prefill_failed_submit_and_history_with_null_editor(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin)
+        adjust_url = reverse("staff:attendance_adjust")
+
+        # GET with ISO prefill query params + empty history state
+        res_get = self.client.get(
+            adjust_url,
+            {"employee": str(self.sales_emp.pk), "work_date": "2025-03-05"},
+        )
+        self.assertEqual(res_get.status_code, 200)
+        self.assertTemplateUsed(res_get, "hr_form.html")
+        self.assertContains(res_get, 'value="2025-03-05"')
+        self.assertContains(res_get, f'value="{self.sales_emp.pk}" selected')
+        self.assertContains(res_get, f'href="{reverse("staff:attendance_manage")}"')
+        self.assertContains(res_get, "Chưa có lịch sử điều chỉnh chấm công nào.")
+        self.assertNotContains(res_get, "Lý do *")
+
+        # Failed submit keeps date and time inputs and shows non-field error
+        res_fail = self.client.post(
+            adjust_url,
+            {
+                "employee": str(self.sales_emp.pk),
+                "work_date": "2025-03-05",
+                "check_in": "17:00",
+                "check_out": "08:00",
+                "reason": "Nhập nhầm giờ",
+            },
+        )
+        self.assertEqual(res_fail.status_code, 200)
+        self.assertContains(res_fail, "alert--error")
+        self.assertContains(res_fail, "Giờ vào phải nhỏ hơn giờ ra.")
+        self.assertContains(res_fail, 'value="2025-03-05"')
+        self.assertContains(res_fail, 'value="17:00"')
+        self.assertContains(res_fail, 'value="08:00"')
+
+        # History entries including null old times and null edited_by
+        services.adjust_attendance(
+            None, self.sales_emp, date(2025, 3, 5), time(8, 0), time(17, 0), "Bổ sung hệ thống"
+        )
+        services.adjust_attendance(
+            self.admin, self.sales_emp, date(2025, 3, 5), time(8, 30), time(17, 15), "Sửa giờ thực tế"
+        )
+        res_hist = self.client.get(adjust_url)
+        self.assertEqual(res_hist.status_code, 200)
+        self.assertContains(res_hist, f"{self.sales_emp.code} – {self.sales_emp.full_name}")
+        self.assertContains(res_hist, "05/03/2025")
+        self.assertContains(res_hist, "08:00")
+        self.assertContains(res_hist, "08:30")
+        self.assertContains(res_hist, "17:15")
+        self.assertContains(res_hist, "Bổ sung hệ thống")
+        self.assertContains(res_hist, "Sửa giờ thực tế")
+        self.assertContains(res_hist, "staff_admin")
+        self.assertContains(res_hist, "—")
+
+    def test_post_flows_stop_employee_and_check_in_out_and_xss_escaping(self):
+        from django.urls import reverse
+
+        # Check-in then check-out POST flow updates buttons on attendance_me
+        self.client.force_login(self.sales_user)
+        me_url = reverse("staff:attendance_me")
+        res_in = self.client.post(reverse("staff:check_in"), follow=True)
+        self.assertRedirects(res_in, me_url)
+        self.assertContains(res_in, "Đã vào ca lúc")
+        self.assertContains(res_in, f'action="{reverse("staff:check_out")}"')
+        self.assertNotContains(res_in, f'action="{reverse("staff:check_in")}"')
+
+        res_out = self.client.post(reverse("staff:check_out"), follow=True)
+        self.assertRedirects(res_out, me_url)
+        self.assertContains(res_out, "Đã ra ca lúc")
+        self.assertNotContains(res_out, f'action="{reverse("staff:check_in")}"')
+        self.assertNotContains(res_out, f'action="{reverse("staff:check_out")}"')
+
+        # Stop employee POST flow + XSS auto-escaping in reason and name
+        xss_emp = emp(9, full_name="<b>Test</b>")
+        self.client.force_login(self.admin)
+        detail_url = reverse("staff:employee_detail", kwargs={"pk": xss_emp.pk})
+        stop_url = reverse("staff:employee_stop", kwargs={"pk": xss_emp.pk})
+        res_stop = self.client.post(
+            stop_url,
+            {"reason": "<script>alert(1)</script>", "stop_date": "2025-07-01"},
+            follow=True,
+        )
+        self.assertRedirects(res_stop, detail_url)
+        self.assertNotContains(res_stop, "<script>alert(1)</script>")
+        self.assertContains(res_stop, "&lt;script&gt;alert(1)&lt;/script&gt;")
+        self.assertNotContains(res_stop, "<b>Test</b>")
+        self.assertContains(res_stop, "&lt;b&gt;Test&lt;/b&gt;")
+        self.assertNotContains(res_stop, f'action="{stop_url}"')
+
+

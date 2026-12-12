@@ -256,3 +256,311 @@ class SeedDemoUsersCommandTests(TestCase):
 
         self.assertEqual(User.objects.count(), 2)
         self.assertFalse(User.objects.filter(username="inventory_demo").exists())
+
+
+class AccountViewsTests(TestCase):
+    PASSWORD = "StrongPassword@123"
+
+    def setUp(self):
+        from datetime import date
+        from apps.staff.models import Employee
+
+        self.admin_user = self._make_user("admin_user", "admin@example.test", roles=(ADMIN,))
+        self.sales_user = self._make_user("sales_user", "sales@example.test", roles=(SALES,))
+        self.inv_user = self._make_user("inv_user", "inv@example.test", roles=(INVENTORY,))
+        self.no_role_user = self._make_user("norole_user", "norole@example.test", roles=())
+        self.locked_user = self._make_user(
+            "locked_user", "locked@example.test", roles=(SALES,), is_active=False
+        )
+        self.superuser = User.objects.create_superuser(
+            username="root_admin",
+            email="root@example.test",
+            password=self.PASSWORD,
+        )
+
+        self.sales_emp = Employee.objects.create(
+            full_name="Nguyễn Bán Hàng",
+            phone="0901000001",
+            hire_date=date(2025, 1, 10),
+            user=self.sales_user,
+        )
+        self.free_emp = Employee.objects.create(
+            full_name="Trần Chưa Có TK",
+            phone="0901000002",
+            hire_date=date(2025, 2, 1),
+        )
+
+    def _make_user(self, username, email, roles=(), is_active=True):
+        user = User.objects.create_user(
+            username=username,
+            email=email,
+            password=self.PASSWORD,
+            is_active=is_active,
+        )
+        for role_name in roles:
+            user.groups.add(Group.objects.get(name=role_name))
+        return user
+
+    def test_anonymous_redirected_to_login_for_account_routes(self):
+        from django.urls import reverse
+
+        urls = [
+            reverse("accounts:user_list"),
+            reverse("accounts:user_create"),
+            reverse("accounts:user_edit", kwargs={"pk": self.sales_user.pk}),
+            reverse("accounts:role_list"),
+            reverse("accounts:role_permissions", kwargs={"role_name": ADMIN}),
+        ]
+        login_url = reverse("login")
+        for url in urls:
+            with self.subTest(url=url):
+                res = self.client.get(url)
+                self.assertRedirects(res, f"{login_url}?next={url}", fetch_redirect_response=False)
+
+    def test_forbidden_roles_receive_403(self):
+        from django.urls import reverse
+
+        get_urls = [
+            reverse("accounts:user_list"),
+            reverse("accounts:user_create"),
+            reverse("accounts:user_edit", kwargs={"pk": self.sales_user.pk}),
+            reverse("accounts:role_list"),
+            reverse("accounts:role_permissions", kwargs={"role_name": ADMIN}),
+        ]
+        for forbidden_user in (self.sales_user, self.inv_user, self.no_role_user):
+            self.client.force_login(forbidden_user)
+            for url in get_urls:
+                with self.subTest(user=forbidden_user.username, url=url):
+                    res = self.client.get(url)
+                    self.assertEqual(res.status_code, 403)
+
+            for post_url in (
+                reverse("accounts:user_lock", kwargs={"pk": self.inv_user.pk}),
+                reverse("accounts:user_unlock", kwargs={"pk": self.locked_user.pk}),
+            ):
+                with self.subTest(user=forbidden_user.username, post_url=post_url):
+                    res = self.client.post(post_url, {"reason": "test"})
+                    self.assertEqual(res.status_code, 403)
+
+    def test_user_list_renders_users_roles_status_and_lock_controls(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        res = self.client.get(reverse("accounts:user_list"))
+        self.assertEqual(res.status_code, 200)
+        self.assertTemplateUsed(res, "accounts/user_list.html")
+        self.assertContains(res, "<title>Tài khoản | Quản lý Nhà sách</title>", html=True)
+        self.assertContains(res, "Tạo tài khoản")
+        self.assertContains(res, reverse("accounts:user_create"))
+
+        # Linked employee, superuser without employee, Vietnamese roles, statuses
+        self.assertContains(res, f"{self.sales_emp.code} – {self.sales_emp.full_name}")
+        self.assertContains(res, "root_admin")
+        self.assertContains(res, "Quản trị viên")
+        self.assertContains(res, "Nhân viên bán hàng")
+        self.assertContains(res, "Nhân viên kho")
+        self.assertContains(res, "Đang hoạt động")
+        self.assertContains(res, "Đã khóa")
+
+        # Own row must NOT have lock control
+        self.assertNotContains(res, reverse("accounts:user_lock", kwargs={"pk": self.admin_user.pk}))
+
+        # Another active user has inline <details> lock form with required reason & label + CSRF
+        sales_lock_url = reverse("accounts:user_lock", kwargs={"pk": self.sales_user.pk})
+        self.assertContains(res, "<details")
+        self.assertContains(res, f'action="{sales_lock_url}"')
+        self.assertContains(res, f'for="lock-reason-{self.sales_user.pk}"')
+        self.assertContains(res, f'id="lock-reason-{self.sales_user.pk}"')
+        self.assertContains(res, "csrfmiddlewaretoken")
+
+        # Locked user has unlock POST form and no lock form
+        locked_unlock_url = reverse("accounts:user_unlock", kwargs={"pk": self.locked_user.pk})
+        locked_lock_url = reverse("accounts:user_lock", kwargs={"pk": self.locked_user.pk})
+        self.assertContains(res, f'action="{locked_unlock_url}"')
+        self.assertContains(res, "Mở khóa")
+        self.assertNotContains(res, f'action="{locked_lock_url}"')
+
+        # Edit links exist
+        self.assertContains(res, reverse("accounts:user_edit", kwargs={"pk": self.sales_user.pk}))
+
+        # No .sr-only inside table-responsive, no CN-02 code
+        self.assertNotContains(res, "CN-02")
+        self.assertNotContains(res, "CN02")
+        self.assertNotContains(res, "sr-only")
+
+    def test_user_list_search_keeps_query_shows_clear_and_empty_state(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        url = reverse("accounts:user_list")
+
+        res_unfiltered = self.client.get(url)
+        self.assertNotContains(res_unfiltered, "Xóa bộ lọc")
+
+        res_filtered = self.client.get(url, {"q": "sales@example.test"})
+        self.assertEqual(res_filtered.status_code, 200)
+        self.assertContains(res_filtered, 'value="sales@example.test"')
+        self.assertContains(res_filtered, "Xóa bộ lọc")
+        self.assertContains(res_filtered, "sales_user")
+        self.assertNotContains(res_filtered, "inv_user")
+
+        res_empty = self.client.get(url, {"q": "<script>alert(1)</script>"})
+        self.assertEqual(res_empty.status_code, 200)
+        self.assertContains(res_empty, "Không tìm thấy tài khoản phù hợp")
+        self.assertNotContains(res_empty, "<script>alert(1)</script>")
+        self.assertContains(res_empty, "&lt;script&gt;alert(1)&lt;/script&gt;")
+
+    def test_user_create_renders_vietnamese_choices_and_never_echoes_password(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        url = reverse("accounts:user_create")
+
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, 200)
+        self.assertTemplateUsed(res, "accounts/form.html")
+        self.assertContains(res, "<title>Tạo tài khoản | Quản lý Nhà sách</title>", html=True)
+        self.assertContains(res, f'href="{reverse("accounts:user_list")}"')
+        self.assertContains(res, '<option value="Admin">Quản trị viên</option>', html=True)
+        self.assertContains(res, '<option value="Sales Staff">Nhân viên bán hàng</option>', html=True)
+        self.assertContains(res, '<option value="Inventory Staff">Nhân viên kho</option>', html=True)
+
+        secret_pw = "DoNotEchoThisPass@999"
+        res_fail = self.client.post(
+            url,
+            {
+                "username": self.sales_user.username,  # duplicate username triggers error
+                "email": "fresh@example.test",
+                "password": secret_pw,
+                "employee": str(self.free_emp.pk),
+                "role": SALES,
+            },
+        )
+        self.assertEqual(res_fail.status_code, 200)
+        self.assertContains(res_fail, "Tên đăng nhập đã tồn tại.")
+        self.assertNotContains(res_fail, secret_pw)
+
+    def test_user_edit_renders_roles_checkbox_group_and_shows_group_errors(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        edit_url = reverse("accounts:user_edit", kwargs={"pk": self.sales_user.pk})
+
+        res = self.client.get(edit_url)
+        self.assertEqual(res.status_code, 200)
+        self.assertTemplateUsed(res, "accounts/form.html")
+        self.assertContains(res, "<fieldset")
+        self.assertContains(res, "<legend")
+        self.assertContains(res, "Vai trò")
+        self.assertContains(res, 'for="id_roles_0"')
+        self.assertContains(res, "Quản trị viên")
+        self.assertContains(res, "Nhân viên bán hàng")
+        self.assertContains(res, "Nhân viên kho")
+        self.assertContains(res, 'value="Sales Staff"')
+        self.assertContains(res, f'href="{reverse("accounts:user_list")}"')
+
+        # Failed submit with empty roles shows error on roles group
+        res_empty_roles = self.client.post(edit_url, {"email": "sales@example.test"})
+        self.assertEqual(res_empty_roles.status_code, 200)
+        self.assertContains(res_empty_roles, 'id="id_roles_error"')
+        self.assertContains(res_empty_roles, 'role="alert"')
+
+        # Failed submit when admin tries to change their own roles shows roles error
+        self_edit_url = reverse("accounts:user_edit", kwargs={"pk": self.admin_user.pk})
+        res_self = self.client.post(
+            self_edit_url,
+            {"email": self.admin_user.email, "roles": [SALES]},
+        )
+        self.assertEqual(res_self.status_code, 200)
+        self.assertContains(res_self, 'id="id_roles_error"')
+        self.assertContains(res_self, "Bạn không thể tự thay đổi vai trò của chính mình.")
+
+    def test_role_list_renders_vietnamese_names_counts_and_empty_state(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.superuser)
+        url = reverse("accounts:role_list")
+
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, 200)
+        self.assertTemplateUsed(res, "accounts/role_list.html")
+        self.assertContains(res, "<title>Vai trò và phân quyền | Quản lý Nhà sách</title>", html=True)
+        self.assertContains(res, "Quản trị viên")
+        self.assertContains(res, "Nhân viên bán hàng")
+        self.assertContains(res, "Nhân viên kho")
+        for role_name in ALL_ROLES:
+            self.assertContains(
+                res, reverse("accounts:role_permissions", kwargs={"role_name": role_name})
+            )
+        # Sales Staff has 2 users (sales_user + locked_user)
+        self.assertContains(res, '<td class="data-table__number">2</td>', html=True)
+        self.assertNotContains(res, "CN-03")
+        self.assertNotContains(res, "CN03")
+
+        # Empty state when role groups are absent
+        Group.objects.filter(name__in=ALL_ROLES).delete()
+        res_empty = self.client.get(url)
+        self.assertEqual(res_empty.status_code, 200)
+        self.assertContains(res_empty, "Chưa có vai trò nào trong hệ thống.")
+
+    def test_role_permissions_renders_vietnamese_descriptions_and_unknown_code_fallback(self):
+        from unittest.mock import patch
+        from django.urls import reverse
+        from apps.accounts.permissions import ROLE_PERMISSIONS
+
+        self.client.force_login(self.admin_user)
+        for role_name, label in ROLE_LABELS.items():
+            url = reverse("accounts:role_permissions", kwargs={"role_name": role_name})
+            with self.subTest(role=role_name):
+                res = self.client.get(url)
+                self.assertEqual(res.status_code, 200)
+                self.assertTemplateUsed(res, "accounts/role_permissions.html")
+                self.assertContains(res, label)
+                self.assertContains(res, "Chỉ xem")
+                self.assertContains(res, reverse("accounts:role_list"))
+                for raw_code in ("CN01", "CN02", "CN03", "CN04", "CN05_SELF", "CN05_MANAGE"):
+                    self.assertNotContains(res, raw_code)
+
+        # Unknown permission code still renders gracefully without failing
+        with patch.dict(ROLE_PERMISSIONS, {SALES: {"CN01", "UNKNOWN_FUTURE_CODE"}}):
+            res_unknown = self.client.get(
+                reverse("accounts:role_permissions", kwargs={"role_name": SALES})
+            )
+            self.assertEqual(res_unknown.status_code, 200)
+            self.assertContains(res_unknown, "Đăng nhập và đăng xuất")
+            self.assertContains(res_unknown, "UNKNOWN_FUTURE_CODE")
+
+        # Empty permissions set renders empty state
+        with patch.dict(ROLE_PERMISSIONS, {SALES: set()}):
+            res_empty = self.client.get(
+                reverse("accounts:role_permissions", kwargs={"role_name": SALES})
+            )
+            self.assertEqual(res_empty.status_code, 200)
+            self.assertContains(res_empty, "Vai trò này chưa có quyền nào được gán.")
+
+        # Unknown role name returns 403
+        res_bad_role = self.client.get(
+            reverse("accounts:role_permissions", kwargs={"role_name": "InvalidRole"})
+        )
+        self.assertEqual(res_bad_role.status_code, 403)
+
+    def test_user_lock_and_unlock_post_flow_updates_list_controls(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        lock_url = reverse("accounts:user_lock", kwargs={"pk": self.sales_user.pk})
+        unlock_url = reverse("accounts:user_unlock", kwargs={"pk": self.sales_user.pk})
+
+        res_lock = self.client.post(lock_url, {"reason": "Tạm nghỉ phép dài hạn"}, follow=True)
+        self.assertRedirects(res_lock, reverse("accounts:user_list"))
+        self.assertContains(res_lock, "Đã khóa tài khoản.")
+        self.assertContains(res_lock, f'action="{unlock_url}"')
+        self.assertNotContains(res_lock, f'action="{lock_url}"')
+
+        res_unlock = self.client.post(unlock_url, follow=True)
+        self.assertRedirects(res_unlock, reverse("accounts:user_list"))
+        self.assertContains(res_unlock, "Đã mở khóa tài khoản.")
+        self.assertContains(res_unlock, f'action="{lock_url}"')
+        self.assertNotContains(res_unlock, f'action="{unlock_url}"')
+
+
