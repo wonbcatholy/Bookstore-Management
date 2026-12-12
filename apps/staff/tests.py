@@ -91,6 +91,54 @@ class AttendanceTests(TestCase):
 
 
 class StaffViewsTests(TestCase):
+    def _parse_forms(self, response):
+        from html.parser import HTMLParser
+
+        class _FormParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.forms = []
+                self._current = None
+
+            def handle_starttag(self, tag, attrs):
+                attr_map = dict(attrs)
+                if tag == "form":
+                    self._current = {
+                        "method": (attr_map.get("method") or "get").lower(),
+                        "action": attr_map.get("action") or "",
+                        "inputs": [],
+                    }
+                    self.forms.append(self._current)
+                elif tag == "input" and self._current is not None:
+                    self._current["inputs"].append(attr_map)
+
+            def handle_endtag(self, tag):
+                if tag == "form":
+                    self._current = None
+
+        parser = _FormParser()
+        parser.feed(response.content.decode("utf-8"))
+        return parser.forms
+
+    def _assert_post_form_has_csrf(self, response, action_url):
+        matching = [
+            f for f in self._parse_forms(response)
+            if f["method"] == "post" and f["action"] == action_url
+        ]
+        self.assertTrue(matching, f"Expected POST form with action={action_url!r}")
+        for form in matching:
+            csrf_inputs = [
+                inp for inp in form["inputs"]
+                if inp.get("type") == "hidden"
+                and inp.get("name") == "csrfmiddlewaretoken"
+                and inp.get("value")
+            ]
+            self.assertTrue(
+                csrf_inputs,
+                f"POST form with action={action_url!r} is missing its own csrfmiddlewaretoken",
+            )
+        return matching
+
     def setUp(self):
         from apps.accounts.roles import INVENTORY
 
@@ -209,12 +257,11 @@ class StaffViewsTests(TestCase):
         self.assertContains(res, "staff_sales")
         self.assertContains(res, "—")
         self.assertContains(res, reverse("staff:employee_edit", kwargs={"pk": self.sales_emp.pk}))
-        # Stop section is present and mentions locking linked account
+        # Stop section is present, mentions locking linked account, and has its own CSRF token
         stop_url = reverse("staff:employee_stop", kwargs={"pk": self.sales_emp.pk})
-        self.assertContains(res, f'action="{stop_url}"')
+        self._assert_post_form_has_csrf(res, stop_url)
         self.assertContains(res, "tài khoản liên kết")
         self.assertContains(res, "khóa")
-        self.assertContains(res, "csrfmiddlewaretoken")
         # Null actor log renders cleanly
         self.assertContains(res, "Tạo hồ sơ")
 
@@ -307,25 +354,24 @@ class StaffViewsTests(TestCase):
         self.assertEqual(res_inv.status_code, 200)
         self.assertContains(res_inv, self.inv_emp.code)
 
-        # 3. WORKING, not checked in yet: only "Vào ca" button, empty records, active period shown
+        # 3. WORKING, not checked in yet: only "Vào ca" button with its own CSRF, empty records, active period shown
         self.client.force_login(self.sales_user)
         res_before = self.client.get(me_url)
         self.assertEqual(res_before.status_code, 200)
-        self.assertContains(res_before, f'action="{check_in_url}"')
+        self._assert_post_form_has_csrf(res_before, check_in_url)
         self.assertContains(res_before, "Vào ca")
         self.assertNotContains(res_before, f'action="{check_out_url}"')
-        self.assertContains(res_before, "csrfmiddlewaretoken")
         df, dt = services.default_range()
         self.assertContains(res_before, df.strftime("%d/%m/%Y"))
         self.assertContains(res_before, dt.strftime("%d/%m/%Y"))
         self.assertContains(res_before, "Không có dữ liệu chấm công")
 
-        # 4. WORKING, checked in but not out: only "Ra ca" button
+        # 4. WORKING, checked in but not out: only "Ra ca" button with its own CSRF
         services.check_in(self.sales_user)
         res_in = self.client.get(me_url)
         self.assertEqual(res_in.status_code, 200)
         self.assertNotContains(res_in, f'action="{check_in_url}"')
-        self.assertContains(res_in, f'action="{check_out_url}"')
+        self._assert_post_form_has_csrf(res_in, check_out_url)
         self.assertContains(res_in, "Ra ca")
 
         # 5. WORKING, checked in and out: neither button
@@ -490,5 +536,133 @@ class StaffViewsTests(TestCase):
         self.assertNotContains(res_stop, "<b>Test</b>")
         self.assertContains(res_stop, "&lt;b&gt;Test&lt;/b&gt;")
         self.assertNotContains(res_stop, f'action="{stop_url}"')
+
+    def test_attendance_adjust_prefills_saved_times_preserves_seconds_and_handles_edge_cases(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin)
+        adjust_url = reverse("staff:attendance_adjust")
+
+        # 1. Existing record with seconds is prefilled with exact HH:MM:SS and step="1"
+        att = Attendance.objects.create(
+            employee=self.sales_emp,
+            work_date=date(2025, 3, 5),
+            check_in=time(8, 15, 47),
+            check_out=time(17, 22, 33),
+        )
+        res_prefill = self.client.get(
+            adjust_url,
+            {"employee": str(self.sales_emp.pk), "work_date": "2025-03-05"},
+        )
+        self.assertEqual(res_prefill.status_code, 200)
+        forms_parsed = self._parse_forms(res_prefill)
+        adjust_inputs = {
+            inp.get("name"): inp
+            for form in forms_parsed
+            if form["action"] == ""
+            for inp in form["inputs"]
+        }
+        self.assertEqual(adjust_inputs["check_in"].get("value"), "08:15:47")
+        self.assertEqual(adjust_inputs["check_in"].get("step"), "1")
+        self.assertEqual(adjust_inputs["check_out"].get("value"), "17:22:33")
+        self.assertEqual(adjust_inputs["check_out"].get("step"), "1")
+
+        # Submitting prefilled form changing only check_out preserves exact check_in seconds
+        res_save = self.client.post(
+            adjust_url,
+            {
+                "employee": str(self.sales_emp.pk),
+                "work_date": "2025-03-05",
+                "check_in": adjust_inputs["check_in"]["value"],
+                "check_out": "18:00:00",
+                "reason": "Sửa giờ ra ca",
+            },
+        )
+        self.assertRedirects(res_save, reverse("staff:attendance_manage"))
+        att.refresh_from_db()
+        self.assertEqual(att.check_in, time(8, 15, 47))
+        self.assertEqual(att.check_out, time(18, 0, 0))
+
+        # 2. Record with null check_out prefills check_in only without error
+        Attendance.objects.create(
+            employee=self.sales_emp,
+            work_date=date(2025, 3, 6),
+            check_in=time(8, 5, 19),
+            check_out=None,
+        )
+        res_null_out = self.client.get(
+            adjust_url,
+            {"employee": str(self.sales_emp.pk), "work_date": "2025-03-06"},
+        )
+        self.assertEqual(res_null_out.status_code, 200)
+        null_out_inputs = {
+            inp.get("name"): inp
+            for form in self._parse_forms(res_null_out)
+            if form["action"] == ""
+            for inp in form["inputs"]
+        }
+        self.assertEqual(null_out_inputs["check_in"].get("value"), "08:05:19")
+        self.assertIsNone(null_out_inputs["check_out"].get("value"))
+
+        # 3. Record with both null times prefills neither time without error
+        Attendance.objects.create(
+            employee=self.sales_emp,
+            work_date=date(2025, 3, 7),
+            check_in=None,
+            check_out=None,
+        )
+        res_both_null = self.client.get(
+            adjust_url,
+            {"employee": str(self.sales_emp.pk), "work_date": "2025-03-07"},
+        )
+        self.assertEqual(res_both_null.status_code, 200)
+        both_null_inputs = {
+            inp.get("name"): inp
+            for form in self._parse_forms(res_both_null)
+            if form["action"] == ""
+            for inp in form["inputs"]
+        }
+        self.assertIsNone(both_null_inputs["check_in"].get("value"))
+        self.assertIsNone(both_null_inputs["check_out"].get("value"))
+
+        # 4. Missing record, non-existent employee, malformed & overflow query values all return 200
+        edge_queries = [
+            {"employee": str(self.sales_emp.pk), "work_date": "2025-03-08"},
+            {"employee": "999999", "work_date": "2025-03-05"},
+            {"employee": "abc", "work_date": "2025-03-05"},
+            {"employee": "999999999999999999999999999999", "work_date": "2025-03-05"},
+            {"employee": str(self.sales_emp.pk), "work_date": "not-a-date"},
+            {"employee": str(self.sales_emp.pk), "work_date": "2025-13-99"},
+            {"employee": "abc", "work_date": "2025-13-99"},
+        ]
+        for query in edge_queries:
+            with self.subTest(query=query):
+                res_edge = self.client.get(adjust_url, query)
+                self.assertEqual(res_edge.status_code, 200)
+
+    def test_attendance_adjust_history_displays_seconds(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin)
+        Attendance.objects.create(
+            employee=self.sales_emp,
+            work_date=date(2025, 3, 10),
+            check_in=time(8, 15, 47),
+            check_out=time(17, 5, 9),
+        )
+        services.adjust_attendance(
+            self.admin,
+            self.sales_emp,
+            date(2025, 3, 10),
+            time(8, 15, 0),
+            time(17, 5, 9),
+            "Chỉnh tròn phút giờ vào",
+        )
+        res = self.client.get(reverse("staff:attendance_adjust"))
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "08:15:47")
+        self.assertContains(res, "08:15:00")
+        self.assertContains(res, "17:05:09")
+
 
 

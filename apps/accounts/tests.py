@@ -261,6 +261,54 @@ class SeedDemoUsersCommandTests(TestCase):
 class AccountViewsTests(TestCase):
     PASSWORD = "StrongPassword@123"
 
+    def _parse_forms(self, response):
+        from html.parser import HTMLParser
+
+        class _FormParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.forms = []
+                self._current = None
+
+            def handle_starttag(self, tag, attrs):
+                attr_map = dict(attrs)
+                if tag == "form":
+                    self._current = {
+                        "method": (attr_map.get("method") or "get").lower(),
+                        "action": attr_map.get("action") or "",
+                        "inputs": [],
+                    }
+                    self.forms.append(self._current)
+                elif tag == "input" and self._current is not None:
+                    self._current["inputs"].append(attr_map)
+
+            def handle_endtag(self, tag):
+                if tag == "form":
+                    self._current = None
+
+        parser = _FormParser()
+        parser.feed(response.content.decode("utf-8"))
+        return parser.forms
+
+    def _assert_post_form_has_csrf(self, response, action_url):
+        matching = [
+            f for f in self._parse_forms(response)
+            if f["method"] == "post" and f["action"] == action_url
+        ]
+        self.assertTrue(matching, f"Expected POST form with action={action_url!r}")
+        for form in matching:
+            csrf_inputs = [
+                inp for inp in form["inputs"]
+                if inp.get("type") == "hidden"
+                and inp.get("name") == "csrfmiddlewaretoken"
+                and inp.get("value")
+            ]
+            self.assertTrue(
+                csrf_inputs,
+                f"POST form with action={action_url!r} is missing its own csrfmiddlewaretoken",
+            )
+        return matching
+
     def setUp(self):
         from datetime import date
         from apps.staff.models import Employee
@@ -365,20 +413,35 @@ class AccountViewsTests(TestCase):
         # Own row must NOT have lock control
         self.assertNotContains(res, reverse("accounts:user_lock", kwargs={"pk": self.admin_user.pk}))
 
-        # Another active user has inline <details> lock form with required reason & label + CSRF
+        # Another active user has inline <details> lock form with required reason & label + own CSRF
         sales_lock_url = reverse("accounts:user_lock", kwargs={"pk": self.sales_user.pk})
         self.assertContains(res, "<details")
-        self.assertContains(res, f'action="{sales_lock_url}"')
         self.assertContains(res, f'for="lock-reason-{self.sales_user.pk}"')
         self.assertContains(res, f'id="lock-reason-{self.sales_user.pk}"')
-        self.assertContains(res, "csrfmiddlewaretoken")
+        lock_forms = self._assert_post_form_has_csrf(res, sales_lock_url)
+        reason_inputs = [
+            inp for inp in lock_forms[0]["inputs"]
+            if inp.get("name") == "reason" and "required" in inp
+        ]
+        self.assertEqual(len(reason_inputs), 1)
 
-        # Locked user has unlock POST form and no lock form
+        # Locked user has unlock POST form with its own CSRF and no lock form
         locked_unlock_url = reverse("accounts:user_unlock", kwargs={"pk": self.locked_user.pk})
         locked_lock_url = reverse("accounts:user_lock", kwargs={"pk": self.locked_user.pk})
-        self.assertContains(res, f'action="{locked_unlock_url}"')
+        self._assert_post_form_has_csrf(res, locked_unlock_url)
         self.assertContains(res, "Mở khóa")
         self.assertNotContains(res, f'action="{locked_lock_url}"')
+
+        # Compact table + wrapping cells + stacked open disclosure layout prevent 1366px clipping
+        from django.conf import settings
+        self.assertContains(res, "data-table--compact user-table")
+        self.assertContains(res, 'class="user-table__username"')
+        self.assertContains(res, 'class="user-table__email"')
+        self.assertContains(res, 'class="user-table__employee"')
+        self.assertContains(res, 'class="user-table__actions"')
+        modules_css = (settings.BASE_DIR / "static" / "css" / "modules.css").read_text(encoding="utf-8")
+        self.assertIn(".table-action-group:has(.inline-disclosure[open])", modules_css)
+        self.assertIn(".inline-disclosure[open]", modules_css)
 
         # Edit links exist
         self.assertContains(res, reverse("accounts:user_edit", kwargs={"pk": self.sales_user.pk}))
@@ -562,5 +625,113 @@ class AccountViewsTests(TestCase):
         self.assertContains(res_unlock, "Đã mở khóa tài khoản.")
         self.assertContains(res_unlock, f'action="{lock_url}"')
         self.assertNotContains(res_unlock, f'action="{unlock_url}"')
+
+    def test_user_edit_no_role_account_does_not_precheck_admin(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        edit_url = reverse("accounts:user_edit", kwargs={"pk": self.no_role_user.pk})
+
+        res = self.client.get(edit_url)
+        self.assertEqual(res.status_code, 200)
+        forms_parsed = self._parse_forms(res)
+        role_checkboxes = [
+            inp
+            for form in forms_parsed
+            for inp in form["inputs"]
+            if inp.get("type") == "checkbox" and inp.get("name") == "roles"
+        ]
+        self.assertEqual(len(role_checkboxes), len(ALL_ROLES))
+        self.assertEqual([cb for cb in role_checkboxes if "checked" in cb], [])
+
+        # Submitting email-only change without picking a role is rejected and mutates nothing
+        res_post = self.client.post(edit_url, {"email": "new-norole@example.test"})
+        self.assertEqual(res_post.status_code, 200)
+        self.assertContains(res_post, 'id="id_roles_error"')
+        self.no_role_user.refresh_from_db()
+        self.assertEqual(self.no_role_user.email, "norole@example.test")
+        self.assertEqual(get_user_roles(self.no_role_user), set())
+        self.assertEqual(self.no_role_user.groups.count(), 0)
+
+    def test_user_create_role_starts_empty_and_rejects_blank_role(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        url = reverse("accounts:user_create")
+
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+        empty_opt = '<option value="" selected>— Chọn vai trò —</option>'
+        admin_opt = '<option value="Admin">Quản trị viên</option>'
+        self.assertIn(empty_opt, html)
+        self.assertLess(html.index(empty_opt), html.index(admin_opt))
+        self.assertNotIn('<option value="Admin" selected>', html)
+
+        # Submitting with blank role is rejected and creates no user
+        res_post = self.client.post(
+            url,
+            {
+                "username": "blank_role_user",
+                "email": "blankrole@example.test",
+                "password": self.PASSWORD,
+                "employee": str(self.free_emp.pk),
+                "role": "",
+            },
+        )
+        self.assertEqual(res_post.status_code, 200)
+        self.assertContains(res_post, 'id="id_role_error"')
+        self.assertFalse(User.objects.filter(username="blank_role_user").exists())
+        self.free_emp.refresh_from_db()
+        self.assertIsNone(self.free_emp.user_id)
+
+    def test_role_list_admin_count_includes_superusers_without_double_counting(self):
+        from django.urls import reverse
+
+        super_and_group = User.objects.create_superuser(
+            username="root_in_group",
+            email="rootgroup@example.test",
+            password=self.PASSWORD,
+        )
+        super_and_group.groups.add(Group.objects.get(name=ADMIN))
+
+        self.client.force_login(self.admin_user)
+        res_roles = self.client.get(reverse("accounts:role_list"))
+        res_users = self.client.get(reverse("accounts:user_list"))
+        self.assertEqual(res_roles.status_code, 200)
+        self.assertEqual(res_users.status_code, 200)
+
+        # admin_user (group only) + root_admin (superuser only) + super_and_group (both, counted once) = 3
+        admin_row = next(r for r in res_roles.context["role_rows"] if r["name"] == ADMIN)
+        user_list_admin_count = sum(
+            1 for r in res_users.context["user_rows"] if ROLE_LABELS[ADMIN] in r["role_labels"]
+        )
+        self.assertEqual(admin_row["user_count"], 3)
+        self.assertEqual(admin_row["user_count"], user_list_admin_count)
+        self.assertContains(res_roles, '<td class="data-table__number">3</td>', html=True)
+
+    def test_user_edit_last_admin_error_uses_vietnamese_role_name(self):
+        from django.urls import reverse
+
+        # Make self.admin_user the only active admin
+        self.superuser.is_active = False
+        self.superuser.save(update_fields=["is_active"])
+
+        self.client.force_login(self.admin_user)
+        self_edit_url = reverse("accounts:user_edit", kwargs={"pk": self.admin_user.pk})
+        res = self.client.post(
+            self_edit_url,
+            {"email": self.admin_user.email, "roles": [SALES]},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'id="id_roles_error"')
+        self.assertContains(
+            res,
+            "Không thể gỡ vai trò Quản trị viên của Quản trị viên hoạt động cuối cùng.",
+        )
+        self.assertNotContains(res, "vai trò Admin")
+        self.assertNotContains(res, "của Admin")
+        self.assertEqual(get_user_roles(self.admin_user), {ADMIN})
+
 
 
