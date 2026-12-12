@@ -811,10 +811,13 @@ class StaffViewsTests(TestCase):
         self.assertIn('<span class="badge badge--dot badge--warning">Chưa ra ca</span>', hist_html)
         self.assertIn('<span class="badge badge--dot badge--warning">Chưa đủ dữ liệu</span>', hist_html)
 
-        # Adjustment history on hr_form.html uses card table + primary cell + nowrap time chunks.
+        # Adjustment history on hr_form.html uses card table + primary cell + two nowrap chunks with arrow attached.
         self.client.force_login(self.admin)
         services.adjust_attendance(
             self.admin, self.sales_emp, date(2025, 4, 2), time(8, 0), time(17, 0), "Bổ sung giờ ra"
+        )
+        services.adjust_attendance(
+            self.admin, self.sales_emp, date(2025, 4, 4), time(8, 0), time(17, 0), "Tạo mới chấm công"
         )
         adj_html = self.client.get(reverse("staff:attendance_adjust")).content.decode("utf-8")
         self.assertIn("list-table--cards", adj_html)
@@ -822,6 +825,14 @@ class StaffViewsTests(TestCase):
         self.assertIn("list-table__nowrap-chunk", adj_html)
         self.assertIn('data-label="Giờ cũ → Giờ mới"', adj_html)
         self.assertIn('data-label="Lý do"', adj_html)
+        self.assertRegex(
+            adj_html,
+            r'<td[^>]*data-label="Giờ cũ → Giờ mới"[^>]*>\s*<span class="list-table__nowrap-chunk">—</span>\s*<span class="list-table__nowrap-chunk">&rarr; 08:00:00 – 17:00:00</span>\s*</td>',
+        )
+        self.assertRegex(
+            adj_html,
+            r'<td[^>]*data-label="Giờ cũ → Giờ mới"[^>]*>\s*<span class="list-table__nowrap-chunk">08:00:00 – —</span>\s*<span class="list-table__nowrap-chunk">&rarr; 08:00:00 – 17:00:00</span>\s*</td>',
+        )
 
 
 

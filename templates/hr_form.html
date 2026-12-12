@@ -43,8 +43,7 @@
                                 <td role="cell" class="list-table__nowrap" data-label="Ngày">{{ item.attendance.work_date|date:"d/m/Y" }}</td>
                                 <td role="cell" class="list-table__wrap list-table__stack" data-label="Giờ cũ → Giờ mới">
                                     <span class="list-table__nowrap-chunk">{% if not item.old_check_in and not item.old_check_out %}—{% else %}{{ item.old_check_in|time:"H:i:s"|default:"—" }} – {{ item.old_check_out|time:"H:i:s"|default:"—" }}{% endif %}</span>
-                                    &rarr;
-                                    <span class="list-table__nowrap-chunk">{% if not item.new_check_in and not item.new_check_out %}—{% else %}{{ item.new_check_in|time:"H:i:s"|default:"—" }} – {{ item.new_check_out|time:"H:i:s"|default:"—" }}{% endif %}</span>
+                                    <span class="list-table__nowrap-chunk">&rarr; {% if not item.new_check_in and not item.new_check_out %}—{% else %}{{ item.new_check_in|time:"H:i:s"|default:"—" }} – {{ item.new_check_out|time:"H:i:s"|default:"—" }}{% endif %}</span>
                                 </td>
                                 <td role="cell" class="list-table__wrap" data-label="Người chỉnh sửa">{% if item.edited_by %}{{ item.edited_by.username }}{% else %}—{% endif %}</td>
                                 <td role="cell" class="list-table__nowrap" data-label="Thời điểm">{{ item.edited_at|localtime|date:"d/m/Y H:i" }}</td>
