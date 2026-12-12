@@ -991,6 +991,39 @@ class ImportCreateAndEditDraftTests(ImportTestBase):
                 self.assertContains(res, expected_error)
         self.assertEqual(PhieuNhap.objects.count(), 0)
 
+    def test_import_form_error_summary_links_header_and_line_controls_with_single_alert(self):
+        payload = _formset_post(
+            [("", "0", "-5000")],
+            ma_nha_cung_cap=self.supplier_inactive.pk,
+            ghi_chu="Giữ ghi chú phiếu nhập",
+        )
+        res = self.client.post(self.create_url, payload)
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+
+        self.assertIn("Còn 4 trường cần sửa", html)
+        self.assertIn("data-error-summary-autofocus", html)
+        self.assertIn('tabindex="-1"', html)
+        # Links exist and match actual rendered visible control IDs.
+        for target_id in (
+            "id_ma_nha_cung_cap",
+            "id_lines-0-ma_sach",
+            "id_lines-0-so_luong",
+            "id_lines-0-don_gia_nhap",
+        ):
+            self.assertIn(f'href="#{target_id}"', html)
+            self.assertIn(f'id="{target_id}"', html)
+        # Single role="alert" region (no duplicate live announcements) and entered value preserved.
+        self.assertEqual(html.count('role="alert"'), 1)
+        self.assertIn("Giữ ghi chú phiếu nhập", html)
+
+        # Non-form / lines errors appear in the same top error summary.
+        bad_mgmt = self.client.post(self.create_url, {"ma_nha_cung_cap": "", "ghi_chu": ""})
+        bad_html = bad_mgmt.content.decode("utf-8")
+        self.assertIn("data-error-summary", bad_html)
+        self.assertIn("Dữ liệu danh sách sách không hợp lệ.", bad_html)
+        self.assertEqual(bad_html.count('role="alert"'), 1)
+
     def test_service_rejects_bool_float_and_discontinued_supplier(self):
         with self.assertRaises(ImportLinesValidationError):
             create_import_receipt(user=self.inv_user, lines=[ImportLineInput(self.book1.pk, True, 1000)])

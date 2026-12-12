@@ -659,6 +659,183 @@ class UiKitAndComponentTests(TestCase):
         self.assertIn("Cố định", html)
         self.assertNotIn("data-dismiss-alert", html)
 
+    def test_design_system_tokens_contrast_overflow_and_reduced_motion(self):
+        css = (settings.BASE_DIR / "static" / "css" / "style.css").read_text(encoding="utf-8")
+
+        for token in (
+            "--color-text-muted: #526077;",
+            "--text-xs: 0.8125rem;",
+            "--color-border-control: #7c8aa0;",
+            "--control-height: 40px;",
+            "--control-height-sm: 32px;",
+        ):
+            self.assertIn(token, css)
+
+        # Mobile breakpoint raises control heights to 44px and controls to 16px text.
+        mobile_match = re.search(
+            r"@media\s*\(max-width:\s*639\.98px\)\s*\{([\s\S]*?)@media\s*\(prefers-reduced-motion",
+            css,
+        )
+        self.assertIsNotNone(mobile_match)
+        mobile_css = mobile_match.group(1)
+        self.assertIn("--control-height: 44px;", mobile_css)
+        self.assertIn("--control-height-sm: 44px;", mobile_css)
+        self.assertIn("font-size: 1rem;", mobile_css)
+
+        # .table-responsive contains absolute .sr-only children.
+        table_resp = re.search(r"\.table-responsive\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(table_resp)
+        self.assertIn("position: relative;", table_resp.group(1))
+        self.assertIn("overflow-x: auto;", table_resp.group(1))
+
+        # Textareas keep auto height while single-line controls & md buttons share --control-height.
+        self.assertIn("height: var(--control-height);", css)
+        textarea_rule = re.search(r"\.form-control-wrap textarea\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(textarea_rule)
+        self.assertIn("height: auto;", textarea_rule.group(1))
+
+        # prefers-reduced-motion disables transitions cleanly without hiding the sidebar.
+        rm_match = re.search(
+            r"@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*)\}\s*$",
+            css,
+        )
+        self.assertIsNotNone(rm_match)
+        rm_css = rm_match.group(1)
+        self.assertIn("--transition-base-duration: 0ms;", rm_css)
+        self.assertIn("transition-delay: 0s !important;", rm_css)
+
+        # WCAG AA contrast checks: text >= 4.5:1, control borders >= 3.0:1.
+        def _rel_lum(hex_color: str) -> float:
+            r, g, b = (int(hex_color[i : i + 2], 16) / 255.0 for i in (1, 3, 5))
+            lin = lambda c: c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+            return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+        def _contrast(c1: str, c2: str) -> float:
+            l1, l2 = _rel_lum(c1), _rel_lum(c2)
+            return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+
+        for bg in ("#ffffff", "#f8fafc", "#f4f6f9"):
+            self.assertGreaterEqual(_contrast("#526077", bg), 4.5)
+        for bg in ("#ffffff", "#f8fafc"):
+            self.assertGreaterEqual(_contrast("#7c8aa0", bg), 3.0)
+        self.assertGreaterEqual(_contrast("#166534", "#ecfdf3"), 4.5)
+        self.assertGreaterEqual(_contrast("#475569", "#e9edf2"), 4.5)
+        self.assertGreaterEqual(_contrast("#b91c1c", "#fef2f2"), 4.5)
+
+    def test_pagination_component_numbered_ellipsis_current_and_single_page(self):
+        from django.core.paginator import Paginator
+
+        # Single page renders nothing.
+        single_page = Paginator(list(range(5)), 20).page(1)
+        self.assertEqual(
+            render_to_string("components/pagination.html", {"page_obj": single_page}).strip(),
+            "",
+        )
+
+        # Multi-page renders Trước/Sau, ellipsis, preserved filters, and non-button current page.
+        paginator = Paginator(list(range(240)), 20)
+        page6 = paginator.page(6)
+        html = render_to_string(
+            "components/pagination.html",
+            {
+                "page_obj": page6,
+                "query_string": "q=sach&trang_thai=DANG_HOAT_DONG",
+                "label": "Phân trang thử nghiệm",
+            },
+        )
+        self.assertIn('<nav class="pagination" aria-label="Phân trang thử nghiệm">', html)
+        self.assertIn(">Trước</a>", html)
+        self.assertIn(">Sau</a>", html)
+        self.assertIn("q=sach&amp;trang_thai=DANG_HOAT_DONG&amp;page=5", html)
+        self.assertIn("q=sach&amp;trang_thai=DANG_HOAT_DONG&amp;page=7", html)
+        self.assertIn("pagination__ellipsis", html)
+        self.assertIn(
+            '<span class="pagination__item pagination__item--current" aria-current="page">6</span>',
+            html,
+        )
+        self.assertNotIn("<button", html)
+
+        # First page disables Trước; last page disables Sau.
+        p1_html = render_to_string("components/pagination.html", {"page_obj": paginator.page(1)})
+        self.assertIn('pagination__item--disabled" aria-disabled="true">Trước</span>', p1_html)
+        self.assertIn(">Sau</a>", p1_html)
+        last_html = render_to_string("components/pagination.html", {"page_obj": paginator.page(12)})
+        self.assertIn(">Trước</a>", last_html)
+        self.assertIn('pagination__item--disabled" aria-disabled="true">Sau</span>', last_html)
+
+        # No template should retain duplicated legacy book-pagination markup.
+        templates_dir = settings.BASE_DIR / "templates"
+        for tpl in templates_dir.rglob("*.html"):
+            self.assertNotIn(
+                "book-pagination",
+                tpl.read_text(encoding="utf-8"),
+                f"Legacy pagination markup left in {tpl}",
+            )
+
+    def test_post_form_error_summary_links_count_non_field_and_single_alert(self):
+        class PostSummaryForm(forms.Form):
+            title = forms.CharField(label="Tên sách", error_messages={"required": "Vui lòng nhập tên sách."})
+            price = forms.IntegerField(label="Giá bán", min_value=1, error_messages={"min_value": "Giá phải > 0."})
+            agree = forms.BooleanField(label="Đồng ý", error_messages={"required": "Cần đồng ý."})
+
+        form = PostSummaryForm(data={"title": "", "price": "-5"})
+        self.assertFalse(form.is_valid())
+        form.add_error(None, "Lỗi tổng quát của biểu mẫu.")
+
+        html = render_to_string(
+            "components/form.html",
+            {"form": form, "method": "post", "csrf_token": "tok"},
+        )
+        self.assertIn("Còn 3 trường cần sửa", html)
+        self.assertIn("Lỗi tổng quát của biểu mẫu.", html)
+        self.assertIn('href="#id_title"', html)
+        self.assertIn('href="#id_price"', html)
+        self.assertIn('href="#id_agree"', html)
+        self.assertIn('tabindex="-1"', html)
+        self.assertIn("data-error-summary-autofocus", html)
+        # Summary appears before visible fields, inline errors stay, and only one role="alert".
+        self.assertLess(html.index("error-summary"), html.index("ui-form__fields"))
+        self.assertIn('id="id_title_error"', html)
+        self.assertIn('value="-5"', html)
+        self.assertEqual(html.count('role="alert"'), 1)
+
+    def test_login_keeps_simple_error_message_without_error_summary(self):
+        user = _create_user_with_roles("login_err_user", roles=(SALES,), password="Password@123")
+        bad_pw = self.client.post(
+            reverse("login"),
+            {"username": user.username, "password": "WrongPassword!"},
+        )
+        self.assertEqual(bad_pw.status_code, 200)
+        self.assertContains(bad_pw, "Tên đăng nhập hoặc mật khẩu không đúng")
+        self.assertNotContains(bad_pw, "data-error-summary")
+
+        empty_res = self.client.post(reverse("login"), {"username": "", "password": ""})
+        self.assertEqual(empty_res.status_code, 200)
+        self.assertNotContains(empty_res, "data-error-summary")
+        self.assertContains(empty_res, "Vui lòng nhập tên đăng nhập.")
+
+    def test_ui_kit_invalid_sample_form_renders_single_alert_summary(self):
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("ui_kit"),
+            {
+                "demo-book_title": "",
+                "demo-isbn": "978-604-1-00001-1",
+                "demo-category": "",
+                "demo-price": "200",
+                "demo-note": "Giữ lại",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+        self.assertIn("Còn 3 trường cần sửa", html)
+        self.assertIn('href="#id_demo-book_title"', html)
+        self.assertIn('href="#id_demo-category"', html)
+        self.assertIn('href="#id_demo-price"', html)
+        # Only sample_form's error summary requests autofocus; static error_form uses role="region".
+        self.assertEqual(html.count("data-error-summary-autofocus"), 1)
+        self.assertIn("btn--danger-outline", html)
+
 
 @override_settings(DEBUG=False, ALLOWED_HOSTS=["testserver"])
 class ErrorPagesTests(TestCase):

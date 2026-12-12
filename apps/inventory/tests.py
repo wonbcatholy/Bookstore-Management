@@ -203,3 +203,25 @@ class StockListViewTests(InventoryDataMixin, TestCase):
         stock = next(i for i in items if i["slug"] == "stock")
         self.assertEqual(stock["url"], reverse("inventory:stock"))
         self.assertTrue(stock["is_active"])
+
+    def test_stock_list_uses_unified_pagination(self):
+        self.client.force_login(self.users[INVENTORY])
+        single = self.client.get(reverse("inventory:stock"))
+        self.assertNotContains(single, '<nav class="pagination"')
+
+        for idx in range(1, 25):
+            Sach.objects.create(
+                ma_sach=f"STKP{idx:03d}",
+                isbn=f"978604800{idx:04d}",
+                ten_sach=f"Sách Tồn Kho {idx:02d}",
+                nam_xuat_ban=2025,
+                gia_ban_hien_hanh=50000,
+                nha_xuat_ban=self.nxb,
+            )
+
+        res = self.client.get(reverse("inventory:stock"), {"q": "Sách Tồn Kho"})
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, '<nav class="pagination"')
+        self.assertContains(res, 'pagination__item--current" aria-current="page">1</span>')
+        self.assertContains(res, ">Sau</a>")
+        self.assertContains(res, "page=2")

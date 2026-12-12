@@ -5936,4 +5936,285 @@ class BookStockIntegrationTests(TestCase):
         self.assertNotContains(stale_reload_err, "Xác nhận xóa")
 
 
+class BookUiRedesignTests(TestCase):
+    """Server-render tests for the redesigned book UI, filters, badges, and error summaries."""
+
+    @classmethod
+    def setUpTestData(cls):
+        def make_user(username, roles):
+            user = User.objects.create_user(username=username, password="Password@123")
+            for role_name in roles:
+                group, _ = Group.objects.get_or_create(name=role_name)
+                user.groups.add(group)
+            return user
+
+        cls.admin_user = make_user("ui_bk_admin", (ADMIN,))
+        cls.sales_user = make_user("ui_bk_sales", (SALES,))
+        cls.inv_user = make_user("ui_bk_inv", (INVENTORY,))
+
+        cls.nxb = NhaXuatBan.objects.create(
+            ma_nha_xuat_ban="UI-NXB", ten_nha_xuat_ban="NXB Trẻ"
+        )
+        cls.tg = TacGia.objects.create(
+            ma_tac_gia="UI-TG", ten_tac_gia="Nguyễn Nhật Ánh"
+        )
+        cls.tl = TheLoai.objects.create(
+            ma_the_loai="UI-TL", ten_the_loai="Văn học Việt Nam"
+        )
+
+        cls.active_in_stock = Sach.objects.create(
+            ma_sach="UI-001",
+            isbn="9786047100001",
+            ten_sach="Mắt biếc bản mới",
+            nam_xuat_ban=2024,
+            gia_ban_hien_hanh=110000,
+            nha_xuat_ban=cls.nxb,
+            trang_thai_kinh_doanh=TrangThaiKinhDoanh.DANG_KINH_DOANH,
+        )
+        cls.active_in_stock.tac_gia.add(cls.tg)
+        cls.active_in_stock.the_loai.add(cls.tl)
+        cong_ton_kho({cls.active_in_stock.pk: 15})
+
+        cls.active_out_of_stock = Sach.objects.create(
+            ma_sach="UI-002",
+            isbn="9786047100002",
+            ten_sach="Kính vạn hoa",
+            nam_xuat_ban=2022,
+            gia_ban_hien_hanh=95000,
+            nha_xuat_ban=cls.nxb,
+            trang_thai_kinh_doanh=TrangThaiKinhDoanh.DANG_KINH_DOANH,
+        )
+        cls.active_out_of_stock.tac_gia.add(cls.tg)
+        cls.active_out_of_stock.the_loai.add(cls.tl)
+
+        cls.discontinued_book = Sach.objects.create(
+            ma_sach="UI-003",
+            isbn="9786047100003",
+            ten_sach="Số đỏ tái bản cũ",
+            nam_xuat_ban=2019,
+            gia_ban_hien_hanh=68000,
+            nha_xuat_ban=cls.nxb,
+            trang_thai_kinh_doanh=TrangThaiKinhDoanh.NGUNG_KINH_DOANH,
+        )
+        cls.discontinued_book.tac_gia.add(cls.tg)
+        cls.discontinued_book.the_loai.add(cls.tl)
+
+    def test_progressive_filters_open_state_count_clear_and_combine_labels(self):
+        self.client.force_login(self.admin_user)
+        for url_name in ("books:search", "books:manage_list"):
+            url = reverse(url_name)
+            with self.subTest(url_name=url_name, state="unfiltered"):
+                res = self.client.get(url)
+                html = res.content.decode("utf-8")
+                self.assertIn("Bộ lọc khác", html)
+                self.assertIn("Khớp tất cả điều kiện", html)
+                self.assertIn("Khớp một trong các điều kiện", html)
+                self.assertNotIn("Tất cả (AND)", html)
+                self.assertNotIn("Bất kỳ (OR)", html)
+                self.assertIn('value="AND"', html)
+                self.assertIn('value="OR"', html)
+                self.assertNotIn("Xóa bộ lọc", html)
+                self.assertNotIn("Xóa điều kiện", html)
+                self.assertIn('<details class="book-filters-more" data-more-filters>', html)
+                self.assertFalse(res.context["advanced_filters_open"])
+                self.assertEqual(res.context["active_advanced_filter_count"], 0)
+                if url_name == "books:search":
+                    self.assertIn('name="sap_xep"', html)
+                else:
+                    self.assertNotIn('name="sap_xep"', html)
+
+            with self.subTest(url_name=url_name, state="primary_filter_only"):
+                res = self.client.get(url, {"q": "Mắt biếc"})
+                self.assertTrue(res.context["has_active_filters"])
+                self.assertFalse(res.context["advanced_filters_open"])
+                self.assertEqual(res.context["active_advanced_filter_count"], 0)
+                self.assertContains(res, "Xóa bộ lọc")
+                self.assertContains(res, '<details class="book-filters-more" data-more-filters>')
+
+            with self.subTest(url_name=url_name, state="advanced_filters_active"):
+                res = self.client.get(
+                    url,
+                    {"the_loai": self.tl.pk, "gia_tu": "50000", "ket_hop": "OR"},
+                )
+                self.assertTrue(res.context["has_active_filters"])
+                self.assertTrue(res.context["advanced_filters_open"])
+                self.assertEqual(res.context["active_advanced_filter_count"], 3)
+                self.assertContains(res, '<details class="book-filters-more" open data-more-filters>')
+                self.assertContains(res, "Xóa bộ lọc")
+                self.assertRegex(
+                    res.content.decode("utf-8"),
+                    r'data-more-filters-count[^>]*>3</span>',
+                )
+
+            with self.subTest(url_name=url_name, state="invalid_advanced_filter"):
+                res = self.client.get(url, {"gia_tu": "-10"})
+                self.assertTrue(res.context["advanced_filters_open"])
+                self.assertTrue(res.context["has_active_filters"])
+                self.assertContains(res, '<details class="book-filters-more" open data-more-filters>')
+                self.assertContains(res, "Giá từ không được nhỏ hơn 0.")
+
+        # Sales role does not get status filter, still gets keyword, sort, and Bộ lọc khác.
+        self.client.force_login(self.sales_user)
+        sales_res = self.client.get(reverse("books:search"))
+        self.assertNotContains(sales_res, 'name="trang_thai"')
+        self.assertContains(sales_res, "Bộ lọc khác")
+        self.assertContains(sales_res, 'name="sap_xep"')
+
+    def test_status_badges_dot_neutral_stock_zero_and_unknown_stock(self):
+        self.client.force_login(self.admin_user)
+
+        # Lists: dot badges, neutral grey discontinued (not red), red "Hết hàng" for 0, no "Sắp hết".
+        for url_name in ("books:search", "books:manage_list"):
+            res = self.client.get(reverse(url_name))
+            html = res.content.decode("utf-8")
+            self.assertIn('<span class="badge badge--dot badge--success">Đang kinh doanh</span>', html)
+            self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng kinh doanh</span>', html)
+            self.assertNotIn("badge--danger\">Ngừng kinh doanh", html)
+            self.assertIn('<span class="badge badge--dot badge--danger">Hết hàng</span>', html)
+            self.assertNotIn("Sắp hết", html)
+            # Explicit ARIA table roles for mobile card screen-reader compatibility.
+            self.assertIn('role="table"', html)
+            self.assertIn('role="columnheader"', html)
+            self.assertIn('role="cell"', html)
+
+        # Detail, Edit form, Delete, Discontinue all render dot status badges.
+        for url, expected_badge in (
+            (
+                f"{reverse('books:detail', kwargs={'ma_sach': self.discontinued_book.pk})}?source=manage",
+                '<span class="badge badge--dot badge--neutral">Ngừng kinh doanh</span>',
+            ),
+            (
+                reverse("books:update", kwargs={"ma_sach": self.discontinued_book.pk}),
+                '<span class="badge badge--dot badge--neutral">Ngừng kinh doanh</span>',
+            ),
+            (
+                reverse("books:delete", kwargs={"ma_sach": self.discontinued_book.pk}),
+                '<span class="badge badge--dot badge--neutral">Ngừng kinh doanh</span>',
+            ),
+            (
+                reverse("books:discontinue", kwargs={"ma_sach": self.active_in_stock.pk}),
+                '<span class="badge badge--dot badge--success">Đang kinh doanh</span>',
+            ),
+        ):
+            with self.subTest(url=url):
+                res = self.client.get(url)
+                self.assertEqual(res.status_code, 200)
+                self.assertContains(res, expected_badge, html=True)
+                self.assertNotContains(res, "badge--danger\">Ngừng kinh doanh")
+
+        # Unknown stock (so_luong_ton=None, ton_kho_display="—") renders "—", not "Hết hàng".
+        from django.template.loader import render_to_string
+        from apps.books.forms import BookSearchForm
+
+        unknown_row = {
+            "ma_sach": "UI-UNK",
+            "ten_sach": "Sách chưa rõ tồn",
+            "tac_gia_display": "Tác giả X",
+            "the_loai_display": "Thể loại Y",
+            "nam_xuat_ban": 2025,
+            "gia_ban_display": "50.000 ₫",
+            "so_luong_ton": None,
+            "ton_kho_display": "—",
+            "trang_thai_label": "Đang kinh doanh",
+            "is_discontinued": False,
+            "detail_url": "/books/UI-UNK/",
+        }
+        rendered = render_to_string(
+            "books/book_search.html",
+            {
+                "form": BookSearchForm(),
+                "book_rows": [unknown_row],
+                "page_obj": None,
+                "page_items": [],
+                "prev_page_url": None,
+                "next_page_url": None,
+                "result_count": 1,
+                "show_results": True,
+                "is_search": False,
+                "has_custom_sort": False,
+                "sort_label": "",
+                "empty_message": "",
+                "load_error": "",
+                "load_error_messages": [],
+                "has_active_filters": False,
+                "advanced_filters_open": False,
+                "active_advanced_filter_count": 0,
+            },
+        )
+        self.assertIn(">—</td>", re.sub(r"\s+", "", rendered))
+        self.assertNotIn("Hết hàng", rendered)
+
+    def test_solid_red_buttons_only_on_final_destructive_confirmation_steps(self):
+        self.client.force_login(self.admin_user)
+        solid_danger_re = re.compile(r'class="[^"]*\bbtn--danger\b(?!-outline)')
+
+        # List, detail (with delete link), and form pages must NOT have solid red buttons.
+        for url in (
+            reverse("books:search"),
+            reverse("books:manage_list"),
+            f"{reverse('books:detail', kwargs={'ma_sach': self.active_out_of_stock.pk})}?source=manage",
+            reverse("books:create"),
+            reverse("books:update", kwargs={"ma_sach": self.active_out_of_stock.pk}),
+        ):
+            with self.subTest(non_confirm_url=url):
+                res = self.client.get(url)
+                self.assertEqual(res.status_code, 200)
+                self.assertIsNone(solid_danger_re.search(res.content.decode("utf-8")))
+
+        # Detail page uses outline danger for the delete navigation button.
+        detail_res = self.client.get(
+            f"{reverse('books:detail', kwargs={'ma_sach': self.active_out_of_stock.pk})}?source=manage"
+        )
+        self.assertContains(detail_res, "btn--danger-outline")
+
+        # Final confirm pages keep solid red submit buttons.
+        delete_res = self.client.get(
+            reverse("books:delete", kwargs={"ma_sach": self.active_out_of_stock.pk})
+        )
+        self.assertIsNotNone(solid_danger_re.search(delete_res.content.decode("utf-8")))
+
+        disc_res = self.client.get(
+            reverse("books:discontinue", kwargs={"ma_sach": self.active_in_stock.pk})
+        )
+        self.assertIsNotNone(solid_danger_re.search(disc_res.content.decode("utf-8")))
+
+    def test_book_form_and_discontinue_error_summaries_link_pickers_with_single_alert(self):
+        self.client.force_login(self.admin_user)
+
+        create_res = self.client.post(
+            reverse("books:create"),
+            {"ten_sach": "", "mo_ta": "Giữ lại mô tả"},
+        )
+        self.assertEqual(create_res.status_code, 200)
+        html = create_res.content.decode("utf-8")
+        self.assertIn("Còn 7 trường cần sửa", html)
+        self.assertIn("data-error-summary-autofocus", html)
+        self.assertIn('tabindex="-1"', html)
+        for target_id in (
+            "id_ten_sach",
+            "id_isbn",
+            "id_nam_xuat_ban",
+            "id_gia_ban_hien_hanh",
+            "id_tac_gia_0",
+            "id_the_loai_0",
+            "id_nha_xuat_ban",
+        ):
+            self.assertIn(f'href="#{target_id}"', html)
+            self.assertIn(f'id="{target_id}"', html)
+        self.assertEqual(html.count('role="alert"'), 1)
+        self.assertIn("Giữ lại mô tả", html)
+
+        # Discontinue form failed submit has single role="alert" and links to #id_ly_do.
+        disc_url = reverse("books:discontinue", kwargs={"ma_sach": self.active_in_stock.pk})
+        token = self.client.get(disc_url).context["form"]["book_token"].value()
+        disc_post = self.client.post(disc_url, {"book_token": token, "ly_do": ""})
+        self.assertEqual(disc_post.status_code, 200)
+        disc_html = disc_post.content.decode("utf-8")
+        self.assertIn("Còn 1 trường cần sửa", disc_html)
+        self.assertIn('href="#id_ly_do"', disc_html)
+        self.assertIn('id="id_ly_do"', disc_html)
+        self.assertEqual(disc_html.count('role="alert"'), 1)
+
+
+
 
