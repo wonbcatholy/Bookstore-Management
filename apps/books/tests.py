@@ -6189,6 +6189,7 @@ class BookUiRedesignTests(TestCase):
         html = create_res.content.decode("utf-8")
         self.assertIn("Còn 7 trường cần sửa", html)
         self.assertIn("data-error-summary-autofocus", html)
+        self.assertIn('role="group"', html)
         self.assertIn('tabindex="-1"', html)
         for target_id in (
             "id_ten_sach",
@@ -6201,10 +6202,10 @@ class BookUiRedesignTests(TestCase):
         ):
             self.assertIn(f'href="#{target_id}"', html)
             self.assertIn(f'id="{target_id}"', html)
-        self.assertEqual(html.count('role="alert"'), 1)
+        self.assertLessEqual(html.count('role="alert"'), 1)
         self.assertIn("Giữ lại mô tả", html)
 
-        # Discontinue form failed submit has single role="alert" and links to #id_ly_do.
+        # Discontinue form failed submit has at most one role="alert" and links to #id_ly_do.
         disc_url = reverse("books:discontinue", kwargs={"ma_sach": self.active_in_stock.pk})
         token = self.client.get(disc_url).context["form"]["book_token"].value()
         disc_post = self.client.post(disc_url, {"book_token": token, "ly_do": ""})
@@ -6213,7 +6214,9 @@ class BookUiRedesignTests(TestCase):
         self.assertIn("Còn 1 trường cần sửa", disc_html)
         self.assertIn('href="#id_ly_do"', disc_html)
         self.assertIn('id="id_ly_do"', disc_html)
-        self.assertEqual(disc_html.count('role="alert"'), 1)
+        self.assertIn('role="group"', disc_html)
+        self.assertIn("data-error-summary-autofocus", disc_html)
+        self.assertLessEqual(disc_html.count('role="alert"'), 1)
 
 
 

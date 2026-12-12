@@ -791,13 +791,79 @@ class UiKitAndComponentTests(TestCase):
         self.assertIn('href="#id_title"', html)
         self.assertIn('href="#id_price"', html)
         self.assertIn('href="#id_agree"', html)
+        self.assertIn('role="group"', html)
+        self.assertIn('aria-labelledby="form-error-summary-title"', html)
         self.assertIn('tabindex="-1"', html)
         self.assertIn("data-error-summary-autofocus", html)
-        # Summary appears before visible fields, inline errors stay, and only one role="alert".
+        # Summary appears before visible fields, inline errors stay, and adds no duplicate role="alert".
         self.assertLess(html.index("error-summary"), html.index("ui-form__fields"))
         self.assertIn('id="id_title_error"', html)
         self.assertIn('value="-5"', html)
-        self.assertEqual(html.count('role="alert"'), 1)
+        self.assertEqual(html.count('role="alert"'), 0)
+
+    def test_error_summary_links_checkbox_radio_groups_and_custom_widgets(self):
+        from apps.books.forms import CategoryMultiSelectWidget, RepeatableCatalogSelect
+
+        class GroupWidgetsForm(forms.Form):
+            roles = forms.MultipleChoiceField(
+                label="Vai trò",
+                choices=[("admin", "Quản trị"), ("sales", "Bán hàng")],
+                widget=forms.CheckboxSelectMultiple,
+                error_messages={"required": "Chọn vai trò."},
+            )
+            grouped_roles = forms.MultipleChoiceField(
+                label="Nhóm vai trò",
+                choices=[("Nhóm 1", [("a", "A"), ("b", "B")])],
+                widget=forms.CheckboxSelectMultiple,
+                error_messages={"required": "Chọn nhóm."},
+            )
+            priority = forms.ChoiceField(
+                label="Mức ưu tiên",
+                choices=[("1", "Cao"), ("2", "Thấp")],
+                widget=forms.RadioSelect,
+                error_messages={"required": "Chọn mức ưu tiên."},
+            )
+            categories = forms.MultipleChoiceField(
+                label="Thể loại",
+                choices=[("tl1", "Văn học")],
+                widget=CategoryMultiSelectWidget(),
+                error_messages={"required": "Chọn thể loại."},
+            )
+            authors = forms.MultipleChoiceField(
+                label="Tác giả",
+                choices=[("tg1", "Tô Hoài")],
+                widget=RepeatableCatalogSelect(
+                    item_label="Tác giả",
+                    add_label="Thêm tác giả",
+                    remove_label="Xóa tác giả",
+                    empty_label="— Chọn —",
+                    placeholder="Tìm...",
+                    duplicate_message="Trùng {name}",
+                ),
+                error_messages={"required": "Chọn tác giả."},
+            )
+
+        form = GroupWidgetsForm(data={})
+        self.assertFalse(form.is_valid())
+        html = render_to_string(
+            "components/form.html",
+            {"form": form, "method": "post", "csrf_token": "tok"},
+        )
+        self.assertIn("Còn 5 trường cần sửa", html)
+        # CheckboxSelectMultiple & RadioSelect link to the first option input, not the div wrapper.
+        self.assertIn('href="#id_roles_0"', html)
+        self.assertNotIn('href="#id_roles"', html)
+        self.assertIn('id="id_roles_0"', html)
+        self.assertIn('href="#id_grouped_roles_0_0"', html)
+        self.assertIn('id="id_grouped_roles_0_0"', html)
+        self.assertIn('href="#id_priority_0"', html)
+        self.assertNotIn('href="#id_priority"', html)
+        self.assertIn('id="id_priority_0"', html)
+        # Custom book widgets continue targeting their focusable controls.
+        self.assertIn('href="#id_categories_trigger"', html)
+        self.assertIn('id="id_categories_trigger"', html)
+        self.assertIn('href="#id_authors_0"', html)
+        self.assertIn('id="id_authors_0"', html)
 
     def test_login_keeps_simple_error_message_without_error_summary(self):
         user = _create_user_with_roles("login_err_user", roles=(SALES,), password="Password@123")

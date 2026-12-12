@@ -12,12 +12,12 @@ Parameters:
     - extra_errors (optional): Extra non-field error messages (strings or message dicts).
     - summary_id (optional): Base HTML id for aria-labelledby (default: "form-error-summary").
     - autofocus (optional): Set to False to disable moving focus on page load (default: True).
-    - role (optional): ARIA role for the container (default: "alert").
+    - role (optional): ARIA role for the container (default: "group").
 {% endcomment %}
 {% load form_tags %}
 {% build_error_summary form=form formset=formset extra_errors=extra_errors as summary %}
 {% if summary %}
-    {% with heading_id=summary_id|default:"form-error-summary"|add:"-title" summary_role=role|default:"alert" %}
+    {% with heading_id=summary_id|default:"form-error-summary"|add:"-title" summary_role=role|default:"group" %}
         <div
             class="error-summary"
             tabindex="-1"
@@ -26,18 +26,24 @@ Parameters:
             data-error-summary
             {% if autofocus != False %}data-error-summary-autofocus{% endif %}
         >
-            <p id="{{ heading_id }}" class="error-summary__title">{{ summary.heading }}</p>
+            <p id="{{ heading_id }}" class="error-summary__title" data-error-summary-title>{{ summary.heading }}</p>
             {% if summary.general_errors %}
-                <div class="error-summary__general">
+                <div class="error-summary__general" data-error-summary-general>
                     {% for message in summary.general_errors %}
                         <p class="error-summary__text">{{ message }}</p>
                     {% endfor %}
                 </div>
             {% endif %}
             {% if summary.field_errors %}
-                <ul class="error-summary__list">
+                <ul class="error-summary__list" data-error-summary-list>
                     {% for item in summary.field_errors %}
-                        <li>
+                        <li
+                            data-error-summary-item
+                            data-error-field-key="{{ item.field_key }}"
+                            {% if item.target_id %}data-error-target="{{ item.target_id }}"{% endif %}
+                            data-error-base-label="{{ item.base_label }}"
+                            data-error-message="{{ item.message }}"
+                        >
                             {% if item.target_id %}
                                 <a class="error-summary__link" href="#{{ item.target_id }}">{{ item.label }}: {{ item.message }}</a>
                             {% else %}

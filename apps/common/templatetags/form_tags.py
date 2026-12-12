@@ -22,7 +22,14 @@ def hidden_field_errors(form) -> list[dict[str, str]]:
 
 def _field_error_target_id(bound_field) -> str:
     """Return the HTML id of the visible, focusable control for ``bound_field``."""
-    return bound_field.id_for_label or bound_field.auto_id or ""
+    if bound_field.id_for_label:
+        return bound_field.id_for_label
+    for subwidget in bound_field.subwidgets:
+        if subwidget.id_for_label:
+            return subwidget.id_for_label
+    if getattr(bound_field.field.widget, "use_fieldset", False):
+        return ""
+    return bound_field.auto_id or ""
 
 
 @register.simple_tag
@@ -73,14 +80,20 @@ def build_error_summary(form=None, formset=None, extra_errors=None) -> dict | No
                 if not bf.errors:
                     continue
                 invalid_field_count += 1
-                label = str(bf.label or bf.name)
-                if line_number is not None:
-                    label = f"Dòng {line_number} – {label}"
+                base_label = str(bf.label or bf.name)
+                label = (
+                    f"Dòng {line_number} – {base_label}"
+                    if line_number is not None
+                    else base_label
+                )
                 target_id = _field_error_target_id(bf)
+                field_key = target_id or f"{bf.html_name}:{line_number or 0}"
                 for err in bf.errors:
                     field_errors.append(
                         {
                             "target_id": target_id,
+                            "field_key": field_key,
+                            "base_label": base_label,
                             "label": label,
                             "message": str(err),
                         }
