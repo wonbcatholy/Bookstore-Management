@@ -189,3 +189,39 @@ def build_pagination(
         "next_url": next_url,
         "items": items,
     }
+
+
+_STATUS_BADGE_CLASS_BY_VARIANT: dict[str, str] = {
+    "success": "badge--success",
+    "warning": "badge--warning",
+    "danger": "badge--danger",
+    "neutral": "badge--neutral",
+}
+_VALID_STATUS_BADGE_CLASSES: frozenset[str] = frozenset(
+    _STATUS_BADGE_CLASS_BY_VARIANT.values()
+)
+
+
+@register.simple_tag
+def resolve_status_badge_class(
+    variant: str = "",
+    badge_class: str = "",
+    is_active=None,
+    is_inactive=None,
+) -> str:
+    """Resolve the semantic CSS modifier class for ``components/status_badge.html``."""
+    clean_variant = str(variant or "").strip().lower()
+    if clean_variant in _STATUS_BADGE_CLASS_BY_VARIANT:
+        return _STATUS_BADGE_CLASS_BY_VARIANT[clean_variant]
+
+    clean_class = str(badge_class or "").strip()
+    if clean_class in _VALID_STATUS_BADGE_CLASSES:
+        return clean_class
+
+    if is_active not in (None, ""):
+        return "badge--success" if bool(is_active) else "badge--neutral"
+
+    if is_inactive not in (None, ""):
+        return "badge--neutral" if bool(is_inactive) else "badge--success"
+
+    return "badge--neutral"

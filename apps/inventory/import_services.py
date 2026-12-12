@@ -121,9 +121,9 @@ INVALID_DATE_FORMAT_MESSAGE = (
 INVALID_DATE_RANGE_MESSAGE = "Ngày bắt đầu không được lớn hơn ngày kết thúc."
 
 STATUS_BADGE_CLASSES: dict[str, str] = {
-    TrangThaiPhieuNhap.NHAP: "badge--muted",
+    TrangThaiPhieuNhap.NHAP: "badge--warning",
     TrangThaiPhieuNhap.DA_XAC_NHAN: "badge--success",
-    TrangThaiPhieuNhap.DA_HUY: "badge--danger",
+    TrangThaiPhieuNhap.DA_HUY: "badge--neutral",
 }
 
 LINES_PREFETCH = Prefetch(
@@ -220,7 +220,7 @@ def get_receipt_supplier_display(receipt: PhieuNhap) -> str:
 
 def get_status_badge_class(status: str) -> str:
     """Return the shared badge modifier CSS class for ``PhieuNhap.trang_thai``."""
-    return STATUS_BADGE_CLASSES.get(status, "badge--muted")
+    return STATUS_BADGE_CLASSES.get(status, "badge--neutral")
 
 
 def format_book_option_label(book: Sach) -> str:

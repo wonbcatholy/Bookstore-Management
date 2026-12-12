@@ -13,18 +13,48 @@ from .forms import AdjustForm, AttendanceFilterForm, DateRangeForm, EmployeeForm
 from .models import Attendance, AttendanceHistory, Employee
 
 
+def _attendance_record_status(rec) -> tuple[str, str]:
+    if rec.check_in and rec.check_out:
+        return "Đủ ca", "success"
+    if rec.check_in:
+        return "Chưa ra ca", "warning"
+    return "Chưa đủ dữ liệu", "warning"
+
+
+def _attach_attendance_status(records) -> list:
+    items = list(records)
+    for rec in items:
+        rec.status_label, rec.status_variant = _attendance_record_status(rec)
+    return items
+
+
+def _today_attendance_status(emp, today) -> tuple[str, str]:
+    if emp is None:
+        return "", "neutral"
+    if emp.status == Employee.STOPPED:
+        return emp.get_status_display(), "neutral"
+    if not today or not today.check_in:
+        return "Chưa vào ca", "neutral"
+    if not today.check_out:
+        return "Đang trong ca", "success"
+    return "Đã hoàn thành ca", "success"
+
+
 # ============================================================ CN04: HỒ SƠ NHÂN VIÊN
 @perm_required("CN04")
 def employee_list(request):
     q = request.GET.get("q", "").strip()
-    status = request.GET.get("status", "")
+    status = request.GET.get("status", "").strip()
     emps = Employee.objects.select_related("user")
     if q:
         emps = emps.filter(Q(full_name__icontains=q) | Q(code__icontains=q) | Q(phone__icontains=q))
     if status in (Employee.WORKING, Employee.STOPPED):
         emps = emps.filter(status=status)
+    emp_list = list(emps)
+    for e in emp_list:
+        e.status_variant = "success" if e.status == Employee.WORKING else "neutral"
     return render(request, "staff/employee_list.html", {
-        "emps": emps,
+        "emps": emp_list,
         "q": q,
         "status": status,
         "status_choices": Employee.STATUS_CHOICES,
@@ -50,7 +80,15 @@ def employee_create(request):
 def employee_detail(request, pk):
     emp = get_object_or_404(Employee.objects.select_related("user"), pk=pk)
     logs = AuditLog.objects.filter(target=f"employee:{pk}").select_related("actor")[:20]
-    return render(request, "staff/employee_detail.html", {"e": emp, "stop_form": StopForm(), "logs": logs})
+    user_is_active = bool(emp.user and emp.user.is_active)
+    return render(request, "staff/employee_detail.html", {
+        "e": emp,
+        "employee_status_variant": "success" if emp.status == Employee.WORKING else "neutral",
+        "user_status_label": "Đang hoạt động" if user_is_active else "Đã khóa",
+        "user_status_variant": "success" if user_is_active else "neutral",
+        "stop_form": StopForm(),
+        "logs": logs,
+    })
 
 
 @perm_required("CN04")
@@ -93,13 +131,30 @@ def attendance_me(request):
     if form.is_valid():
         df, dt = form.cleaned_data["date_from"] or df, form.cleaned_data["date_to"] or dt
     emp = Employee.objects.filter(user=request.user).first()
-    records = services.attendance_queryset(employee=emp, date_from=df, date_to=dt) if emp else []
+    records = _attach_attendance_status(
+        services.attendance_queryset(employee=emp, date_from=df, date_to=dt)
+    ) if emp else []
     today = None
     if emp:
         from django.utils import timezone
         today = services.attendance_queryset(employee=emp).filter(work_date=timezone.localdate()).first()
+    today_status_label, today_status_variant = _today_attendance_status(emp, today)
+    is_filtered = bool(
+        (request.GET.get("date_from") or "").strip()
+        or (request.GET.get("date_to") or "").strip()
+        or form.errors
+    )
     return render(request, "staff/attendance_me.html", {
-        "emp": emp, "records": records, "today": today, "form": form, "df": df, "dt": dt})
+        "emp": emp,
+        "records": records,
+        "today": today,
+        "today_status_label": today_status_label,
+        "today_status_variant": today_status_variant,
+        "form": form,
+        "df": df,
+        "dt": dt,
+        "is_filtered": is_filtered,
+    })
 
 
 @perm_required("CN05_SELF")
@@ -132,13 +187,21 @@ def attendance_manage(request):
     if form.is_valid():
         df, dt = form.cleaned_data["date_from"] or df, form.cleaned_data["date_to"] or dt
         emp = form.cleaned_data["employee"]
-    records = services.attendance_queryset(employee=emp, date_from=df, date_to=dt)
+    records = _attach_attendance_status(
+        services.attendance_queryset(employee=emp, date_from=df, date_to=dt)
+    )
+    is_filtered = bool(
+        (request.GET.get("employee") or "").strip()
+        or (request.GET.get("date_from") or "").strip()
+        or (request.GET.get("date_to") or "").strip()
+        or form.errors
+    )
     return render(request, "staff/attendance_manage.html", {
         "records": records,
         "form": form,
         "df": df,
         "dt": dt,
-        "is_filtered": bool(request.GET.get("employee") or request.GET.get("date_from") or request.GET.get("date_to")),
+        "is_filtered": is_filtered,
     })
 
 
