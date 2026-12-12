@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from io import StringIO
 import json
+import re
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -1988,3 +1989,125 @@ class SeedImportsCommandTests(TestCase):
         self.assertEqual(inventory_services.lay_so_luong_ton(colliding_real_book.pk), 0)
         self.assertFalse(PhieuNhap.objects.filter(ma_nha_cung_cap=real_supplier).exists())
         self.assertFalse(has_business_references(real_supplier))
+
+
+class ImportUiRedesignTests(ImportTestBase):
+    def setUp(self):
+        self.client.force_login(self.inv_user)
+        self.draft = create_import_receipt(
+            user=self.inv_user,
+            ma_nha_cung_cap=self.supplier_active.pk,
+            lines=[ImportLineInput(self.book1.pk, 5, 50000)],
+        )
+        self.confirmed = create_import_receipt(
+            user=self.inv_user,
+            ma_nha_cung_cap=self.supplier_active.pk,
+            lines=[ImportLineInput(self.book1.pk, 3, 60000)],
+        )
+        confirm_import_receipt(
+            self.confirmed.pk,
+            user=self.inv_user,
+            expected_token=compute_receipt_confirm_token(self.confirmed),
+        )
+        self.cancelled = create_import_receipt(
+            user=self.inv_user,
+            ma_nha_cung_cap=self.supplier_active.pk,
+            lines=[ImportLineInput(self.book2.pk, 2, 40000)],
+        )
+        cancel_import_receipt(
+            self.cancelled.pk,
+            user=self.inv_user,
+            reason="Hủy phiếu kiểm thử UI",
+        )
+
+    def test_status_badge_map_and_dot_badges_across_import_pages(self):
+        from apps.inventory.import_services import STATUS_BADGE_CLASSES, get_status_badge_class
+
+        self.assertEqual(STATUS_BADGE_CLASSES[TrangThaiPhieuNhap.NHAP], "badge--warning")
+        self.assertEqual(STATUS_BADGE_CLASSES[TrangThaiPhieuNhap.DA_XAC_NHAN], "badge--success")
+        self.assertEqual(STATUS_BADGE_CLASSES[TrangThaiPhieuNhap.DA_HUY], "badge--neutral")
+        self.assertEqual(get_status_badge_class("UNKNOWN"), "badge--neutral")
+
+        list_html = self.client.get(reverse("inventory:import_list")).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--warning">Nháp</span>', list_html)
+        self.assertIn('<span class="badge badge--dot badge--success">Đã xác nhận</span>', list_html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Đã hủy</span>', list_html)
+        self.assertNotIn("badge--danger", list_html)
+
+        # Detail pages keep non-dot "n dòng" badge and dot status badges, including discontinued supplier.
+        NhaCungCap.objects.filter(pk=self.supplier_active.pk).update(
+            trang_thai_hop_tac=TrangThaiHopTac.NGUNG_HOP_TAC
+        )
+
+        draft_detail = self.client.get(
+            reverse("inventory:import_detail", kwargs={"code": self.draft.pk})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--warning">Nháp</span>', draft_detail)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng hợp tác</span>', draft_detail)
+        self.assertIn('<span class="badge badge--muted">1 dòng</span>', draft_detail)
+        self.assertIn("list-table--cards", draft_detail)
+        self.assertIn('role="table"', draft_detail)
+        self.assertIn('data-label="Thành tiền"', draft_detail)
+
+        cancelled_detail = self.client.get(
+            reverse("inventory:import_detail", kwargs={"code": self.cancelled.pk})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--neutral">Đã hủy</span>', cancelled_detail)
+        self.assertNotIn("badge--danger", cancelled_detail)
+
+        confirm_html = self.client.get(
+            reverse("inventory:import_confirm", kwargs={"code": self.draft.pk})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--warning">Nháp</span>', confirm_html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng hợp tác</span>', confirm_html)
+        self.assertIn("list-table--cards", confirm_html)
+
+        cancel_html = self.client.get(
+            reverse("inventory:import_cancel", kwargs={"code": self.draft.pk})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--warning">Nháp</span>', cancel_html)
+
+    def test_import_filters_clear_button_row_click_and_danger_buttons(self):
+        solid_danger_re = re.compile(r'class="[^"]*\bbtn--danger\b(?!-outline)')
+        list_url = reverse("inventory:import_list")
+
+        res = self.client.get(list_url)
+        html = res.content.decode("utf-8")
+        self.assertIn("list-filter-bar", html)
+        self.assertIn("list-table--cards", html)
+        self.assertIn(f'data-row-href="{reverse("inventory:import_detail", kwargs={"code": self.draft.pk})}"', html)
+        self.assertNotIn("Xóa điều kiện", html)
+        self.assertNotIn("Xóa bộ lọc", html)
+        self.assertIsNone(solid_danger_re.search(html))
+
+        empty_res = self.client.get(list_url, {"tu_ngay": "", "den_ngay": "", "ma_phieu": "  ", "ten_sach": ""})
+        self.assertNotContains(empty_res, "Xóa bộ lọc")
+
+        filtered_res = self.client.get(list_url, {"ma_phieu": self.draft.pk})
+        self.assertContains(filtered_res, "Xóa bộ lọc")
+
+        invalid_res = self.client.get(list_url, {"tu_ngay": "99/99/9999"})
+        self.assertContains(invalid_res, "Xóa bộ lọc")
+
+        # Detail uses outlined cancel button; form uses outlined remove-line buttons (and keeps scrollable table).
+        detail_html = self.client.get(
+            reverse("inventory:import_detail", kwargs={"code": self.draft.pk})
+        ).content.decode("utf-8")
+        self.assertIn("btn--danger-outline", detail_html)
+        self.assertIsNone(solid_danger_re.search(detail_html))
+
+        for form_url in (
+            reverse("inventory:import_create"),
+            reverse("inventory:import_update", kwargs={"code": self.draft.pk}),
+        ):
+            form_html = self.client.get(form_url).content.decode("utf-8")
+            self.assertIn("btn--danger-outline", form_html)
+            self.assertIsNone(solid_danger_re.search(form_html))
+            self.assertIn("import-lines-table", form_html)
+            self.assertNotIn("list-table--cards", form_html)
+
+        # Final cancel confirm keeps solid red submit button.
+        cancel_html = self.client.get(
+            reverse("inventory:import_cancel", kwargs={"code": self.draft.pk})
+        ).content.decode("utf-8")
+        self.assertIsNotNone(solid_danger_re.search(cancel_html))

@@ -830,6 +830,56 @@ class AccountViewsTests(TestCase):
         )
         self.assertEqual(self.client.get(sales_unlock_url).status_code, 405)
 
+    def test_accounts_and_roles_ui_redesign_badges_cards_filters_and_disclosure_buttons(self):
+        import re
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        user_url = reverse("accounts:user_list")
+        res = self.client.get(user_url)
+        html = res.content.decode("utf-8")
+
+        # Card wrapper, unified filter bar, card table semantics, dot status badges, non-dot role badges.
+        self.assertIn("list-filter-bar", html)
+        self.assertIn("list-results-card", html)
+        self.assertIn("list-table--cards", html)
+        self.assertIn('role="table"', html)
+        self.assertIn('role="columnheader"', html)
+        self.assertIn('role="cell"', html)
+        self.assertIn('data-label="Nhân viên"', html)
+        self.assertIn('data-label="Vai trò"', html)
+        self.assertIn('<span class="badge badge--dot badge--success">Đang hoạt động</span>', html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Đã khóa</span>', html)
+        self.assertNotIn("badge--danger", html)
+        self.assertIn('<span class="badge badge--role">Quản trị viên</span>', html)
+        self.assertIn('<span class="badge badge--muted">Chưa gán vai trò</span>', html)
+
+        # Lock disclosure trigger is outlined; only final "Xác nhận khóa" submit is solid red.
+        self.assertIn(
+            '<summary class="btn btn--danger-outline btn--sm inline-disclosure__summary">Khóa</summary>',
+            html,
+        )
+        solid_danger_matches = re.findall(r'<[^>]*class="[^"]*\bbtn--danger\b(?!-outline)[^"]*"[^>]*>([^<]+)<', html)
+        self.assertTrue(solid_danger_matches)
+        self.assertTrue(all(label.strip() == "Xác nhận khóa" for label in solid_danger_matches))
+
+        # Whitespace-only query counts as not filtered.
+        self.assertNotContains(self.client.get(user_url, {"q": "   "}), "Xóa bộ lọc")
+
+        # Role list & role permissions sit in cards with card-table semantics and non-dot badges.
+        role_html = self.client.get(reverse("accounts:role_list")).content.decode("utf-8")
+        self.assertIn("list-results-card", role_html)
+        self.assertIn("list-table--cards", role_html)
+        self.assertIn('role="table"', role_html)
+        self.assertIn('data-label="Số tài khoản"', role_html)
+
+        perm_html = self.client.get(
+            reverse("accounts:role_permissions", kwargs={"role_name": ADMIN})
+        ).content.decode("utf-8")
+        self.assertIn("list-results-card", perm_html)
+        self.assertIn("list-table--cards", perm_html)
+        self.assertIn('<span class="badge badge--muted">Chỉ xem</span>', perm_html)
+
 
 
 

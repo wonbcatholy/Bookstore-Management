@@ -1601,3 +1601,80 @@ class CatalogCodeReuseStalenessAndHistoryTests(TestCase):
         self.assertIn('role="group"', html)
         self.assertIn("data-error-summary-autofocus", html)
         self.assertLessEqual(html.count('role="alert"'), 1)
+
+    def test_catalog_ui_redesign_badges_primary_cell_filters_and_buttons(self):
+        solid_danger_re = re.compile(r'class="[^"]*\bbtn--danger\b(?!-outline)')
+
+        active_code = self._create_via_view("the-loai", "Văn học kinh điển")
+        stopped_code = self._create_via_view("the-loai", "Sách ngừng lưu hành")
+        self._discontinue_via_view("the-loai", stopped_code, "Ngừng sử dụng kiểm thử UI")
+        # Also create one publisher to test view-only Inventory Staff on nha-xuat-ban tab.
+        pub_code = self._create_via_view("nha-xuat-ban", "NXB Kim Đồng UI")
+
+        list_url = reverse("books:catalog_list", kwargs={"group": "the-loai"})
+        res = self.client.get(list_url)
+        html = res.content.decode("utf-8")
+
+        self.assertIn("list-filter-bar", html)
+        self.assertIn("list-results-card", html)
+        self.assertIn("list-table--cards", html)
+        self.assertIn("list-table__action-group--nowrap", html)
+        self.assertIn('role="table"', html)
+        self.assertIn('role="columnheader"', html)
+        self.assertIn('role="cell"', html)
+        self.assertIn('data-label="Mô tả"', html)
+        self.assertIn('<span class="badge badge--dot badge--success">Đang sử dụng</span>', html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng sử dụng</span>', html)
+        self.assertNotIn("badge--danger", html)
+        self.assertIn("btn--danger-outline", html)
+        self.assertIsNone(solid_danger_re.search(html))
+        self.assertNotIn("Xóa điều kiện", html)
+        self.assertNotIn("Xóa bộ lọc", html)
+
+        # Primary cell combines name link + code muted below.
+        detail_url = reverse("books:catalog_detail", kwargs={"group": "the-loai", "code": active_code})
+        self.assertRegex(
+            html,
+            rf'<td[^>]*list-table__primary[^>]*>[\s\S]*?<a href="{re.escape(detail_url)}"[^>]*>Văn học kinh điển</a>[\s\S]*?{active_code}',
+        )
+
+        # Clear button hidden on empty submit, visible on active or invalid filter.
+        self.assertNotContains(self.client.get(list_url, {"q": "   ", "trang_thai": ""}), "Xóa bộ lọc")
+        self.assertContains(self.client.get(list_url, {"q": "Văn học"}), "Xóa bộ lọc")
+        self.assertContains(self.client.get(list_url, {"trang_thai": "KHONG_HOP_LE"}), "Xóa bộ lọc")
+
+        # Detail (including status history), edit form, delete confirm, status confirm badges & buttons.
+        stopped_detail = self.client.get(
+            reverse("books:catalog_detail", kwargs={"group": "the-loai", "code": stopped_code})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng sử dụng</span>', stopped_detail)
+        self.assertNotIn("badge--danger", stopped_detail)
+        self.assertIn("btn--danger-outline", stopped_detail)
+        self.assertIsNone(solid_danger_re.search(stopped_detail))
+
+        edit_html = self.client.get(
+            reverse("books:catalog_update", kwargs={"group": "the-loai", "code": stopped_code})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng sử dụng</span>', edit_html)
+        self.assertIsNone(solid_danger_re.search(edit_html))
+
+        delete_html = self.client.get(
+            reverse("books:catalog_delete", kwargs={"group": "the-loai", "code": stopped_code})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng sử dụng</span>', delete_html)
+        self.assertIsNotNone(solid_danger_re.search(delete_html))
+
+        status_html = self.client.get(
+            reverse("books:catalog_discontinue", kwargs={"group": "the-loai", "code": active_code})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--success">Đang sử dụng</span>', status_html)
+        self.assertIsNotNone(solid_danger_re.search(status_html))
+
+        # Inventory staff on nha-xuat-ban tab sees non-dot "Chỉ xem" and no management actions.
+        inv_user = _make_user("ui_cat_inv", roles=(INVENTORY,))
+        self.client.force_login(inv_user)
+        pub_res = self.client.get(reverse("books:catalog_list", kwargs={"group": "nha-xuat-ban"}))
+        self.assertContains(pub_res, '<span class="badge badge--muted">Chỉ xem</span>', html=True)
+        self.assertContains(pub_res, pub_code)
+        self.assertNotContains(pub_res, "btn--danger-outline")
+        self.assertNotContains(pub_res, "Thêm nhà xuất bản")

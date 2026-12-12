@@ -709,5 +709,115 @@ class StaffViewsTests(TestCase):
         self.assertContains(res, "08:15:00")
         self.assertContains(res, "17:05:09")
 
+    def test_staff_and_attendance_ui_redesign_badges_cards_and_filters(self):
+        from django.urls import reverse
+
+        stopped_emp = emp(9, full_name="Lê Đã Nghỉ", hire_date=date(2024, 1, 1))
+        account(stopped_emp, "stopped_staff_u", SALES)
+        services.stop_employee(self.admin, stopped_emp, "Chuyển công tác", date(2025, 2, 1))
+
+        self.client.force_login(self.admin)
+
+        # Employee list: card, primary cell, ARIA roles, dot status badges (working=green, stopped=neutral, locked=neutral).
+        emp_url = reverse("staff:employee_list")
+        emp_html = self.client.get(emp_url).content.decode("utf-8")
+        self.assertIn("list-filter-bar", emp_html)
+        self.assertIn("list-results-card", emp_html)
+        self.assertIn("list-table--cards", emp_html)
+        self.assertIn('role="table"', emp_html)
+        self.assertIn('data-label="SĐT"', emp_html)
+        self.assertIn('data-label="Ngày vào làm"', emp_html)
+        self.assertIn('data-label="Tài khoản"', emp_html)
+        self.assertIn('<span class="badge badge--dot badge--success">Đang làm việc</span>', emp_html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Đã ngừng hoạt động</span>', emp_html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Đã khóa</span>', emp_html)
+        self.assertNotIn("badge--danger", emp_html)
+        self.assertNotContains(self.client.get(emp_url, {"q": "   ", "status": "   "}), "Xóa bộ lọc")
+
+        # Employee detail: dot badges for employee & linked user, card table for logs.
+        detail_html = self.client.get(
+            reverse("staff:employee_detail", kwargs={"pk": stopped_emp.pk})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--neutral">Đã ngừng hoạt động</span>', detail_html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Đã khóa</span>', detail_html)
+        self.assertNotIn("badge--danger", detail_html)
+        self.assertIn("list-table--cards", detail_html)
+        self.assertIn('data-label="Chi tiết"', detail_html)
+
+        # Attendance manage: Đủ ca (green), Chưa ra ca (yellow warning), Chưa đủ dữ liệu (yellow warning).
+        Attendance.objects.create(
+            employee=self.sales_emp, work_date=date(2025, 4, 1), check_in=time(8, 0), check_out=time(17, 0)
+        )
+        Attendance.objects.create(
+            employee=self.sales_emp, work_date=date(2025, 4, 2), check_in=time(8, 0), check_out=None
+        )
+        Attendance.objects.create(
+            employee=self.sales_emp, work_date=date(2025, 4, 3), check_in=None, check_out=None
+        )
+        manage_url = reverse("staff:attendance_manage")
+        manage_res = self.client.get(
+            manage_url, {"date_from": "2025-04-01", "date_to": "2025-04-30"}
+        )
+        manage_html = manage_res.content.decode("utf-8")
+        self.assertIn("list-results-card", manage_html)
+        self.assertIn("list-table--cards", manage_html)
+        self.assertIn('<span class="badge badge--dot badge--success">Đủ ca</span>', manage_html)
+        self.assertIn('<span class="badge badge--dot badge--warning">Chưa ra ca</span>', manage_html)
+        self.assertIn('<span class="badge badge--dot badge--warning">Chưa đủ dữ liệu</span>', manage_html)
+        self.assertIn('data-label="Giờ vào"', manage_html)
+        self.assertIn('data-label="Giờ ra"', manage_html)
+        self.assertNotContains(
+            self.client.get(manage_url, {"employee": "", "date_from": "", "date_to": ""}),
+            "Xóa bộ lọc",
+        )
+        self.assertContains(
+            self.client.get(manage_url, {"date_from": "not-a-date"}),
+            "Xóa bộ lọc",
+        )
+
+        # Personal attendance: Chưa vào ca (neutral), Đang trong ca (green), Đã hoàn thành ca (green), and filter clear button.
+        self.client.force_login(self.sales_user)
+        me_url = reverse("staff:attendance_me")
+        before_html = self.client.get(me_url).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--neutral">Chưa vào ca</span>', before_html)
+        self.assertIn("list-results-card", before_html)
+        self.assertIn("list-table--cards", before_html)
+        self.assertNotIn("Xóa bộ lọc", before_html)
+        self.assertNotContains(
+            self.client.get(me_url, {"date_from": "", "date_to": ""}),
+            "Xóa bộ lọc",
+        )
+        self.assertContains(
+            self.client.get(me_url, {"date_from": "not-a-date"}),
+            "Xóa bộ lọc",
+        )
+
+        services.check_in(self.sales_user)
+        in_html = self.client.get(me_url).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--success">Đang trong ca</span>', in_html)
+
+        services.check_out(self.sales_user)
+        done_html = self.client.get(me_url).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--success">Đã hoàn thành ca</span>', done_html)
+
+        hist_html = self.client.get(
+            me_url, {"date_from": "2025-04-01", "date_to": "2025-04-30"}
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--success">Đủ ca</span>', hist_html)
+        self.assertIn('<span class="badge badge--dot badge--warning">Chưa ra ca</span>', hist_html)
+        self.assertIn('<span class="badge badge--dot badge--warning">Chưa đủ dữ liệu</span>', hist_html)
+
+        # Adjustment history on hr_form.html uses card table + primary cell + nowrap time chunks.
+        self.client.force_login(self.admin)
+        services.adjust_attendance(
+            self.admin, self.sales_emp, date(2025, 4, 2), time(8, 0), time(17, 0), "Bổ sung giờ ra"
+        )
+        adj_html = self.client.get(reverse("staff:attendance_adjust")).content.decode("utf-8")
+        self.assertIn("list-table--cards", adj_html)
+        self.assertIn("list-table__primary", adj_html)
+        self.assertIn("list-table__nowrap-chunk", adj_html)
+        self.assertIn('data-label="Giờ cũ → Giờ mới"', adj_html)
+        self.assertIn('data-label="Lý do"', adj_html)
+
 
 

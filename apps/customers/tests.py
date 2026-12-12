@@ -528,3 +528,65 @@ class LoyaltyViewTests(TestCase):
         self.assertContains(pts, '<nav class="pagination"')
         self.assertContains(pts, 'pagination__item--current" aria-current="page">1</span>')
         self.assertContains(pts, ">Sau</a>")
+
+    def test_customers_loyalty_and_points_ui_redesign(self):
+        import re
+
+        solid_danger_re = re.compile(r'class="[^"]*\bbtn--danger\b(?!-outline)')
+        inactive = KhachHang.objects.create(ho_ten="Khách Ngừng", so_dien_thoai="0905000099")
+        services.ngung_hoat_dong_khach_hang(inactive.pk, "Khách yêu cầu")
+
+        admin = _user("admin_ui_cust", ADMIN)
+        self.client.force_login(admin)
+
+        # Customer list: card, summary wording, primary cell, dot badges, filter clear behaviour.
+        list_url = reverse("customers:list")
+        res = self.client.get(list_url)
+        html = res.content.decode("utf-8")
+        self.assertIn("list-filter-bar", html)
+        self.assertIn("list-results-card", html)
+        self.assertIn("list-table--cards", html)
+        self.assertIn('role="table"', html)
+        self.assertIn('data-label="SĐT"', html)
+        self.assertIn('data-label="Email"', html)
+        self.assertIn("Hiển thị <strong>1–3</strong> trong tổng số <strong>3</strong> khách hàng.", html)
+        self.assertIn('<span class="badge badge--dot badge--success">Đang hoạt động</span>', html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng hoạt động</span>', html)
+        self.assertNotIn("badge--status-active", html)
+        self.assertNotIn("badge--danger", html)
+        self.assertIsNone(solid_danger_re.search(html))
+        self.assertNotIn("Xóa bộ lọc", html)
+        self.assertNotContains(self.client.get(list_url, {"q": "   ", "trang_thai": ""}), "Xóa bộ lọc")
+        filtered = self.client.get(list_url, {"q": "Nhiều điểm"})
+        self.assertContains(filtered, "Xóa bộ lọc")
+        self.assertContains(filtered, "Tìm thấy <strong>1</strong> khách hàng phù hợp (hiển thị 1–1).", html=True)
+        self.assertContains(self.client.get(list_url, {"trang_thai": "BAD"}), "Xóa bộ lọc")
+
+        # Loyalty list keeps descending points wording + book-list summary + dot badges.
+        loy_html = self.client.get(reverse("customers:loyalty")).content.decode("utf-8")
+        self.assertIn("list-results-card", loy_html)
+        self.assertIn("list-table--cards", loy_html)
+        self.assertIn("sắp xếp theo điểm giảm dần", loy_html)
+        self.assertIn("Hiển thị <strong>1–3</strong> trong tổng số <strong>3</strong> khách hàng", loy_html)
+        self.assertIn('<span class="badge badge--dot badge--success">Đang hoạt động</span>', loy_html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng hoạt động</span>', loy_html)
+        self.assertIn('data-label="Điểm hiện tại"', loy_html)
+
+        # Points history sits in card with summary and mobile labels.
+        pts_html = self.client.get(reverse("customers:points", args=[self.b.pk])).content.decode("utf-8")
+        self.assertIn("list-results-card", pts_html)
+        self.assertIn("list-table--cards", pts_html)
+        self.assertIn('data-label="Thời điểm"', pts_html)
+        self.assertIn('data-label="Thay đổi"', pts_html)
+        self.assertIn('data-label="Điểm sau"', pts_html)
+        self.assertIn("Hiển thị <strong>1–1</strong> trong tổng số <strong>1</strong> lượt thay đổi điểm.", pts_html)
+
+        # Customer detail uses dot status badge, card table for recent points, outlined delete button; delete confirm keeps solid red.
+        detail_html = self.client.get(reverse("customers:detail", args=[self.b.pk])).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--success">Đang hoạt động</span>', detail_html)
+        self.assertIn("list-table--cards", detail_html)
+        self.assertIn("btn--danger-outline", detail_html)
+        self.assertIsNone(solid_danger_re.search(detail_html))
+
+        del_html = self.client.get(reverse("customers:delete", args=[inactive.pk])).content.decode("utf-8")
+        self.assertIsNotNone(solid_danger_re.search(del_html))
