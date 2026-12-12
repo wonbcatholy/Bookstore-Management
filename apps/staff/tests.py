@@ -728,6 +728,10 @@ class StaffViewsTests(TestCase):
         self.assertIn('data-label="SĐT"', emp_html)
         self.assertIn('data-label="Ngày vào làm"', emp_html)
         self.assertIn('data-label="Tài khoản"', emp_html)
+        self.assertRegex(
+            emp_html,
+            r'<td[^>]*data-label="Tài khoản"[^>]*>[\s\S]*?<span class="list-table__value">[\s\S]*?stopped_staff_u[\s\S]*?Đã khóa[\s\S]*?</span>',
+        )
         self.assertIn('<span class="badge badge--dot badge--success">Đang làm việc</span>', emp_html)
         self.assertIn('<span class="badge badge--dot badge--neutral">Đã ngừng hoạt động</span>', emp_html)
         self.assertIn('<span class="badge badge--dot badge--neutral">Đã khóa</span>', emp_html)

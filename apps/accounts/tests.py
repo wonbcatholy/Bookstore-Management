@@ -846,8 +846,13 @@ class AccountViewsTests(TestCase):
         self.assertIn('role="table"', html)
         self.assertIn('role="columnheader"', html)
         self.assertIn('role="cell"', html)
-        self.assertIn('data-label="Nhân viên"', html)
-        self.assertIn('data-label="Vai trò"', html)
+        self.assertIn('class="list-table__wrap user-table__employee" data-label="Nhân viên"', html)
+        self.assertIn('class="user-table__roles" data-label="Vai trò"', html)
+        self.assertNotIn("list-table__stack", html)
+        self.assertRegex(
+            html,
+            r'<td[^>]*data-label="Nhân viên"[^>]*>[\s\S]*?<span class="list-table__value">[\s\S]*?<a href="[^"]*" class="list-table__link list-table__title">',
+        )
         self.assertIn('<span class="badge badge--dot badge--success">Đang hoạt động</span>', html)
         self.assertIn('<span class="badge badge--dot badge--neutral">Đã khóa</span>', html)
         self.assertNotIn("badge--danger", html)

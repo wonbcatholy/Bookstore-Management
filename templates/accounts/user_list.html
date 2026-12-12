@@ -70,15 +70,17 @@
                                 <span class="list-table__title user-table__username">{{ row.user.username }}</span>
                                 <span class="list-table__meta user-table__email">{{ row.user.email|default:"—" }}</span>
                             </td>
-                            <td role="cell" class="list-table__wrap list-table__stack user-table__employee" data-label="Nhân viên">
+                            <td role="cell" class="list-table__wrap user-table__employee" data-label="Nhân viên">
                                 {% if row.employee %}
-                                    <a href="{% url 'staff:employee_detail' row.employee.pk %}" class="list-table__link list-table__title">{{ row.employee.full_name }}</a>
-                                    <span class="list-table__meta"><span class="list-table__code">{{ row.employee.code }}</span></span>
+                                    <span class="list-table__value">
+                                        <a href="{% url 'staff:employee_detail' row.employee.pk %}" class="list-table__link list-table__title">{{ row.employee.full_name }}</a>
+                                        <span class="list-table__meta"><span class="list-table__code">{{ row.employee.code }}</span></span>
+                                    </span>
                                 {% else %}
                                     —
                                 {% endif %}
                             </td>
-                            <td role="cell" class="user-table__roles list-table__stack" data-label="Vai trò">
+                            <td role="cell" class="user-table__roles" data-label="Vai trò">
                                 <div class="role-badge-list">
                                     {% for role_label in row.role_labels %}
                                         <span class="badge badge--role">{{ role_label }}</span>

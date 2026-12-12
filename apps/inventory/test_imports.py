@@ -460,7 +460,7 @@ class ImportListAndFilterTests(ImportTestBase):
         self.assertContains(res, "Đã xác nhận")
         self.assertContains(
             res,
-            '<td role="cell" class="list-table__wrap list-table__stack" data-label="Nhà cung cấp">—</td>',
+            '<td role="cell" class="list-table__wrap" data-label="Nhà cung cấp">—</td>',
             html=True,
         )
 
@@ -2075,6 +2075,12 @@ class ImportUiRedesignTests(ImportTestBase):
         html = res.content.decode("utf-8")
         self.assertIn("list-filter-bar", html)
         self.assertIn("list-table--cards", html)
+        self.assertIn('class="list-table__wrap" data-label="Nhà cung cấp"', html)
+        self.assertIn('class="list-table__wrap" data-label="Người lập"', html)
+        self.assertNotIn('list-table__stack" data-label="Nhà cung cấp"', html)
+        self.assertNotIn('list-table__stack" data-label="Người lập"', html)
+        matched_html = self.client.get(list_url, {"ten_sach": self.book1.ten_sach}).content.decode("utf-8")
+        self.assertIn('class="list-table__wrap list-table__stack" data-label="Sách khớp"', matched_html)
         self.assertIn(f'data-row-href="{reverse("inventory:import_detail", kwargs={"code": self.draft.pk})}"', html)
         self.assertNotIn("Xóa điều kiện", html)
         self.assertNotIn("Xóa bộ lọc", html)

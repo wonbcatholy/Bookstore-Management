@@ -89,10 +89,12 @@
                             </td>
                             <td role="cell" class="list-table__wrap" data-label="Tài khoản">
                                 {% if e.user %}
-                                    {{ e.user.username }}
-                                    {% if not e.user.is_active %}
-                                        {% include "components/status_badge.html" with label="Đã khóa" variant="neutral" only %}
-                                    {% endif %}
+                                    <span class="list-table__value">
+                                        {{ e.user.username }}
+                                        {% if not e.user.is_active %}
+                                            {% include "components/status_badge.html" with label="Đã khóa" variant="neutral" only %}
+                                        {% endif %}
+                                    </span>
                                 {% else %}
                                     —
                                 {% endif %}

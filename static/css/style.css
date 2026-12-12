@@ -2756,11 +2756,28 @@ a.pagination__item:hover {
         border-bottom: 1px solid var(--color-border);
     }
 
+    .list-table--cards tbody td.list-table__primary > a.list-table__link {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        min-height: var(--control-height-sm);
+        margin: -10px 0 -8px;
+        padding: 8px 0;
+    }
+
+    .list-table--cards tbody td.list-table__primary > a.list-table__link:has(+ .list-table__meta) {
+        display: block;
+        margin: -10px 0 -16px;
+        padding: 10px 0 16px;
+    }
+
     .list-table--cards tbody td[data-label] {
         display: grid;
-        grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+        grid-template-columns: auto minmax(0, 1fr);
         align-items: baseline;
-        gap: 2px var(--space-2);
+        gap: 2px var(--space-3);
+        text-align: right;
     }
 
     .list-table--cards tbody td[data-label]::before {
@@ -2769,22 +2786,51 @@ a.pagination__item:hover {
         font-weight: 600;
         color: var(--color-text-muted);
         white-space: nowrap;
+        text-align: left;
     }
 
-    .list-table--cards tbody td[data-label].list-table__num,
-    .list-table--cards tbody td[data-label].list-table__nowrap {
-        grid-template-columns: minmax(0, 1fr) auto;
-        align-items: center;
+    .list-table--cards tbody td[data-label] > .list-table__value {
+        display: block;
+        min-width: 0;
+        max-width: 100%;
     }
 
-    .list-table--cards tbody td[data-label].list-table__num {
-        text-align: right;
+    .list-table--cards tbody td[data-label] > .badge {
+        justify-self: end;
+        align-self: center;
+    }
+
+    .list-table--cards tbody td[data-label] > .role-badge-list {
+        min-width: 0;
+        justify-content: flex-end;
+    }
+
+    .list-table--cards tbody td[data-label] .list-table__value > a.list-table__link {
+        position: relative;
+        z-index: 1;
+        display: block;
+        min-height: var(--control-height-sm);
+        margin: -7px 0 -19px;
+        padding: 7px 0 19px;
+    }
+
+    .list-table--cards tbody td a.list-table__link:focus-visible {
+        outline-offset: -2px;
     }
 
     .list-table--cards tbody td[data-label].list-table__stack {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
+        display: block;
+        text-align: left;
+    }
+
+    .list-table--cards tbody td[data-label].list-table__stack::before {
+        display: block;
+        margin-bottom: 2px;
+    }
+
+    .list-table--cards tbody td.list-table__status {
+        display: block;
+        text-align: left;
     }
 
     .list-table--cards tbody td.list-table__actions {

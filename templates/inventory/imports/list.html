@@ -82,9 +82,9 @@
                                         </ul>
                                     </td>
                                 {% endif %}
-                                <td role="cell" class="list-table__wrap list-table__stack" data-label="Nhà cung cấp">{{ row.supplier_display }}</td>
+                                <td role="cell" class="list-table__wrap" data-label="Nhà cung cấp">{{ row.supplier_display }}</td>
                                 <td role="cell" class="list-table__nowrap" data-label="Thời gian lập">{{ row.created_at|localtime|date:"d/m/Y H:i" }}</td>
-                                <td role="cell" class="list-table__wrap list-table__stack" data-label="Người lập">{{ row.creator_display }}</td>
+                                <td role="cell" class="list-table__wrap" data-label="Người lập">{{ row.creator_display }}</td>
                                 <td role="cell" class="list-table__num" data-label="Tổng giá trị">{{ row.total_display }}</td>
                                 <td role="cell" class="list-table__status">
                                     {% include "components/status_badge.html" with label=row.status_label badge_class=row.status_badge_class only %}

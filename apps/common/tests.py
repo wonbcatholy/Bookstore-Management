@@ -727,9 +727,51 @@ class UiKitAndComponentTests(TestCase):
             ".list-table--cards thead {",
             ".list-table--cards tbody tr {",
             ".list-table--cards tbody td[data-label]::before {",
+            ".list-table--cards tbody td[data-label] > .list-table__value {",
+            ".list-table--cards tbody td[data-label] > .badge {",
+            ".list-table--cards tbody td[data-label] > .role-badge-list {",
             ".list-table--cards tfoot tr {",
         ):
             self.assertIn(marker, mobile_css)
+
+        # Unified mobile card alignment: label always left, short values right on one line,
+        # stacked long-text cells rendered as block below their label, unlabeled badges left.
+        card_data_cell_rule = re.search(
+            r"\.list-table--cards tbody td\[data-label\]\s*\{([^}]*)\}",
+            mobile_css,
+        )
+        self.assertIsNotNone(card_data_cell_rule)
+        self.assertIn("grid-template-columns: auto minmax(0, 1fr);", card_data_cell_rule.group(1))
+        self.assertIn("text-align: right;", card_data_cell_rule.group(1))
+        card_label_rule = re.search(
+            r"\.list-table--cards tbody td\[data-label\]::before\s*\{([^}]*)\}",
+            mobile_css,
+        )
+        self.assertIsNotNone(card_label_rule)
+        self.assertIn("text-align: left;", card_label_rule.group(1))
+        self.assertNotIn(".list-table--cards tbody td[data-label].list-table__num", mobile_css)
+        card_stack_rule = re.search(
+            r"\.list-table--cards tbody td\[data-label\]\.list-table__stack\s*\{([^}]*)\}",
+            mobile_css,
+        )
+        self.assertIsNotNone(card_stack_rule)
+        self.assertIn("display: block;", card_stack_rule.group(1))
+        self.assertIn("text-align: left;", card_stack_rule.group(1))
+        card_status_rule = re.search(
+            r"\.list-table--cards tbody td\.list-table__status\s*\{([^}]*)\}",
+            mobile_css,
+        )
+        self.assertIsNotNone(card_status_rule)
+        self.assertIn("text-align: left;", card_status_rule.group(1))
+
+        # Card record links provide at least a 44px (--control-height-sm on phones) tap target.
+        for selector in (
+            r"\.list-table--cards tbody td\.list-table__primary > a\.list-table__link\s*\{([^}]*)\}",
+            r"\.list-table--cards tbody td\[data-label\] \.list-table__value > a\.list-table__link\s*\{([^}]*)\}",
+        ):
+            tap_rule = re.search(selector, mobile_css)
+            self.assertIsNotNone(tap_rule)
+            self.assertIn("min-height: var(--control-height-sm);", tap_rule.group(1))
 
         # Desktop single-line action groups across all list pages (including customer, catalog, and accounts).
         desktop_actions_match = re.search(
