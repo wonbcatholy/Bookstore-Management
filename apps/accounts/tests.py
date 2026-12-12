@@ -402,7 +402,9 @@ class AccountViewsTests(TestCase):
         self.assertContains(res, reverse("accounts:user_create"))
 
         # Linked employee, superuser without employee, Vietnamese roles, statuses
-        self.assertContains(res, f"{self.sales_emp.code} – {self.sales_emp.full_name}")
+        self.assertContains(res, self.sales_emp.full_name)
+        self.assertContains(res, self.sales_emp.code)
+        self.assertContains(res, reverse("staff:employee_detail", kwargs={"pk": self.sales_emp.pk}))
         self.assertContains(res, "root_admin")
         self.assertContains(res, "Quản trị viên")
         self.assertContains(res, "Nhân viên bán hàng")
@@ -432,13 +434,15 @@ class AccountViewsTests(TestCase):
         self.assertContains(res, "Mở khóa")
         self.assertNotContains(res, f'action="{locked_lock_url}"')
 
-        # Compact table + wrapping cells + stacked open disclosure layout prevent 1366px clipping
+        # Compact table + wrapping cells + stacked open disclosure layout prevent desktop clipping
         from django.conf import settings
-        self.assertContains(res, "data-table--compact user-table")
-        self.assertContains(res, 'class="user-table__username"')
-        self.assertContains(res, 'class="user-table__email"')
-        self.assertContains(res, 'class="user-table__employee"')
-        self.assertContains(res, 'class="user-table__actions"')
+        self.assertContains(res, "data-table--compact")
+        self.assertContains(res, "user-table")
+        self.assertContains(res, "user-table__account")
+        self.assertContains(res, "user-table__username")
+        self.assertContains(res, "user-table__email")
+        self.assertContains(res, "user-table__employee")
+        self.assertContains(res, "user-table__actions")
         modules_css = (settings.BASE_DIR / "static" / "css" / "modules.css").read_text(encoding="utf-8")
         self.assertIn(".table-action-group:has(.inline-disclosure[open])", modules_css)
         self.assertIn(".inline-disclosure[open]", modules_css)
@@ -556,7 +560,11 @@ class AccountViewsTests(TestCase):
                 res, reverse("accounts:role_permissions", kwargs={"role_name": role_name})
             )
         # Sales Staff has 2 users (sales_user + locked_user)
-        self.assertContains(res, '<td class="data-table__number">2</td>', html=True)
+        self.assertContains(
+            res,
+            '<td role="cell" class="list-table__num" data-label="Số tài khoản">2</td>',
+            html=True,
+        )
         self.assertNotContains(res, "CN-03")
         self.assertNotContains(res, "CN03")
 
@@ -708,7 +716,11 @@ class AccountViewsTests(TestCase):
         )
         self.assertEqual(admin_row["user_count"], 3)
         self.assertEqual(admin_row["user_count"], user_list_admin_count)
-        self.assertContains(res_roles, '<td class="data-table__number">3</td>', html=True)
+        self.assertContains(
+            res_roles,
+            '<td role="cell" class="list-table__num" data-label="Số tài khoản">3</td>',
+            html=True,
+        )
 
     def test_user_edit_last_admin_error_uses_vietnamese_role_name(self):
         from django.urls import reverse

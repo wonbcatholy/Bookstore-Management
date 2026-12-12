@@ -28,15 +28,7 @@
         <section class="card" aria-labelledby="today-attendance-title">
             <div class="attendance-today__head">
                 <h2 id="today-attendance-title" class="section-title">Chấm công hôm nay</h2>
-                {% if emp.status == "stopped" %}
-                    <span class="badge badge--danger">{{ emp.get_status_display }}</span>
-                {% elif not today or not today.check_in %}
-                    <span class="badge badge--muted">Chưa vào ca</span>
-                {% elif not today.check_out %}
-                    <span class="badge badge--success">Đang trong ca</span>
-                {% else %}
-                    <span class="badge badge--role">Đã hoàn thành ca</span>
-                {% endif %}
+                {% include "components/status_badge.html" with label=today_status_label variant=today_status_variant only %}
             </div>
 
             <dl class="customer-detail">
@@ -81,54 +73,50 @@
             {% endif %}
         </section>
 
-        <section class="card customer-search" aria-label="Lọc lịch sử chấm công">
-            <form method="get" class="customer-search__form" role="search">
-                {% include "components/form_field.html" with field=form.date_from extra_class="customer-search__status" only %}
-                {% include "components/form_field.html" with field=form.date_to extra_class="customer-search__status" only %}
-                <div class="customer-search__actions">
-                    {% include "components/button.html" with label="Lọc" type="submit" variant="primary" only %}
-                    {% if request.GET.date_from or request.GET.date_to %}
-                        {% url 'staff:attendance_me' as me_url %}
-                        {% include "components/button.html" with label="Xóa bộ lọc" href=me_url variant="secondary" only %}
-                    {% endif %}
+        <section class="card list-filter-card" aria-label="Lọc lịch sử chấm công">
+            <form method="get" class="ui-form" role="search" novalidate>
+                <div class="list-filter-bar">
+                    {% include "components/form_field.html" with field=form.date_from extra_class="list-filter-bar__date" only %}
+                    {% include "components/form_field.html" with field=form.date_to extra_class="list-filter-bar__date" only %}
+                    <div class="list-filter-bar__actions">
+                        {% include "components/button.html" with label="Lọc" type="submit" variant="primary" only %}
+                        {% if is_filtered %}
+                            {% url 'staff:attendance_me' as me_url %}
+                            {% include "components/button.html" with label="Xóa bộ lọc" href=me_url variant="secondary" only %}
+                        {% endif %}
+                    </div>
                 </div>
             </form>
         </section>
 
-        <section class="customer-results" aria-label="Bảng lịch sử chấm công cá nhân">
-            <p class="customer-results__summary">
-                Kỳ hiển thị: {{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }} ({{ records|length }} bản ghi)
+        <section class="card list-results-card" aria-label="Bảng lịch sử chấm công cá nhân">
+            <p class="list-results-card__summary">
+                Kỳ hiển thị: <strong>{{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}</strong> ({{ records|length }} bản ghi).
             </p>
 
-            <div class="table-responsive" tabindex="0">
-                <table class="data-table data-table--striped">
-                    <thead>
-                        <tr>
-                            <th scope="col">Ngày</th>
-                            <th scope="col">Giờ vào</th>
-                            <th scope="col">Giờ ra</th>
-                            <th scope="col">Trạng thái</th>
+            <div class="table-responsive list-table-wrap" tabindex="0">
+                <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col" role="columnheader">Ngày</th>
+                            <th scope="col" role="columnheader">Giờ vào</th>
+                            <th scope="col" role="columnheader">Giờ ra</th>
+                            <th scope="col" role="columnheader">Trạng thái</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody role="rowgroup">
                         {% for rec in records %}
-                            <tr>
-                                <td>{{ rec.work_date|date:"d/m/Y" }}</td>
-                                <td>{% if rec.check_in %}{{ rec.check_in|time:"H:i:s" }}{% else %}—{% endif %}</td>
-                                <td>{% if rec.check_out %}{{ rec.check_out|time:"H:i:s" }}{% else %}—{% endif %}</td>
-                                <td>
-                                    {% if rec.check_in and rec.check_out %}
-                                        <span class="badge badge--success">Đủ ca</span>
-                                    {% elif rec.check_in %}
-                                        <span class="badge badge--muted">Chưa ra ca</span>
-                                    {% else %}
-                                        <span class="badge badge--muted">Chưa đủ dữ liệu</span>
-                                    {% endif %}
+                            <tr role="row">
+                                <td role="cell" class="list-table__nowrap" data-label="Ngày">{{ rec.work_date|date:"d/m/Y" }}</td>
+                                <td role="cell" class="list-table__nowrap" data-label="Giờ vào">{% if rec.check_in %}{{ rec.check_in|time:"H:i:s" }}{% else %}—{% endif %}</td>
+                                <td role="cell" class="list-table__nowrap" data-label="Giờ ra">{% if rec.check_out %}{{ rec.check_out|time:"H:i:s" }}{% else %}—{% endif %}</td>
+                                <td role="cell" class="list-table__status">
+                                    {% include "components/status_badge.html" with label=rec.status_label variant=rec.status_variant only %}
                                 </td>
                             </tr>
                         {% empty %}
-                            <tr>
-                                <td colspan="4" class="data-table__empty">
+                            <tr role="row" class="list-table__empty-row">
+                                <td role="cell" colspan="4" class="data-table__empty">
                                     Không có dữ liệu chấm công trong khoảng thời gian {{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}.
                                 </td>
                             </tr>

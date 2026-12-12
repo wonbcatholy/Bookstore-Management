@@ -17,99 +17,98 @@
 {% endblock %}
 
 {% block content %}
-    <section class="card customer-search" aria-label="Tìm kiếm và lọc nhân viên">
-        <form method="get" class="customer-search__form" role="search">
-            <div class="form-group customer-search__keyword">
-                <label class="form-label" for="id_q">Tìm kiếm</label>
-                <div class="form-control-wrap">
-                    <input
-                        type="text"
-                        id="id_q"
-                        name="q"
-                        value="{{ q }}"
-                        placeholder="Mã nhân viên, họ tên hoặc số điện thoại..."
-                    >
+    <section class="card list-filter-card" aria-label="Tìm kiếm và lọc nhân viên">
+        <form method="get" class="ui-form" role="search" novalidate>
+            <div class="list-filter-bar">
+                <div class="form-group list-filter-bar__keyword">
+                    <label class="form-label" for="id_q">Tìm kiếm</label>
+                    <div class="form-control-wrap">
+                        <input
+                            type="search"
+                            id="id_q"
+                            name="q"
+                            value="{{ q }}"
+                            placeholder="Mã nhân viên, họ tên hoặc số điện thoại..."
+                        >
+                    </div>
                 </div>
-            </div>
-            <div class="form-group customer-search__status">
-                <label class="form-label" for="id_status">Trạng thái</label>
-                <div class="form-control-wrap">
-                    <select id="id_status" name="status">
-                        <option value="">Tất cả trạng thái</option>
-                        {% for value, label in status_choices %}
-                            <option value="{{ value }}"{% if status == value %} selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
+                <div class="form-group list-filter-bar__status">
+                    <label class="form-label" for="id_status">Trạng thái</label>
+                    <div class="form-control-wrap">
+                        <select id="id_status" name="status">
+                            <option value="">Tất cả trạng thái</option>
+                            {% for value, label in status_choices %}
+                                <option value="{{ value }}"{% if status == value %} selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
                 </div>
-            </div>
-            <div class="customer-search__actions">
-                {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
-                {% if is_filtered %}
-                    {% url 'staff:employee_list' as list_url %}
-                    {% include "components/button.html" with label="Xóa bộ lọc" href=list_url variant="secondary" only %}
-                {% endif %}
+                <div class="list-filter-bar__actions">
+                    {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                    {% if is_filtered %}
+                        {% url 'staff:employee_list' as list_url %}
+                        {% include "components/button.html" with label="Xóa bộ lọc" href=list_url variant="secondary" only %}
+                    {% endif %}
+                </div>
             </div>
         </form>
     </section>
 
-    <section class="customer-results" aria-label="Danh sách nhân viên">
-        <p class="customer-results__summary">
+    <section class="card list-results-card" aria-label="Danh sách nhân viên">
+        <p class="list-results-card__summary">
             {% if is_filtered %}
-                Tìm thấy {{ emps|length }} nhân viên phù hợp
+                Tìm thấy <strong>{{ emps|length }}</strong> nhân viên phù hợp.
             {% else %}
-                Tổng số {{ emps|length }} nhân viên
+                Tổng số <strong>{{ emps|length }}</strong> nhân viên.
             {% endif %}
         </p>
 
-        <div class="table-responsive" tabindex="0">
-            <table class="data-table data-table--striped">
-                <thead>
-                    <tr>
-                        <th scope="col">Mã NV</th>
-                        <th scope="col">Họ tên</th>
-                        <th scope="col">Số điện thoại</th>
-                        <th scope="col">Ngày vào làm</th>
-                        <th scope="col">Trạng thái</th>
-                        <th scope="col">Tài khoản</th>
-                        <th scope="col">Thao tác</th>
+        <div class="table-responsive list-table-wrap" tabindex="0">
+            <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th scope="col" role="columnheader">Nhân viên</th>
+                        <th scope="col" role="columnheader">Số điện thoại</th>
+                        <th scope="col" role="columnheader">Ngày vào làm</th>
+                        <th scope="col" role="columnheader">Trạng thái</th>
+                        <th scope="col" role="columnheader">Tài khoản</th>
+                        <th scope="col" role="columnheader" class="list-table__actions">Thao tác</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                     {% for e in emps %}
-                        <tr>
-                            <td><a href="{% url 'staff:employee_detail' e.pk %}">{{ e.code }}</a></td>
-                            <td><a href="{% url 'staff:employee_detail' e.pk %}">{{ e.full_name }}</a></td>
-                            <td>{{ e.phone }}</td>
-                            <td>{{ e.hire_date|date:"d/m/Y" }}</td>
-                            <td>
-                                {% if e.status == "working" %}
-                                    <span class="badge badge--success">{{ e.get_status_display }}</span>
-                                {% else %}
-                                    <span class="badge badge--danger">{{ e.get_status_display }}</span>
-                                {% endif %}
+                        <tr role="row">
+                            <td role="cell" class="list-table__primary">
+                                <a href="{% url 'staff:employee_detail' e.pk %}" class="list-table__link list-table__title">{{ e.full_name }}</a>
+                                <span class="list-table__meta"><span class="list-table__code">{{ e.code }}</span></span>
                             </td>
-                            <td>
+                            <td role="cell" class="list-table__nowrap" data-label="SĐT">{{ e.phone }}</td>
+                            <td role="cell" class="list-table__nowrap" data-label="Ngày vào làm">{{ e.hire_date|date:"d/m/Y" }}</td>
+                            <td role="cell" class="list-table__status">
+                                {% include "components/status_badge.html" with label=e.get_status_display variant=e.status_variant only %}
+                            </td>
+                            <td role="cell" class="list-table__wrap" data-label="Tài khoản">
                                 {% if e.user %}
                                     {{ e.user.username }}
                                     {% if not e.user.is_active %}
-                                        <span class="badge badge--muted">Đã khóa</span>
+                                        {% include "components/status_badge.html" with label="Đã khóa" variant="neutral" only %}
                                     {% endif %}
                                 {% else %}
                                     —
                                 {% endif %}
                             </td>
-                            <td>
-                                <div class="table-action-group">
+                            <td role="cell" class="list-table__actions">
+                                <div class="list-table__action-group">
                                     {% url 'staff:employee_detail' e.pk as detail_url %}
                                     {% url 'staff:employee_edit' e.pk as edit_url %}
                                     {% include "components/button.html" with label="Chi tiết" href=detail_url variant="link" size="sm" only %}
-                                    {% include "components/button.html" with label="Sửa" href=edit_url variant="link" size="sm" only %}
+                                    {% include "components/button.html" with label="Sửa" href=edit_url variant="secondary" size="sm" only %}
                                 </div>
                             </td>
                         </tr>
                     {% empty %}
-                        <tr>
-                            <td colspan="7" class="data-table__empty">
+                        <tr role="row" class="list-table__empty-row">
+                            <td role="cell" colspan="6" class="data-table__empty">
                                 {% if is_filtered %}
                                     Không tìm thấy nhân viên phù hợp. Vui lòng thay đổi điều kiện tìm kiếm.
                                 {% else %}

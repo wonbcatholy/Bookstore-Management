@@ -53,11 +53,7 @@
             <div class="customer-detail__row">
                 <dt>Trạng thái</dt>
                 <dd>
-                    {% if e.status == "working" %}
-                        <span class="badge badge--success">{{ e.get_status_display }}</span>
-                    {% else %}
-                        <span class="badge badge--danger">{{ e.get_status_display }}</span>
-                    {% endif %}
+                    {% include "components/status_badge.html" with label=e.get_status_display variant=employee_status_variant only %}
                 </dd>
             </div>
             <div class="customer-detail__row">
@@ -65,11 +61,7 @@
                 <dd>
                     {% if e.user %}
                         {{ e.user.username }}
-                        {% if e.user.is_active %}
-                            <span class="badge badge--success">Đang hoạt động</span>
-                        {% else %}
-                            <span class="badge badge--danger">Đã khóa</span>
-                        {% endif %}
+                        {% include "components/status_badge.html" with label=user_status_label variant=user_status_variant only %}
                     {% else %}
                         —
                     {% endif %}
@@ -103,24 +95,24 @@
         </section>
     {% endif %}
 
-    <section class="card" aria-labelledby="employee-logs-title">
+    <section class="card list-results-card" aria-labelledby="employee-logs-title">
         <h2 id="employee-logs-title" class="section-title">Lịch sử thay đổi</h2>
-        <div class="table-responsive" tabindex="0">
-            <table class="data-table data-table--compact data-table--striped">
-                <thead>
-                    <tr>
-                        <th scope="col">Thời điểm</th>
-                        <th scope="col">Người thực hiện</th>
-                        <th scope="col">Thao tác</th>
-                        <th scope="col">Chi tiết</th>
+        <div class="table-responsive list-table-wrap" tabindex="0">
+            <table class="data-table data-table--compact data-table--striped list-table list-table--cards" role="table">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th scope="col" role="columnheader">Thời điểm</th>
+                        <th scope="col" role="columnheader">Người thực hiện</th>
+                        <th scope="col" role="columnheader">Thao tác</th>
+                        <th scope="col" role="columnheader">Chi tiết</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                     {% for entry in logs %}
-                        <tr>
-                            <td>{{ entry.created_at|localtime|date:"d/m/Y H:i" }}</td>
-                            <td>{% if entry.actor %}{{ entry.actor.username }}{% else %}—{% endif %}</td>
-                            <td>
+                        <tr role="row">
+                            <td role="cell" class="list-table__nowrap" data-label="Thời điểm">{{ entry.created_at|localtime|date:"d/m/Y H:i" }}</td>
+                            <td role="cell" class="list-table__wrap" data-label="Người thực hiện">{% if entry.actor %}{{ entry.actor.username }}{% else %}—{% endif %}</td>
+                            <td role="cell" class="list-table__nowrap" data-label="Thao tác">
                                 {% if entry.action == "employee.create" %}
                                     Tạo hồ sơ
                                 {% elif entry.action == "employee.update" %}
@@ -131,11 +123,11 @@
                                     {{ entry.action }}
                                 {% endif %}
                             </td>
-                            <td class="staff-table__wrap">{{ entry.detail|default:"—" }}</td>
+                            <td role="cell" class="list-table__wrap list-table__stack" data-label="Chi tiết">{{ entry.detail|default:"—" }}</td>
                         </tr>
                     {% empty %}
-                        <tr>
-                            <td colspan="4" class="data-table__empty">Chưa có lịch sử thay đổi nào.</td>
+                        <tr role="row" class="list-table__empty-row">
+                            <td role="cell" colspan="4" class="data-table__empty">Chưa có lịch sử thay đổi nào.</td>
                         </tr>
                     {% endfor %}
                 </tbody>

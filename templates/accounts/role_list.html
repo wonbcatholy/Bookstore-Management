@@ -12,31 +12,33 @@
 {% endblock %}
 
 {% block content %}
-    <section class="customer-results" aria-label="Danh sách vai trò">
-        <div class="table-responsive" tabindex="0">
-            <table class="data-table data-table--striped">
-                <thead>
-                    <tr>
-                        <th scope="col">Vai trò</th>
-                        <th scope="col">Mô tả</th>
-                        <th scope="col" class="data-table__number">Số tài khoản</th>
-                        <th scope="col">Thao tác</th>
+    <section class="card list-results-card" aria-label="Danh sách vai trò">
+        <div class="table-responsive list-table-wrap" tabindex="0">
+            <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th scope="col" role="columnheader">Vai trò</th>
+                        <th scope="col" role="columnheader">Mô tả</th>
+                        <th scope="col" role="columnheader" class="list-table__num">Số tài khoản</th>
+                        <th scope="col" role="columnheader" class="list-table__actions">Thao tác</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                     {% for row in role_rows %}
-                        <tr>
-                            <td><span class="badge badge--role">{{ row.label }}</span></td>
-                            <td class="staff-table__wrap">{{ row.description|default:"—" }}</td>
-                            <td class="data-table__number">{{ row.user_count }}</td>
-                            <td>
-                                {% url 'accounts:role_permissions' row.name as perm_url %}
-                                {% include "components/button.html" with label="Xem phân quyền" href=perm_url variant="secondary" size="sm" only %}
+                        <tr role="row">
+                            <td role="cell" class="list-table__primary"><span class="badge badge--role">{{ row.label }}</span></td>
+                            <td role="cell" class="list-table__wrap list-table__stack" data-label="Mô tả">{{ row.description|default:"—" }}</td>
+                            <td role="cell" class="list-table__num" data-label="Số tài khoản">{{ row.user_count }}</td>
+                            <td role="cell" class="list-table__actions">
+                                <div class="list-table__action-group">
+                                    {% url 'accounts:role_permissions' row.name as perm_url %}
+                                    {% include "components/button.html" with label="Xem phân quyền" href=perm_url variant="secondary" size="sm" only %}
+                                </div>
                             </td>
                         </tr>
                     {% empty %}
-                        <tr>
-                            <td colspan="4" class="data-table__empty">Chưa có vai trò nào trong hệ thống.</td>
+                        <tr role="row" class="list-table__empty-row">
+                            <td role="cell" colspan="4" class="data-table__empty">Chưa có vai trò nào trong hệ thống.</td>
                         </tr>
                     {% endfor %}
                 </tbody>

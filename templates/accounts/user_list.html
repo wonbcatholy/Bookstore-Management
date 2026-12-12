@@ -17,64 +17,68 @@
 {% endblock %}
 
 {% block content %}
-    <section class="card customer-search" aria-label="Tìm kiếm tài khoản">
-        <form method="get" class="customer-search__form" role="search">
-            <div class="form-group customer-search__keyword">
-                <label class="form-label" for="id_q">Tìm kiếm</label>
-                <div class="form-control-wrap">
-                    <input
-                        type="text"
-                        id="id_q"
-                        name="q"
-                        value="{{ q }}"
-                        placeholder="Nhập tên đăng nhập hoặc email..."
-                    >
+    <section class="card list-filter-card" aria-label="Tìm kiếm tài khoản">
+        <form method="get" class="ui-form" role="search" novalidate>
+            <div class="list-filter-bar">
+                <div class="form-group list-filter-bar__keyword">
+                    <label class="form-label" for="id_q">Tìm kiếm</label>
+                    <div class="form-control-wrap">
+                        <input
+                            type="search"
+                            id="id_q"
+                            name="q"
+                            value="{{ q }}"
+                            placeholder="Nhập tên đăng nhập hoặc email..."
+                        >
+                    </div>
                 </div>
-            </div>
-            <div class="customer-search__actions">
-                {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
-                {% if q %}
-                    {% url 'accounts:user_list' as list_url %}
-                    {% include "components/button.html" with label="Xóa bộ lọc" href=list_url variant="secondary" only %}
-                {% endif %}
+                <div class="list-filter-bar__actions">
+                    {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                    {% if q %}
+                        {% url 'accounts:user_list' as list_url %}
+                        {% include "components/button.html" with label="Xóa bộ lọc" href=list_url variant="secondary" only %}
+                    {% endif %}
+                </div>
             </div>
         </form>
     </section>
 
-    <section class="customer-results" aria-label="Danh sách tài khoản">
-        <p class="customer-results__summary">
+    <section class="card list-results-card" aria-label="Danh sách tài khoản">
+        <p class="list-results-card__summary">
             {% if q %}
-                Tìm thấy {{ user_rows|length }} tài khoản phù hợp
+                Tìm thấy <strong>{{ user_rows|length }}</strong> tài khoản phù hợp.
             {% else %}
-                Tổng số {{ user_rows|length }} tài khoản
+                Tổng số <strong>{{ user_rows|length }}</strong> tài khoản.
             {% endif %}
         </p>
 
-        <div class="table-responsive" tabindex="0">
-            <table class="data-table data-table--striped data-table--compact user-table">
-                <thead>
-                    <tr>
-                        <th scope="col">Tên đăng nhập</th>
-                        <th scope="col">Email</th>
-                        <th scope="col">Nhân viên liên kết</th>
-                        <th scope="col">Vai trò</th>
-                        <th scope="col">Trạng thái</th>
-                        <th scope="col">Thao tác</th>
+        <div class="table-responsive list-table-wrap" tabindex="0">
+            <table class="data-table data-table--striped data-table--compact list-table list-table--dense list-table--cards user-table" role="table">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th scope="col" role="columnheader">Tài khoản</th>
+                        <th scope="col" role="columnheader">Nhân viên liên kết</th>
+                        <th scope="col" role="columnheader">Vai trò</th>
+                        <th scope="col" role="columnheader">Trạng thái</th>
+                        <th scope="col" role="columnheader">Thao tác</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                     {% for row in user_rows %}
-                        <tr>
-                            <td class="user-table__username"><strong>{{ row.user.username }}</strong></td>
-                            <td class="user-table__email">{{ row.user.email|default:"—" }}</td>
-                            <td class="user-table__employee">
+                        <tr role="row">
+                            <td role="cell" class="list-table__primary user-table__account">
+                                <span class="list-table__title user-table__username">{{ row.user.username }}</span>
+                                <span class="list-table__meta user-table__email">{{ row.user.email|default:"—" }}</span>
+                            </td>
+                            <td role="cell" class="list-table__wrap list-table__stack user-table__employee" data-label="Nhân viên">
                                 {% if row.employee %}
-                                    <a href="{% url 'staff:employee_detail' row.employee.pk %}">{{ row.employee.code }} – {{ row.employee.full_name }}</a>
+                                    <a href="{% url 'staff:employee_detail' row.employee.pk %}" class="list-table__link list-table__title">{{ row.employee.full_name }}</a>
+                                    <span class="list-table__meta"><span class="list-table__code">{{ row.employee.code }}</span></span>
                                 {% else %}
                                     —
                                 {% endif %}
                             </td>
-                            <td>
+                            <td role="cell" class="user-table__roles list-table__stack" data-label="Vai trò">
                                 <div class="role-badge-list">
                                     {% for role_label in row.role_labels %}
                                         <span class="badge badge--role">{{ role_label }}</span>
@@ -83,14 +87,10 @@
                                     {% endfor %}
                                 </div>
                             </td>
-                            <td>
-                                {% if row.user.is_active %}
-                                    <span class="badge badge--success">Đang hoạt động</span>
-                                {% else %}
-                                    <span class="badge badge--danger">Đã khóa</span>
-                                {% endif %}
+                            <td role="cell" class="list-table__status">
+                                {% include "components/status_badge.html" with label=row.status_label variant=row.status_variant only %}
                             </td>
-                            <td class="user-table__actions">
+                            <td role="cell" class="list-table__actions user-table__actions">
                                 <div class="table-action-group">
                                     {% url 'accounts:user_edit' row.user.pk as edit_url %}
                                     {% include "components/button.html" with label="Sửa" href=edit_url variant="secondary" size="sm" only %}
@@ -98,7 +98,7 @@
                                     {% if row.user.is_active %}
                                         {% if row.user.pk != request.user.pk %}
                                             <details class="inline-disclosure">
-                                                <summary class="btn btn--danger btn--sm inline-disclosure__summary">Khóa</summary>
+                                                <summary class="btn btn--danger-outline btn--sm inline-disclosure__summary">Khóa</summary>
                                                 <form method="post" action="{% url 'accounts:user_lock' row.user.pk %}" class="inline-disclosure__panel">
                                                     {% csrf_token %}
                                                     <div class="form-group">
@@ -130,8 +130,8 @@
                             </td>
                         </tr>
                     {% empty %}
-                        <tr>
-                            <td colspan="6" class="data-table__empty">
+                        <tr role="row" class="list-table__empty-row">
+                            <td role="cell" colspan="5" class="data-table__empty">
                                 {% if q %}
                                     Không tìm thấy tài khoản phù hợp với từ khóa "{{ q }}".
                                 {% else %}
