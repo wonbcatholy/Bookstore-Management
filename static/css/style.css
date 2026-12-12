@@ -1235,8 +1235,13 @@ code {
 }
 
 @media (min-width: 1024px) {
-    .list-table__action-group--nowrap {
+    .list-table__action-group {
         flex-wrap: nowrap;
+    }
+
+    .list-table th.list-table__actions,
+    .list-table td.list-table__actions {
+        width: 1%;
     }
 }
 

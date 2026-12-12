@@ -1618,7 +1618,7 @@ class CatalogCodeReuseStalenessAndHistoryTests(TestCase):
         self.assertIn("list-filter-bar", html)
         self.assertIn("list-results-card", html)
         self.assertIn("list-table--cards", html)
-        self.assertIn("list-table__action-group--nowrap", html)
+        self.assertIn("list-table__action-group", html)
         self.assertIn('role="table"', html)
         self.assertIn('role="columnheader"', html)
         self.assertIn('role="cell"', html)

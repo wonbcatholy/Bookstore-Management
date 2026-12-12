@@ -93,7 +93,7 @@
                                     {% include "components/status_badge.html" with label=row.status_label is_inactive=row.is_discontinued only %}
                                 </td>
                                 <td role="cell" class="list-table__actions">
-                                    <div class="list-table__action-group list-table__action-group--nowrap">
+                                    <div class="list-table__action-group">
                                         {% include "components/button.html" with label="Xem" href=row.detail_url variant="link" size="sm" only %}
                                         {% if can_manage %}
                                             {% include "components/button.html" with label="Sửa" href=row.edit_url variant="secondary" size="sm" only %}

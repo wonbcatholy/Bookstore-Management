@@ -731,10 +731,27 @@ class UiKitAndComponentTests(TestCase):
         ):
             self.assertIn(marker, mobile_css)
 
-        # Catalog desktop single-line action group rule.
-        self.assertRegex(
+        # Desktop single-line action groups across all list pages (including customer, catalog, and accounts).
+        desktop_actions_match = re.search(
+            r"@media\s*\(min-width:\s*1024px\)\s*\{([\s\S]*?)\n\}",
             css,
-            r"@media\s*\(min-width:\s*1024px\)\s*\{\s*\.list-table__action-group--nowrap\s*\{\s*flex-wrap:\s*nowrap;",
+        )
+        self.assertIsNotNone(desktop_actions_match)
+        desktop_actions_css = desktop_actions_match.group(1)
+        self.assertRegex(
+            desktop_actions_css,
+            r"\.list-table__action-group\s*\{\s*flex-wrap:\s*nowrap;",
+        )
+        self.assertRegex(
+            desktop_actions_css,
+            r"\.list-table th\.list-table__actions,\s*\.list-table td\.list-table__actions\s*\{\s*width:\s*1%;",
+        )
+        self.assertNotIn("list-table__action-group--nowrap", css)
+
+        modules_css = (settings.BASE_DIR / "static" / "css" / "modules.css").read_text(encoding="utf-8")
+        self.assertRegex(
+            modules_css,
+            r"@media\s*\(min-width:\s*1024px\)\s*\{\s*\.table-action-group\s*\{\s*flex-wrap:\s*nowrap;",
         )
 
         # Warning badge variant exists and keeps accessible contrast.

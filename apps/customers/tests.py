@@ -540,6 +540,16 @@ class LoyaltyViewTests(TestCase):
         self.client.force_login(admin)
 
         # Customer list: card, summary wording, primary cell, dot badges, filter clear behaviour.
+        long_name = "Nguyễn Thị Thanh Huyền Minh Phương Thảo1"
+        long_email = "nguyen.thi.thanh.huyen.minh@bookstore.vn"
+        self.assertEqual(len(long_name), 40)
+        self.assertEqual(len(long_email), 40)
+        long_customer = KhachHang.objects.create(
+            ho_ten=long_name,
+            so_dien_thoai="0905000088",
+            email=long_email,
+        )
+
         list_url = reverse("customers:list")
         res = self.client.get(list_url)
         html = res.content.decode("utf-8")
@@ -549,7 +559,13 @@ class LoyaltyViewTests(TestCase):
         self.assertIn('role="table"', html)
         self.assertIn('data-label="SĐT"', html)
         self.assertIn('data-label="Email"', html)
-        self.assertIn("Hiển thị <strong>1–3</strong> trong tổng số <strong>3</strong> khách hàng.", html)
+        self.assertIn(long_name, html)
+        self.assertIn(long_email, html)
+        self.assertRegex(
+            html,
+            rf'<td[^>]*class="list-table__actions"[^>]*>[\s\S]*?<div class="list-table__action-group">[\s\S]*?{re.escape(reverse("customers:detail", args=[long_customer.pk]))}[\s\S]*?Xem[\s\S]*?{re.escape(reverse("customers:update", args=[long_customer.pk]))}[\s\S]*?Sửa[\s\S]*?</div>',
+        )
+        self.assertIn("Hiển thị <strong>1–4</strong> trong tổng số <strong>4</strong> khách hàng.", html)
         self.assertIn('<span class="badge badge--dot badge--success">Đang hoạt động</span>', html)
         self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng hoạt động</span>', html)
         self.assertNotIn("badge--status-active", html)
@@ -567,7 +583,7 @@ class LoyaltyViewTests(TestCase):
         self.assertIn("list-results-card", loy_html)
         self.assertIn("list-table--cards", loy_html)
         self.assertIn("sắp xếp theo điểm giảm dần", loy_html)
-        self.assertIn("Hiển thị <strong>1–3</strong> trong tổng số <strong>3</strong> khách hàng", loy_html)
+        self.assertIn("Hiển thị <strong>1–4</strong> trong tổng số <strong>4</strong> khách hàng", loy_html)
         self.assertIn('<span class="badge badge--dot badge--success">Đang hoạt động</span>', loy_html)
         self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng hoạt động</span>', loy_html)
         self.assertIn('data-label="Điểm hiện tại"', loy_html)

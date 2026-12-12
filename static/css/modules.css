@@ -140,6 +140,16 @@
     align-items: flex-start;
 }
 
+@media (min-width: 1024px) {
+    .table-action-group {
+        flex-wrap: nowrap;
+    }
+
+    .table-action-group:has(.inline-disclosure[open]) {
+        flex-wrap: wrap;
+    }
+}
+
 .inline-action-form {
     margin: 0;
     display: inline-flex;
