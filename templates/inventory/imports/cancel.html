@@ -37,7 +37,7 @@
                 <div class="book-detail-list__item">
                     <dt class="book-detail-list__term">Trạng thái hiện tại</dt>
                     <dd class="book-detail-list__value">
-                        <span class="badge {{ receipt.status_badge_class }}">{{ receipt.status_label }}</span>
+                        {% include "components/status_badge.html" with label=receipt.status_label badge_class=receipt.status_badge_class only %}
                     </dd>
                 </div>
                 <div class="book-detail-list__item">

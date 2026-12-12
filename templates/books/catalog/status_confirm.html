@@ -52,9 +52,7 @@
                 <div class="book-detail-list__item">
                     <dt class="book-detail-list__term">Trạng thái hiện tại</dt>
                     <dd class="book-detail-list__value">
-                        <span class="badge {% if item.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
-                            {{ item.status_label }}
-                        </span>
+                        {% include "components/status_badge.html" with label=item.status_label is_inactive=item.is_discontinued only %}
                     </dd>
                 </div>
             </dl>

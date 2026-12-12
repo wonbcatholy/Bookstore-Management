@@ -12,60 +12,71 @@
 {% endblock %}
 
 {% block content %}
-    <section class="card customer-search" aria-labelledby="stock-search-title">
+    <section class="card list-filter-card" aria-labelledby="stock-search-title">
         <h2 id="stock-search-title" class="sr-only">Tra cứu tồn kho</h2>
-        <form method="get" class="customer-search__form" role="search">
-            {% include "components/form_field.html" with field=search_form.q extra_class="customer-search__keyword" only %}
-            {% include "components/form_field.html" with field=search_form.trang_thai_kinh_doanh extra_class="customer-search__status" only %}
-            {% include "components/form_field.html" with field=search_form.tinh_trang_ton extra_class="customer-search__status" only %}
-            <div class="customer-search__actions">
-                {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
-                {% if is_filtered %}
-                    {% url 'inventory:stock' as stock_url %}
-                    {% include "components/button.html" with label="Xóa bộ lọc" href=stock_url variant="secondary" only %}
-                {% endif %}
+        <form method="get" class="ui-form" role="search" novalidate>
+            <div class="list-filter-bar">
+                {% include "components/form_field.html" with field=search_form.q extra_class="list-filter-bar__keyword" only %}
+                {% include "components/form_field.html" with field=search_form.trang_thai_kinh_doanh extra_class="list-filter-bar__status" only %}
+                {% include "components/form_field.html" with field=search_form.tinh_trang_ton extra_class="list-filter-bar__status" only %}
+                <div class="list-filter-bar__actions">
+                    {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                    {% if is_filtered %}
+                        {% url 'inventory:stock' as stock_url %}
+                        {% include "components/button.html" with label="Xóa bộ lọc" href=stock_url variant="secondary" only %}
+                    {% endif %}
+                </div>
             </div>
         </form>
     </section>
 
-    <section aria-labelledby="stock-results-title">
-        <h2 id="stock-results-title" class="customer-results__summary">
-            {% if is_filtered %}Tìm thấy {{ page_obj.paginator.count }} đầu sách phù hợp{% else %}Tổng số {{ page_obj.paginator.count }} đầu sách{% endif %}
-        </h2>
+    <section class="card list-results-card" aria-label="Danh sách tồn kho">
+        {% if page_obj.paginator.count > 0 %}
+            <p class="list-results-card__summary">
+                {% if is_filtered %}
+                    Tìm thấy <strong>{{ page_obj.paginator.count }}</strong> đầu sách phù hợp (hiển thị {{ page_obj.start_index }}–{{ page_obj.end_index }}).
+                {% else %}
+                    Hiển thị <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> trong tổng số <strong>{{ page_obj.paginator.count }}</strong> đầu sách.
+                {% endif %}
+            </p>
+        {% endif %}
 
-        <div class="table-responsive" tabindex="0">
-            <table class="data-table data-table--striped">
-                <thead>
-                    <tr>
-                        <th scope="col">Mã sách</th>
-                        <th scope="col">Tên sách</th>
-                        <th scope="col">ISBN</th>
-                        <th scope="col">Trạng thái kinh doanh</th>
-                        <th scope="col" class="data-table__number">Số lượng tồn</th>
+        <div class="table-responsive list-table-wrap" tabindex="0">
+            <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th scope="col" role="columnheader">Sách</th>
+                        <th scope="col" role="columnheader">Trạng thái kinh doanh</th>
+                        <th scope="col" role="columnheader" class="list-table__num">Số lượng tồn</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                     {% for book in books %}
-                        <tr>
-                            <td>{{ book.ma_sach }}</td>
-                            <td>{{ book.ten_sach }}</td>
-                            <td>{{ book.isbn }}</td>
-                            <td>{{ book.get_trang_thai_kinh_doanh_display }}</td>
-                            <td class="data-table__number">
+                        <tr role="row">
+                            <td role="cell" class="list-table__primary">
+                                <span class="list-table__title">{{ book.ten_sach }}</span>
+                                <span class="list-table__meta">
+                                    <span class="list-table__code">{{ book.ma_sach }}</span>{% if book.isbn %}, <span class="list-table__code">{{ book.isbn }}</span>{% endif %}
+                                </span>
+                            </td>
+                            <td role="cell" class="list-table__status">
+                                {% include "components/status_badge.html" with label=book.get_trang_thai_kinh_doanh_display is_active=book.business_status_is_active only %}
+                            </td>
+                            <td role="cell" class="list-table__num" data-label="Tồn">
                                 {% if book.ton_kho %}
                                     {% if book.ton_kho.so_luong_ton == 0 %}
-                                        <span class="badge badge--muted">Hết hàng</span>
+                                        {% include "components/status_badge.html" with label="Hết hàng" variant="danger" only %}
                                     {% else %}
                                         {{ book.ton_kho.so_luong_ton }}
                                     {% endif %}
                                 {% else %}
-                                    <span class="badge badge--muted" title="Chưa có bản ghi tồn kho">Chưa xác định</span>
+                                    {% include "components/status_badge.html" with label="Chưa xác định" variant="neutral" title="Chưa có bản ghi tồn kho" only %}
                                 {% endif %}
                             </td>
                         </tr>
                     {% empty %}
-                        <tr>
-                            <td colspan="5" class="data-table__empty">
+                        <tr role="row" class="list-table__empty-row">
+                            <td role="cell" colspan="3" class="data-table__empty">
                                 {% if is_filtered %}Không tìm thấy sách phù hợp. Vui lòng thay đổi điều kiện tra cứu.{% else %}Chưa có đầu sách nào.{% endif %}
                             </td>
                         </tr>

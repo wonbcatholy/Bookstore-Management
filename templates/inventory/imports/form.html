@@ -41,7 +41,7 @@
                     <div class="book-detail-list__item">
                         <dt class="book-detail-list__term">Trạng thái</dt>
                         <dd class="book-detail-list__value">
-                            <span class="badge {{ receipt.status_badge_class }}">{{ receipt.status_label }}</span>
+                            {% include "components/status_badge.html" with label=receipt.status_label badge_class=receipt.status_badge_class only %}
                         </dd>
                     </div>
                     <div class="book-detail-list__item">
@@ -105,7 +105,7 @@
                                             {{ line_form.preview_line_total_display }}
                                         </td>
                                         <td class="import-lines-table__action-cell">
-                                            <button type="button" class="btn btn--danger btn--sm" data-remove-import-line>
+                                            <button type="button" class="btn btn--danger-outline btn--sm" data-remove-import-line>
                                                 Xóa dòng
                                             </button>
                                         </td>
@@ -142,7 +142,7 @@
                         </td>
                         <td class="book-table__num import-lines-table__line-total" data-line-total>0 ₫</td>
                         <td class="import-lines-table__action-cell">
-                            <button type="button" class="btn btn--danger btn--sm" data-remove-import-line>
+                            <button type="button" class="btn btn--danger-outline btn--sm" data-remove-import-line>
                                 Xóa dòng
                             </button>
                         </td>

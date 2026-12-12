@@ -457,7 +457,11 @@ class ImportListAndFilterTests(ImportTestBase):
         self.assertContains(res, "Nguyễn Văn Thủ Kho")
         self.assertContains(res, "150.000 ₫")
         self.assertContains(res, "Đã xác nhận")
-        self.assertContains(res, '<td class="book-table__wrap">—</td>', html=True)
+        self.assertContains(
+            res,
+            '<td role="cell" class="list-table__wrap list-table__stack" data-label="Nhà cung cấp">—</td>',
+            html=True,
+        )
 
     def test_book_title_filter_shows_matching_books_with_quantity_and_price(self):
         receipt = create_import_receipt(
