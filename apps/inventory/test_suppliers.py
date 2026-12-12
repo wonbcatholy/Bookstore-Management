@@ -585,7 +585,7 @@ class SupplierListAndDetailTests(SupplierViewTestMixin, TestCase):
         )
         self.assertEqual(page1.status_code, 200)
         self.assertEqual(len(page1.context["rows"]), 20)
-        self.assertContains(page1, 'class="book-pagination"')
+        self.assertContains(page1, 'class="pagination"')
         next_url = page1.context["next_page_url"]
         self.assertIn("q=sach+viet", next_url)
         self.assertIn("trang_thai=DANG_HOP_TAC", next_url)
@@ -1326,6 +1326,18 @@ class SupplierDatabaseErrorTests(SupplierViewTestMixin, TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertContains(res, supplier_services.SAVE_ERROR_MESSAGE)
         self.assertNotContains(res, supplier_services.DELETE_SUCCESS_MESSAGE)
+
+    def test_status_confirm_failed_submit_has_at_most_one_alert_region(self):
+        disc_url = reverse("inventory:supplier_discontinue", kwargs={"code": "NCC01"})
+        token = self.get_token(disc_url, "supplier_token")
+        res = self.client.post(disc_url, {"supplier_token": token, "ly_do": ""})
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+        self.assertIn("Còn 1 trường cần sửa", html)
+        self.assertIn('href="#id_ly_do"', html)
+        self.assertIn('role="group"', html)
+        self.assertIn("data-error-summary-autofocus", html)
+        self.assertLessEqual(html.count('role="alert"'), 1)
 
 
 class SeedSuppliersCommandTests(TestCase):

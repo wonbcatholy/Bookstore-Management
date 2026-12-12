@@ -307,9 +307,26 @@ class StaffViewsTests(TestCase):
             },
         )
         self.assertEqual(res_create_fail.status_code, 200)
-        self.assertContains(res_create_fail, "alert--error")
+        self.assertContains(res_create_fail, "data-error-summary")
+        self.assertContains(res_create_fail, "data-error-summary-autofocus")
+        self.assertContains(
+            res_create_fail,
+            '<p class="error-summary__text">SĐT phải gồm 10 chữ số và bắt đầu bằng 0.</p>',
+            html=True,
+        )
         self.assertContains(res_create_fail, "SĐT phải gồm 10 chữ số")
         self.assertContains(res_create_fail, 'value="2025-04-12"')
+
+        # Empty submit lists required fields in the shared error summary with links
+        res_create_empty = self.client.post(
+            create_url, {"full_name": "", "phone": "", "hire_date": ""}
+        )
+        self.assertEqual(res_create_empty.status_code, 200)
+        self.assertContains(res_create_empty, "data-error-summary")
+        self.assertContains(res_create_empty, "Còn 3 trường cần sửa")
+        self.assertContains(res_create_empty, 'href="#id_full_name"')
+        self.assertContains(res_create_empty, 'href="#id_phone"')
+        self.assertContains(res_create_empty, 'href="#id_hire_date"')
 
         # GET edit keeps ISO hire_date value for <input type="date">
         edit_url = reverse("staff:employee_edit", kwargs={"pk": self.sales_emp.pk})
@@ -319,7 +336,7 @@ class StaffViewsTests(TestCase):
         self.assertContains(res_edit, 'value="2025-01-05"')
         self.assertContains(res_edit, f'href="{reverse("staff:employee_list")}"')
 
-        # Failed POST on edit preserves updated date value and shows error
+        # Failed POST on edit preserves updated date value and shows error in summary
         res_edit_fail = self.client.post(
             edit_url,
             {
@@ -329,6 +346,12 @@ class StaffViewsTests(TestCase):
             },
         )
         self.assertEqual(res_edit_fail.status_code, 200)
+        self.assertContains(res_edit_fail, "data-error-summary")
+        self.assertContains(
+            res_edit_fail,
+            '<p class="error-summary__text">SĐT đã thuộc về nhân viên khác.</p>',
+            html=True,
+        )
         self.assertContains(res_edit_fail, "SĐT đã thuộc về nhân viên khác.")
         self.assertContains(res_edit_fail, 'value="2025-03-19"')
 
@@ -477,11 +500,33 @@ class StaffViewsTests(TestCase):
             },
         )
         self.assertEqual(res_fail.status_code, 200)
-        self.assertContains(res_fail, "alert--error")
+        self.assertContains(res_fail, "data-error-summary")
+        self.assertContains(res_fail, "data-error-summary-autofocus")
+        self.assertContains(
+            res_fail,
+            '<p class="error-summary__text">Giờ vào phải nhỏ hơn giờ ra.</p>',
+            html=True,
+        )
         self.assertContains(res_fail, "Giờ vào phải nhỏ hơn giờ ra.")
         self.assertContains(res_fail, 'value="2025-03-05"')
         self.assertContains(res_fail, 'value="17:00"')
         self.assertContains(res_fail, 'value="08:00"')
+
+        # Missing required reason lists the field in the shared error summary with a link
+        res_missing_reason = self.client.post(
+            adjust_url,
+            {
+                "employee": str(self.sales_emp.pk),
+                "work_date": "2025-03-05",
+                "check_in": "08:00",
+                "check_out": "17:00",
+                "reason": "",
+            },
+        )
+        self.assertEqual(res_missing_reason.status_code, 200)
+        self.assertContains(res_missing_reason, "data-error-summary")
+        self.assertContains(res_missing_reason, "Còn 1 trường cần sửa")
+        self.assertContains(res_missing_reason, 'href="#id_reason"')
 
         # History entries including null old times and null edited_by
         services.adjust_attendance(

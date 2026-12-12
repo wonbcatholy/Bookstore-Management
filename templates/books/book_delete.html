@@ -22,7 +22,7 @@
             {% if blocked_messages %}
                 {% include "components/messages.html" with messages=blocked_messages dismissible=False only %}
             {% elif not is_blocked %}
-                <div class="alert alert--warning" role="alert">
+                <div class="alert alert--warning" role="note">
                     <div class="alert__body">
                         <p class="alert__text">
                             Hành động này sẽ xóa vĩnh viễn đầu sách khỏi hệ thống và ghi lại bản chụp vào nhật ký thao tác.
@@ -68,9 +68,7 @@
                 <div class="book-detail-list__item">
                     <dt class="book-detail-list__term">Trạng thái kinh doanh</dt>
                     <dd class="book-detail-list__value">
-                        <span class="badge {% if book.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
-                            {{ book.trang_thai_label }}
-                        </span>
+                        {% include "books/_status_badge.html" with is_discontinued=book.is_discontinued label=book.trang_thai_label only %}
                     </dd>
                 </div>
             </dl>

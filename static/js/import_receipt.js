@@ -63,6 +63,118 @@
 
         var PREFIX_ATTRS = ["name", "id", "for", "aria-describedby"];
 
+        // Track error summary items against live DOM controls so deleting or
+        // renumbering receipt rows never leaves stale or misdirected links.
+        var errorSummary = editor.querySelector("[data-error-summary]");
+        var errorSummaryTitle = errorSummary
+            ? errorSummary.querySelector("[data-error-summary-title]")
+            : null;
+        var errorSummaryList = errorSummary
+            ? errorSummary.querySelector("[data-error-summary-list]")
+            : null;
+        var errorSummaryGeneral = errorSummary
+            ? errorSummary.querySelector("[data-error-summary-general]")
+            : null;
+        var trackedSummaryItems = [];
+
+        if (errorSummaryList) {
+            var summaryNodes = errorSummaryList.querySelectorAll("[data-error-summary-item]");
+            for (var sIdx = 0; sIdx < summaryNodes.length; sIdx += 1) {
+                var li = summaryNodes[sIdx];
+                var link = li.querySelector('a[href^="#"]');
+                var targetId =
+                    li.getAttribute("data-error-target") ||
+                    (link ? link.getAttribute("href").slice(1) : "");
+                var control = targetId ? document.getElementById(targetId) : null;
+                var rowEl =
+                    control && control.closest
+                        ? control.closest("[data-import-line-row]")
+                        : null;
+                trackedSummaryItems.push({
+                    li: li,
+                    link: link,
+                    fieldKey: li.getAttribute("data-error-field-key") || targetId,
+                    baseLabel: li.getAttribute("data-error-base-label") || "",
+                    message: li.getAttribute("data-error-message") || "",
+                    control: control,
+                    row: rowEl && tbody.contains(rowEl) ? rowEl : null,
+                });
+            }
+        }
+
+        function syncErrorSummary() {
+            if (!errorSummary || trackedSummaryItems.length === 0) {
+                return;
+            }
+            var rows = Array.prototype.slice.call(
+                tbody.querySelectorAll("[data-import-line-row]")
+            );
+            var remainingFieldKeys = [];
+            var remainingItems = [];
+
+            for (var i = 0; i < trackedSummaryItems.length; i += 1) {
+                var entry = trackedSummaryItems[i];
+                if (entry.row) {
+                    var rowIndex = rows.indexOf(entry.row);
+                    if (rowIndex === -1) {
+                        if (entry.li.parentNode) {
+                            entry.li.parentNode.removeChild(entry.li);
+                        }
+                        continue;
+                    }
+                    var newLineNumber = rowIndex + 1;
+                    var currentId = entry.control ? entry.control.id : "";
+                    if (entry.link && currentId) {
+                        entry.link.setAttribute("href", "#" + currentId);
+                        entry.li.setAttribute("data-error-target", currentId);
+                    }
+                    if (entry.link && entry.baseLabel && entry.message) {
+                        entry.link.textContent =
+                            "Dòng " +
+                            String(newLineNumber) +
+                            " – " +
+                            entry.baseLabel +
+                            ": " +
+                            entry.message;
+                    }
+                    var lineFieldKey = currentId || entry.fieldKey;
+                    if (remainingFieldKeys.indexOf(lineFieldKey) === -1) {
+                        remainingFieldKeys.push(lineFieldKey);
+                    }
+                    remainingItems.push(entry);
+                } else {
+                    if (remainingFieldKeys.indexOf(entry.fieldKey) === -1) {
+                        remainingFieldKeys.push(entry.fieldKey);
+                    }
+                    remainingItems.push(entry);
+                }
+            }
+
+            trackedSummaryItems = remainingItems;
+            var remainingCount = remainingFieldKeys.length;
+            var hasGeneral = Boolean(
+                errorSummaryGeneral && errorSummaryGeneral.textContent.trim()
+            );
+
+            if (errorSummaryList) {
+                errorSummaryList.hidden = remainingItems.length === 0;
+            }
+            if (remainingCount > 0) {
+                errorSummary.hidden = false;
+                if (errorSummaryTitle) {
+                    errorSummaryTitle.textContent =
+                        "Còn " + String(remainingCount) + " trường cần sửa";
+                }
+            } else if (hasGeneral) {
+                errorSummary.hidden = false;
+                if (errorSummaryTitle) {
+                    errorSummaryTitle.textContent = "Vui lòng kiểm tra lại thông tin";
+                }
+            } else {
+                errorSummary.hidden = true;
+            }
+        }
+
         function setRowIndex(root, index) {
             var replacement = prefix + "-" + String(index) + "-";
             var nodes = root.querySelectorAll("*");
@@ -98,6 +210,7 @@
             }
             totalFormsInput.value = String(rows.length);
             updateAddButtonState(rows.length);
+            syncErrorSummary();
         }
 
         function recalculateAll() {

@@ -11,7 +11,7 @@ from django.utils.safestring import mark_safe
 from apps.books.models import NhaXuatBan, Sach, TacGia, TheLoai, TrangThaiSuDung
 from apps.books.search import (
     COMBINE_AND,
-    COMBINE_MODE_CHOICES,
+    COMBINE_OR,
     SORT_CHOICES,
     SORT_DEFAULT,
     SORT_PARAM_NAME,
@@ -47,6 +47,10 @@ DISCONTINUED_LOCKED_FIELDS: tuple[str, ...] = (
 )
 # Spinner step for price inputs (VND); typed values need not be multiples of it.
 PRICE_INPUT_STEP = "10000"
+COMBINE_MODE_DISPLAY_CHOICES: tuple[tuple[str, str], ...] = (
+    (COMBINE_AND, "Khớp tất cả điều kiện"),
+    (COMBINE_OR, "Khớp một trong các điều kiện"),
+)
 
 
 class _FallbackSortChoiceField(forms.ChoiceField):
@@ -83,6 +87,9 @@ class CategoryMultiSelectWidget(forms.CheckboxSelectMultiple):
 
     def use_required_attribute(self, initial) -> bool:
         return False
+
+    def id_for_label(self, id_: str, index: str | None = None) -> str:
+        return f"{id_}_trigger" if id_ else id_
 
     def render(self, name, value, attrs=None, renderer=None):
         attrs = attrs or {}
@@ -223,10 +230,10 @@ class BookSearchForm(forms.Form):
     ket_hop = forms.ChoiceField(
         label="Kết hợp điều kiện",
         required=False,
-        choices=COMBINE_MODE_CHOICES,
+        choices=COMBINE_MODE_DISPLAY_CHOICES,
         initial=COMBINE_AND,
         error_messages={
-            "invalid_choice": "Kiểu kết hợp điều kiện không hợp lệ (chỉ chấp nhận AND hoặc OR).",
+            "invalid_choice": "Kiểu kết hợp điều kiện không hợp lệ.",
         },
     )
     sap_xep = _FallbackSortChoiceField(

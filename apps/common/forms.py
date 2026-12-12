@@ -8,6 +8,8 @@ from django.contrib.auth import get_user_model
 class LoginForm(AuthenticationForm):
     """Django AuthenticationForm with explicit Vietnamese labels and messages."""
 
+    show_error_summary = False
+
     username = UsernameField(
         label="Tên đăng nhập hoặc Email",
         widget=forms.TextInput(

@@ -19,7 +19,7 @@
         {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
     {% elif book and form %}
         <section class="card book-detail-card" aria-label="Xác nhận ngừng kinh doanh sách">
-            <div class="alert alert--warning" role="alert">
+            <div class="alert alert--warning" role="note">
                 <div class="alert__body">
                     <p class="alert__text">
                         Sau khi xác nhận, đầu sách sẽ chuyển sang trạng thái <strong>Ngừng kinh doanh</strong>,
@@ -48,6 +48,12 @@
                 <div class="book-detail-list__item">
                     <dt class="book-detail-list__term">Giá bán hiện hành</dt>
                     <dd class="book-detail-list__value book-detail-list__value--price">{{ book.gia_ban_display }}</dd>
+                </div>
+                <div class="book-detail-list__item">
+                    <dt class="book-detail-list__term">Trạng thái kinh doanh</dt>
+                    <dd class="book-detail-list__value">
+                        {% include "books/_status_badge.html" with is_discontinued=book.is_discontinued label=book.trang_thai_label only %}
+                    </dd>
                 </div>
             </dl>
 

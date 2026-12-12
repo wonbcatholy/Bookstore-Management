@@ -485,3 +485,46 @@ class LoyaltyViewTests(TestCase):
         response = self.client.get(reverse("customers:loyalty"))
         active = [i["slug"] for s in response.context["nav_sections"] for i in s["items"] if i["is_active"]]
         self.assertEqual(active, ["loyalty"])
+
+    def test_customers_loyalty_and_points_use_unified_pagination(self):
+        self.client.force_login(self.sales)
+        # Single page renders no pagination nav.
+        for url in (
+            reverse("customers:list"),
+            reverse("customers:loyalty"),
+            reverse("customers:points", args=[self.b.pk]),
+        ):
+            res = self.client.get(url)
+            self.assertNotContains(res, '<nav class="pagination"')
+
+        # Create 25 more customers so list & loyalty span 2 pages.
+        for idx in range(1, 26):
+            KhachHang.objects.create(
+                ma_khach_hang=f"KH{idx + 100:04d}",
+                ho_ten=f"Khách Phân Trang {idx:02d}",
+                so_dien_thoai=f"0911000{idx:03d}",
+                diem_hien_tai=idx,
+            )
+
+        for url_name in ("customers:list", "customers:loyalty"):
+            res = self.client.get(reverse(url_name), {"q": "Khách Phân Trang"})
+            self.assertEqual(res.status_code, 200)
+            self.assertContains(res, '<nav class="pagination"')
+            self.assertContains(res, 'pagination__item--current" aria-current="page">1</span>')
+            self.assertContains(res, ">Sau</a>")
+            self.assertContains(res, "q=Kh")
+            self.assertContains(res, "page=2")
+
+        # Create 22 point-history entries for customer b -> 2 pages.
+        for idx in range(22):
+            services.cong_diem_ban_hang(
+                ma_khach_hang=self.b.pk,
+                ma_hoa_don=f"HDPG{idx:02d}",
+                gia_tri_thanh_toan=100_000,
+                so_tien_moi_diem=10_000,
+            )
+        pts = self.client.get(reverse("customers:points", args=[self.b.pk]))
+        self.assertEqual(pts.status_code, 200)
+        self.assertContains(pts, '<nav class="pagination"')
+        self.assertContains(pts, 'pagination__item--current" aria-current="page">1</span>')
+        self.assertContains(pts, ">Sau</a>")

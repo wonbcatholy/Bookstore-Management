@@ -634,7 +634,7 @@ class ImportListAndFilterTests(ImportTestBase):
         page1 = self.client.get(self.list_url)
         self.assertEqual(len(page1.context["rows"]), 20)
         self.assertEqual(page1.context["rows"][0]["code"], "PN23")
-        self.assertContains(page1, "book-pagination")
+        self.assertContains(page1, 'class="pagination"')
 
         page2 = self.client.get(self.list_url, {"page": "2"})
         self.assertEqual(len(page2.context["rows"]), 3)
@@ -990,6 +990,56 @@ class ImportCreateAndEditDraftTests(ImportTestBase):
                 self.assertEqual(res.status_code, 200)
                 self.assertContains(res, expected_error)
         self.assertEqual(PhieuNhap.objects.count(), 0)
+
+    def test_import_form_error_summary_links_header_and_line_controls_with_single_alert(self):
+        payload = _formset_post(
+            [("", "0", "-5000")],
+            ma_nha_cung_cap=self.supplier_inactive.pk,
+            ghi_chu="Giữ ghi chú phiếu nhập",
+        )
+        res = self.client.post(self.create_url, payload)
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+
+        self.assertIn("Còn 4 trường cần sửa", html)
+        self.assertIn("data-error-summary-autofocus", html)
+        self.assertIn('role="group"', html)
+        self.assertIn('aria-labelledby="import-error-summary-title"', html)
+        self.assertIn('tabindex="-1"', html)
+        # Links exist, carry live-sync metadata, and match actual rendered visible control IDs.
+        for target_id in (
+            "id_ma_nha_cung_cap",
+            "id_lines-0-ma_sach",
+            "id_lines-0-so_luong",
+            "id_lines-0-don_gia_nhap",
+        ):
+            self.assertIn(f'href="#{target_id}"', html)
+            self.assertIn(f'data-error-target="{target_id}"', html)
+            self.assertIn(f'id="{target_id}"', html)
+        self.assertIn('data-error-base-label="Số lượng"', html)
+        self.assertIn('data-error-summary-title', html)
+        # At most one role="alert" region and entered value preserved.
+        self.assertLessEqual(html.count('role="alert"'), 1)
+        self.assertIn("Giữ ghi chú phiếu nhập", html)
+
+        # Non-form / lines errors appear in the same top error summary.
+        bad_mgmt = self.client.post(self.create_url, {"ma_nha_cung_cap": "", "ghi_chu": ""})
+        bad_html = bad_mgmt.content.decode("utf-8")
+        self.assertIn("data-error-summary", bad_html)
+        self.assertIn("Dữ liệu danh sách sách không hợp lệ.", bad_html)
+        self.assertLessEqual(bad_html.count('role="alert"'), 1)
+
+        # Confirmation form (cancel receipt) already has a warning alert: failed submit yields at most one.
+        draft = create_import_receipt(user=self.inv_user)
+        cancel_url = reverse("inventory:import_cancel", kwargs={"code": draft.pk})
+        cancel_res = self.client.post(cancel_url, {"ly_do_huy": ""})
+        self.assertEqual(cancel_res.status_code, 200)
+        cancel_html = cancel_res.content.decode("utf-8")
+        self.assertIn("Còn 1 trường cần sửa", cancel_html)
+        self.assertIn('href="#id_ly_do_huy"', cancel_html)
+        self.assertIn('role="group"', cancel_html)
+        self.assertIn("data-error-summary-autofocus", cancel_html)
+        self.assertLessEqual(cancel_html.count('role="alert"'), 1)
 
     def test_service_rejects_bool_float_and_discontinued_supplier(self):
         with self.assertRaises(ImportLinesValidationError):

@@ -14,25 +14,8 @@
 {% endblock %}
 
 {% block content %}
-    <section class="card" aria-label="Bộ lọc danh sách sách">
-        {% url 'books:manage_list' as book_manage_list_url %}
-        <form method="get" action="{{ book_manage_list_url }}" class="ui-form" novalidate>
-            <div class="book-search-grid">
-                {% include "components/form_field.html" with field=form.q extra_class="book-search-grid__keyword" only %}
-                {% include "books/multiselect_filter_field.html" with field=form.the_loai extra_class="book-search-grid__category" only %}
-                {% include "components/form_field.html" with field=form.gia_tu extra_class="book-search-grid__price" only %}
-                {% include "components/form_field.html" with field=form.gia_den extra_class="book-search-grid__price" only %}
-                {% if "trang_thai" in form.fields %}
-                    {% include "books/multiselect_filter_field.html" with field=form.trang_thai only %}
-                {% endif %}
-                {% include "components/form_field.html" with field=form.ket_hop extra_class="book-search-grid__combine" only %}
-                <div class="ui-form__actions book-search-grid__actions">
-                    {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
-                    {% include "components/button.html" with label="Xóa điều kiện" href=book_manage_list_url variant="secondary" only %}
-                </div>
-            </div>
-        </form>
-    </section>
+    {% url 'books:manage_list' as book_manage_list_url %}
+    {% include "books/_filter_bar.html" with form=form action_url=book_manage_list_url aria_label="Bộ lọc danh sách sách" has_active_filters=has_active_filters advanced_filters_open=advanced_filters_open active_advanced_filter_count=active_advanced_filter_count only %}
 
     {% if load_error %}
         {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
@@ -48,74 +31,47 @@
                 </p>
             {% endif %}
 
-            <div class="table-responsive" tabindex="0">
-                <table class="data-table data-table--striped book-table">
-                    <thead>
-                        <tr>
-                            <th scope="col">Mã sách</th>
-                            <th scope="col">Tên sách</th>
-                            <th scope="col">Tác giả</th>
-                            <th scope="col">Thể loại</th>
-                            <th scope="col">NXB</th>
-                            <th scope="col" class="book-table__num">Giá bán</th>
-                            <th scope="col" class="book-table__center">Số lượng tồn</th>
-                            <th scope="col">Trạng thái kinh doanh</th>
+            <div class="table-responsive book-table-wrap" tabindex="0">
+                <table class="data-table data-table--striped book-table book-table--cards" role="table">
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col" role="columnheader" class="book-table__book-col">Sách</th>
+                            <th scope="col" role="columnheader" class="book-table__category-col">Thể loại</th>
+                            <th scope="col" role="columnheader" class="book-table__num book-table__price-col">Giá bán</th>
+                            <th scope="col" role="columnheader" class="book-table__num book-table__stock-col">Tồn</th>
+                            <th scope="col" role="columnheader" class="book-table__status-col">Trạng thái</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody role="rowgroup">
                         {% for row in book_rows %}
-                            <tr>
-                                <td class="book-table__code">
-                                    <a href="{{ row.detail_url }}" class="book-table__link">{{ row.ma_sach }}</a>
-                                </td>
-                                <td class="book-table__wrap">
+                            <tr role="row">
+                                <td role="cell" class="book-table__book">
                                     <a href="{{ row.detail_url }}" class="book-table__link book-table__title">{{ row.ten_sach }}</a>
+                                    <span class="book-table__meta"><span class="book-table__code">{{ row.ma_sach }}</span>, {{ row.tac_gia_display }}</span>
                                 </td>
-                                <td class="book-table__wrap">{{ row.tac_gia_display }}</td>
-                                <td class="book-table__wrap">{{ row.the_loai_display }}</td>
-                                <td class="book-table__wrap">{{ row.nha_xuat_ban }}</td>
-                                <td class="book-table__num">{{ row.gia_ban_display }}</td>
-                                <td class="book-table__center">{{ row.ton_kho_display }}</td>
-                                <td>
-                                    <span class="badge {% if row.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
-                                        {{ row.trang_thai_label }}
-                                    </span>
+                                <td role="cell" class="book-table__category">{{ row.the_loai_display }}</td>
+                                <td role="cell" class="book-table__num book-table__price">{{ row.gia_ban_display }}</td>
+                                <td role="cell" class="book-table__num book-table__stock">
+                                    {% if row.so_luong_ton == 0 %}
+                                        <span class="badge badge--dot badge--danger">Hết hàng</span>
+                                    {% else %}
+                                        {{ row.ton_kho_display }}
+                                    {% endif %}
+                                </td>
+                                <td role="cell" class="book-table__status">
+                                    {% include "books/_status_badge.html" with is_discontinued=row.is_discontinued label=row.trang_thai_label only %}
                                 </td>
                             </tr>
                         {% empty %}
-                            <tr>
-                                <td colspan="8" class="data-table__empty">{{ empty_message }}</td>
+                            <tr role="row" class="book-table__empty-row">
+                                <td role="cell" colspan="5" class="data-table__empty">{{ empty_message }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
 
-            {% if page_items %}
-                <nav class="book-pagination" aria-label="Phân trang danh sách sách">
-                    {% if prev_page_url %}
-                        {% include "components/button.html" with label="Trước" href=prev_page_url variant="secondary" size="sm" only %}
-                    {% else %}
-                        {% include "components/button.html" with label="Trước" variant="secondary" size="sm" disabled=True only %}
-                    {% endif %}
-
-                    {% for item in page_items %}
-                        {% if item.is_ellipsis %}
-                            <span class="book-pagination__ellipsis" aria-hidden="true">{{ item.label }}</span>
-                        {% elif item.is_current %}
-                            {% include "components/button.html" with label=item.label variant="primary" size="sm" disabled=True only %}
-                        {% else %}
-                            {% include "components/button.html" with label=item.label href=item.url variant="secondary" size="sm" only %}
-                        {% endif %}
-                    {% endfor %}
-
-                    {% if next_page_url %}
-                        {% include "components/button.html" with label="Sau" href=next_page_url variant="secondary" size="sm" only %}
-                    {% else %}
-                        {% include "components/button.html" with label="Sau" variant="secondary" size="sm" disabled=True only %}
-                    {% endif %}
-                </nav>
-            {% endif %}
+            {% include "components/pagination.html" with page_obj=page_obj page_items=page_items prev_page_url=prev_page_url next_page_url=next_page_url label="Phân trang danh sách sách" only %}
         </section>
     {% endif %}
 {% endblock %}

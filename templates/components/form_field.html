@@ -21,7 +21,7 @@ Parameters:
             <p class="form-help"{% if field.auto_id %} id="{{ field.auto_id }}_helptext"{% endif %}>{{ field.help_text }}</p>
         {% endif %}
         {% if field.errors %}
-            <ul class="form-errors"{% if field.auto_id %} id="{{ field.auto_id }}_error"{% endif %} role="alert">
+            <ul class="form-errors"{% if field.auto_id %} id="{{ field.auto_id }}_error"{% endif %}>
                 {% for error in field.errors %}
                     <li>{{ error }}</li>
                 {% endfor %}
@@ -42,7 +42,7 @@ Parameters:
             <p class="form-help"{% if field.auto_id %} id="{{ field.auto_id }}_helptext"{% endif %}>{{ field.help_text }}</p>
         {% endif %}
         {% if field.errors %}
-            <ul class="form-errors"{% if field.auto_id %} id="{{ field.auto_id }}_error"{% endif %} role="alert">
+            <ul class="form-errors"{% if field.auto_id %} id="{{ field.auto_id }}_error"{% endif %}>
                 {% for error in field.errors %}
                     <li>{{ error }}</li>
                 {% endfor %}

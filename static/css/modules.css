@@ -13,14 +13,18 @@
 
 .customer-search__keyword {
     flex: 2 1 280px;
+    min-width: 0;
 }
 
 .customer-search__status {
     flex: 1 1 180px;
+    min-width: 0;
 }
 
 .customer-search__actions {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: var(--space-2);
 }
 
@@ -44,19 +48,6 @@
     background-color: var(--color-success-bg);
     color: var(--color-success);
     border: 1px solid var(--color-success-border);
-}
-
-.pagination {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-3);
-    margin-top: var(--space-4);
-}
-
-.pagination__info {
-    font-size: var(--text-sm);
-    color: var(--color-text-secondary);
 }
 
 .customer-form-card {

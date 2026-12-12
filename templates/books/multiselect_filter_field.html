@@ -4,7 +4,7 @@
         {{ field }}
     </div>
     {% if field.errors %}
-        <ul class="form-errors"{% if field.auto_id %} id="{{ field.auto_id }}_error"{% endif %} role="alert">
+        <ul class="form-errors"{% if field.auto_id %} id="{{ field.auto_id }}_error"{% endif %}>
             {% for error in field.errors %}
                 <li>{{ error }}</li>
             {% endfor %}

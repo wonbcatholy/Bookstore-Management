@@ -18,7 +18,7 @@
         {% include "components/button.html" with label="Ngừng kinh doanh" href=discontinue_url variant="secondary" only %}
     {% endif %}
     {% if can_delete and delete_url %}
-        {% include "components/button.html" with label="Xóa" href=delete_url variant="danger" only %}
+        {% include "components/button.html" with label="Xóa" href=delete_url variant="danger-outline" only %}
     {% endif %}
     {% include "components/button.html" with label="Quay lại" href=back_url variant="secondary" only %}
 {% endblock %}
@@ -30,9 +30,7 @@
         <section class="card book-detail-card" aria-label="Thông tin chi tiết sách">
             <div class="book-detail-card__head">
                 <h2 class="book-detail-card__title">Thông tin sách</h2>
-                <span class="badge {% if book.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
-                    {{ book.trang_thai_label }}
-                </span>
+                {% include "books/_status_badge.html" with is_discontinued=book.is_discontinued label=book.trang_thai_label only %}
             </div>
 
             <dl class="book-detail-list">
@@ -75,9 +73,7 @@
                 <div class="book-detail-list__item">
                     <dt class="book-detail-list__term">Trạng thái kinh doanh</dt>
                     <dd class="book-detail-list__value">
-                        <span class="badge {% if book.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
-                            {{ book.trang_thai_label }}
-                        </span>
+                        {% include "books/_status_badge.html" with is_discontinued=book.is_discontinued label=book.trang_thai_label only %}
                     </dd>
                 </div>
                 <div class="book-detail-list__item book-detail-list__item--full">

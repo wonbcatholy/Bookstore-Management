@@ -324,6 +324,7 @@
                         checkboxes[i].checked = false;
                     }
                     updateSummary();
+                    details.dispatchEvent(new Event("change", { bubbles: true }));
                     if (checkboxes.length > 0) {
                         checkboxes[0].focus();
                     } else if (trigger) {
@@ -540,5 +541,100 @@
                 textInput.dispatchEvent(new Event("change", { bubbles: true }));
             }
         });
+    });
+    // Progressively enhance "Bộ lọc khác" disclosure: upgrade the no-JS
+    // checkbox+label into a semantic <button aria-expanded> and keep the
+    // collapsed active-filter count badge updated live.
+    var moreFilterForms = document.querySelectorAll("[data-more-filters-form]");
+    Array.prototype.forEach.call(moreFilterForms, function (form) {
+        var control = form.querySelector("[data-more-filters-control]");
+        var checkbox = form.querySelector("[data-more-filters-checkbox]");
+        var labelToggle = form.querySelector("[data-more-filters-toggle]");
+        var panel = form.querySelector("[data-more-filters-panel]");
+        var badge = form.querySelector("[data-more-filters-count]");
+
+        if (control && checkbox && labelToggle && panel) {
+            var button = document.createElement("button");
+            button.type = "button";
+            button.className = labelToggle.className;
+            button.setAttribute("data-more-filters-toggle", "");
+            if (panel.id) {
+                button.setAttribute("aria-controls", panel.id);
+            }
+            while (labelToggle.firstChild) {
+                button.appendChild(labelToggle.firstChild);
+            }
+            checkbox.hidden = true;
+            checkbox.setAttribute("tabindex", "-1");
+            checkbox.setAttribute("aria-hidden", "true");
+            labelToggle.parentNode.replaceChild(button, labelToggle);
+
+            var syncOpenState = function () {
+                var isOpen = Boolean(checkbox.checked);
+                form.classList.toggle("is-more-open", isOpen);
+                button.setAttribute("aria-expanded", isOpen ? "true" : "false");
+            };
+
+            syncOpenState();
+            button.addEventListener("click", function () {
+                checkbox.checked = !checkbox.checked;
+                syncOpenState();
+            });
+        }
+
+        if (panel && badge) {
+            var updateMoreFilterCount = function () {
+                var count = 0;
+                if (panel.querySelectorAll('input[type="checkbox"][name="the_loai"]:checked').length > 0) {
+                    count += 1;
+                }
+                var priceFrom = panel.querySelector('[name="gia_tu"]');
+                if (priceFrom && priceFrom.value.trim() !== "") {
+                    count += 1;
+                }
+                var priceTo = panel.querySelector('[name="gia_den"]');
+                if (priceTo && priceTo.value.trim() !== "") {
+                    count += 1;
+                }
+                var combine = panel.querySelector('[name="ket_hop"]');
+                if (combine && combine.value && combine.value !== "AND") {
+                    count += 1;
+                }
+                badge.textContent = String(count);
+                badge.hidden = count === 0;
+                badge.setAttribute("aria-label", count + " bộ lọc nâng cao đang chọn");
+            };
+            panel.addEventListener("change", updateMoreFilterCount);
+            panel.addEventListener("input", updateMoreFilterCount);
+        }
+    });
+
+    // Error summary: move focus to the top summary on failed POST load, and
+    // focus the linked control when a summary item is clicked.
+    var autoErrorSummary = document.querySelector("[data-error-summary-autofocus]");
+    if (autoErrorSummary) {
+        autoErrorSummary.focus();
+    }
+
+    document.addEventListener("click", function (event) {
+        var summaryLink = event.target.closest
+            ? event.target.closest('[data-error-summary] a[href^="#"]')
+            : null;
+        if (!summaryLink) {
+            return;
+        }
+        var targetId = summaryLink.getAttribute("href").slice(1);
+        if (!targetId) {
+            return;
+        }
+        var target = document.getElementById(targetId);
+        if (!target) {
+            return;
+        }
+        event.preventDefault();
+        if (typeof target.scrollIntoView === "function") {
+            target.scrollIntoView({ block: "center" });
+        }
+        target.focus();
     });
 })();
