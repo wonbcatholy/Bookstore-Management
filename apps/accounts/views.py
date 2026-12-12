@@ -104,7 +104,7 @@ def user_lock(request,pk):
 def user_unlock(request,pk):
     user=get_object_or_404(User,pk=pk)
     if user.is_active: messages.warning(request,'Tài khoản đang hoạt động.')
-    elif not Employee.objects.filter(user=user,status=Employee.WORKING).exists(): messages.error(request,'Nhân viên đã ngừng làm việc, không thể mở khóa.')
+    elif Employee.objects.filter(user=user).exclude(status=Employee.WORKING).exists(): messages.error(request,'Nhân viên đã ngừng làm việc, không thể mở khóa.')
     else:
         user.is_active=True; user.save(update_fields=['is_active']); log(request.user,'account.unlock',f'user:{user.pk}','Mở khóa tài khoản')
         messages.success(request,'Đã mở khóa tài khoản.')

@@ -733,5 +733,91 @@ class AccountViewsTests(TestCase):
         self.assertNotContains(res, "của Admin")
         self.assertEqual(get_user_roles(self.admin_user), {ADMIN})
 
+    def test_user_unlock_cases_unlinked_working_stopped_and_active(self):
+        from datetime import date
+        from django.urls import reverse
+        from apps.common.models import AuditLog
+        from apps.staff.models import Employee
+
+        self.client.force_login(self.admin_user)
+        list_url = reverse("accounts:user_list")
+
+        # 1. Unlinked account: lock -> unlock round trip succeeds with audit log
+        self.assertFalse(Employee.objects.filter(user=self.inv_user).exists())
+        inv_lock_url = reverse("accounts:user_lock", kwargs={"pk": self.inv_user.pk})
+        inv_unlock_url = reverse("accounts:user_unlock", kwargs={"pk": self.inv_user.pk})
+
+        res_lock = self.client.post(inv_lock_url, {"reason": "Tạm khóa kiểm tra"}, follow=True)
+        self.assertRedirects(res_lock, list_url)
+        self.inv_user.refresh_from_db()
+        self.assertFalse(self.inv_user.is_active)
+
+        res_unlock_unlinked = self.client.post(inv_unlock_url, follow=True)
+        self.assertRedirects(res_unlock_unlinked, list_url)
+        self.assertContains(res_unlock_unlinked, "Đã mở khóa tài khoản.")
+        self.inv_user.refresh_from_db()
+        self.assertTrue(self.inv_user.is_active)
+        unlock_log = AuditLog.objects.filter(
+            action="account.unlock", target=f"user:{self.inv_user.pk}"
+        ).first()
+        self.assertIsNotNone(unlock_log)
+        self.assertEqual(unlock_log.actor_id, self.admin_user.pk)
+        self.assertEqual(unlock_log.detail, "Mở khóa tài khoản")
+
+        # 2. Locked account linked to WORKING employee: unlock succeeds
+        self.sales_user.is_active = False
+        self.sales_user.save(update_fields=["is_active"])
+        sales_unlock_url = reverse("accounts:user_unlock", kwargs={"pk": self.sales_user.pk})
+        res_unlock_working = self.client.post(sales_unlock_url, follow=True)
+        self.assertRedirects(res_unlock_working, list_url)
+        self.assertContains(res_unlock_working, "Đã mở khóa tài khoản.")
+        self.sales_user.refresh_from_db()
+        self.assertTrue(self.sales_user.is_active)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                action="account.unlock", target=f"user:{self.sales_user.pk}"
+            ).exists()
+        )
+
+        # 3. Locked account linked to STOPPED employee: refused, stays locked, no unlock audit log
+        Employee.objects.create(
+            full_name="Phạm Đã Nghỉ Việc",
+            phone="0901000099",
+            hire_date=date(2024, 1, 1),
+            status=Employee.STOPPED,
+            stop_reason="Nghỉ việc",
+            stop_date=date(2025, 1, 1),
+            user=self.locked_user,
+        )
+        locked_unlock_url = reverse("accounts:user_unlock", kwargs={"pk": self.locked_user.pk})
+        res_unlock_stopped = self.client.post(locked_unlock_url, follow=True)
+        self.assertRedirects(res_unlock_stopped, list_url)
+        self.assertContains(res_unlock_stopped, "Nhân viên đã ngừng làm việc, không thể mở khóa.")
+        self.locked_user.refresh_from_db()
+        self.assertFalse(self.locked_user.is_active)
+        self.assertFalse(
+            AuditLog.objects.filter(
+                action="account.unlock", target=f"user:{self.locked_user.pk}"
+            ).exists()
+        )
+
+        # 4. Already active account: warning message, no new unlock audit log, GET stays 405
+        before_count = AuditLog.objects.filter(
+            action="account.unlock", target=f"user:{self.sales_user.pk}"
+        ).count()
+        res_active = self.client.post(sales_unlock_url, follow=True)
+        self.assertRedirects(res_active, list_url)
+        self.assertContains(res_active, "Tài khoản đang hoạt động.")
+        self.sales_user.refresh_from_db()
+        self.assertTrue(self.sales_user.is_active)
+        self.assertEqual(
+            AuditLog.objects.filter(
+                action="account.unlock", target=f"user:{self.sales_user.pk}"
+            ).count(),
+            before_count,
+        )
+        self.assertEqual(self.client.get(sales_unlock_url).status_code, 405)
+
+
 
 
