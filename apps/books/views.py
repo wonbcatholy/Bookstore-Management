@@ -66,8 +66,59 @@ from apps.common.context_processors import get_request_user_roles
 
 SEARCH_PARAM_NAMES: tuple[str, ...] = tuple(BookSearchForm.base_fields.keys())
 MULTI_VALUE_SEARCH_PARAMS: frozenset[str] = frozenset({"the_loai", STATUS_PARAM_NAME})
+ADVANCED_FILTER_FIELDS: tuple[str, ...] = ("the_loai", "gia_tu", "gia_den", "ket_hop")
 BOOK_LIST_PAGE_SIZE = 20
 MANAGE_LIST_PAGE_SIZE = BOOK_LIST_PAGE_SIZE
+
+
+def _has_non_empty_field_value(form, field_name: str) -> bool:
+    if field_name not in form.fields:
+        return False
+    value = form[field_name].value()
+    if value is None:
+        return False
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(str(item).strip() != "" for item in value)
+    return str(value).strip() != ""
+
+
+def _build_book_filter_ui_state(form, *, allow_sort: bool) -> dict:
+    """Compute display-only filter disclosure state for book list pages."""
+    active_advanced = 0
+    if _has_non_empty_field_value(form, "the_loai"):
+        active_advanced += 1
+    if _has_non_empty_field_value(form, "gia_tu"):
+        active_advanced += 1
+    if _has_non_empty_field_value(form, "gia_den"):
+        active_advanced += 1
+    ket_hop_val = (
+        str(form["ket_hop"].value() or "").strip() if "ket_hop" in form.fields else ""
+    )
+    if ket_hop_val and ket_hop_val != COMBINE_AND:
+        active_advanced += 1
+
+    has_advanced_errors = any(name in form.errors for name in ADVANCED_FILTER_FIELDS)
+    advanced_filters_open = active_advanced > 0 or has_advanced_errors
+
+    has_primary_filter = _has_non_empty_field_value(
+        form, "q"
+    ) or _has_non_empty_field_value(form, STATUS_PARAM_NAME)
+    has_custom_sort = False
+    if allow_sort and SORT_PARAM_NAME in form.fields:
+        sort_val = str(form[SORT_PARAM_NAME].value() or "").strip()
+        has_custom_sort = bool(sort_val and sort_val != SORT_DEFAULT)
+
+    has_active_filters = (
+        has_primary_filter
+        or active_advanced > 0
+        or has_custom_sort
+        or bool(form.errors)
+    )
+    return {
+        "active_advanced_filter_count": active_advanced,
+        "advanced_filters_open": advanced_filters_open,
+        "has_active_filters": has_active_filters,
+    }
 
 
 def _get_search_param_names(*, allow_sort: bool, allow_status: bool) -> tuple[str, ...]:
@@ -430,6 +481,7 @@ def book_search(request):
         "form": form,
         "book_rows": book_rows,
         **pagination_context,
+        **_build_book_filter_ui_state(form, allow_sort=True),
         "show_results": show_results,
         "is_search": is_search,
         "has_custom_sort": active_sort != SORT_DEFAULT,
@@ -484,6 +536,7 @@ def book_manage_list(request):
         "form": form,
         "book_rows": book_rows,
         **pagination_context,
+        **_build_book_filter_ui_state(form, allow_sort=False),
         "show_results": show_results,
         "is_search": is_search,
         "empty_message": NO_RESULTS_MESSAGE if is_search else EMPTY_SCOPE_MESSAGE,

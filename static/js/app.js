@@ -324,6 +324,7 @@
                         checkboxes[i].checked = false;
                     }
                     updateSummary();
+                    details.dispatchEvent(new Event("change", { bubbles: true }));
                     if (checkboxes.length > 0) {
                         checkboxes[0].focus();
                     } else if (trigger) {
@@ -541,6 +542,38 @@
             }
         });
     });
+    // Update active-count badge inside collapsed "Bộ lọc khác" disclosures.
+    var moreFiltersNodes = document.querySelectorAll("[data-more-filters]");
+    Array.prototype.forEach.call(moreFiltersNodes, function (details) {
+        var badge = details.querySelector("[data-more-filters-count]");
+        if (!badge) {
+            return;
+        }
+        function updateMoreFilterCount() {
+            var count = 0;
+            if (details.querySelectorAll('input[type="checkbox"][name="the_loai"]:checked').length > 0) {
+                count += 1;
+            }
+            var priceFrom = details.querySelector('[name="gia_tu"]');
+            if (priceFrom && priceFrom.value.trim() !== "") {
+                count += 1;
+            }
+            var priceTo = details.querySelector('[name="gia_den"]');
+            if (priceTo && priceTo.value.trim() !== "") {
+                count += 1;
+            }
+            var combine = details.querySelector('[name="ket_hop"]');
+            if (combine && combine.value && combine.value !== "AND") {
+                count += 1;
+            }
+            badge.textContent = String(count);
+            badge.hidden = count === 0;
+            badge.setAttribute("aria-label", count + " bộ lọc nâng cao đang chọn");
+        }
+        details.addEventListener("change", updateMoreFilterCount);
+        details.addEventListener("input", updateMoreFilterCount);
+    });
+
     // Error summary: move focus to the top summary on failed POST load, and
     // focus the linked control when a summary item is clicked.
     var autoErrorSummary = document.querySelector("[data-error-summary-autofocus]");

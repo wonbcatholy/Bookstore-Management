@@ -804,34 +804,36 @@ class BookSearchViewTests(TestCase):
         self.assertTemplateUsed(response, "books/book_search.html")
 
         for header in (
-            "Mã sách",
-            "Tên sách",
-            "Tác giả",
-            "Thể loại",
-            "Năm XB",
-            "Giá bán",
-            "Số lượng tồn",
-            "Trạng thái",
+            ">Sách</th>",
+            ">Thể loại</th>",
+            ">Năm XB</th>",
+            ">Giá bán</th>",
+            ">Tồn</th>",
+            ">Trạng thái</th>",
         ):
             self.assertContains(response, header)
 
         html = response.content.decode("utf-8")
+        self.assertLess(html.index(">Sách</th>"), html.index(">Thể loại</th>"))
         self.assertLess(html.index(">Thể loại</th>"), html.index(">Năm XB</th>"))
         self.assertLess(html.index(">Năm XB</th>"), html.index(">Giá bán</th>"))
+        self.assertLess(html.index(">Giá bán</th>"), html.index(">Tồn</th>"))
+        self.assertLess(html.index(">Tồn</th>"), html.index(">Trạng thái</th>"))
         self.assertContains(
             response,
-            '<td class="book-table__center book-table__year">2023</td>',
+            '<td role="cell" class="book-table__num book-table__year">2023</td>',
             html=False,
         )
 
+        self.assertContains(response, "BK-001")
         self.assertContains(response, "Nguyễn Minh, Trần Ngọc Lan")
         self.assertContains(response, "Thể loại cũ, Văn học")
         self.assertContains(response, "80.000 ₫")
         self.assertContains(response, "120.000 ₫")
         self.assertContains(
             response,
-            '<td class="book-table__center">0</td>',
-            html=False,
+            '<span class="badge badge--dot badge--danger">Hết hàng</span>',
+            html=True,
         )
         self.assertTrue(
             all(row["ton_kho_display"] == "0" for row in response.context["book_rows"])
@@ -839,7 +841,9 @@ class BookSearchViewTests(TestCase):
         self.assertContains(
             response, reverse("books:detail", kwargs={"ma_sach": "BK-001"})
         )
-        self.assertContains(response, "Xóa điều kiện")
+        self.assertNotContains(response, "Xóa bộ lọc")
+        filtered_response = self.client.get(reverse("books:search"), {"q": "BK-001"})
+        self.assertContains(filtered_response, "Xóa bộ lọc")
 
     def test_default_list_and_search_paginate_20_per_page_desc(self):
         extra_books = [
@@ -3633,25 +3637,25 @@ class BookManagementViewTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertTemplateUsed(res, "books/book_manage_list.html")
         for expected in (
-            "Mã sách",
-            "Tên sách",
-            "Tác giả",
-            "Thể loại",
-            "NXB",
-            "Giá bán",
-            "Số lượng tồn",
-            "Trạng thái kinh doanh",
+            ">Sách</th>",
+            ">Thể loại</th>",
+            ">Giá bán</th>",
+            ">Tồn</th>",
+            ">Trạng thái</th>",
             "Thêm sách",
             "Mắt biếc",
-            "NXB Trẻ",
+            self.book_active.pk,
+            self.tg_active.ten_tac_gia,
             "110.000 ₫",
-            '<td class="book-table__center">0</td>',
+            '<span class="badge badge--dot badge--danger">Hết hàng</span>',
             "Sách ngừng bán",
-            "Ngừng kinh doanh",
+            '<span class="badge badge--dot badge--neutral">Ngừng kinh doanh</span>',
         ):
             self.assertContains(res, expected)
 
-        # Row actions are not shown in the list; they live on the detail page.
+        # Publisher is omitted from the manage table (kept on detail) and
+        # row actions are not shown in the list; they live on the detail page.
+        self.assertNotContains(res, ">NXB</th>")
         self.assertNotContains(res, ">Thao tác<")
         action_urls = [
             reverse(name, kwargs={"ma_sach": self.book_active.pk})
@@ -3672,6 +3676,7 @@ class BookManagementViewTests(TestCase):
         )
         detail_res = self.client.get(active_row["detail_url"])
         self.assertEqual(detail_res.status_code, 200)
+        self.assertContains(detail_res, "NXB Trẻ")
         for url in action_urls:
             self.assertContains(detail_res, url)
 
@@ -5356,9 +5361,21 @@ class BookStockIntegrationTests(TestCase):
                 self.assertEqual(res.status_code, 200)
                 rows = {row["ma_sach"]: row["ton_kho_display"] for row in res.context["book_rows"]}
                 self.assertEqual(rows, expected_map)
-                self.assertContains(res, '<td class="book-table__center">1.250</td>', html=False)
-                self.assertContains(res, '<td class="book-table__center">0</td>', html=False)
-                self.assertNotContains(res, '<td class="book-table__center">—</td>', html=False)
+                self.assertContains(
+                    res,
+                    '<td role="cell" class="book-table__num book-table__stock">1.250</td>',
+                    html=True,
+                )
+                self.assertContains(
+                    res,
+                    '<td role="cell" class="book-table__num book-table__stock"><span class="badge badge--dot badge--danger">Hết hàng</span></td>',
+                    html=True,
+                )
+                self.assertNotContains(
+                    res,
+                    '<td role="cell" class="book-table__num book-table__stock">—</td>',
+                    html=True,
+                )
 
         for user in (self.admin_user, self.inv_user):
             with self.subTest(view="manage_list", user=user.username):
@@ -5367,9 +5384,26 @@ class BookStockIntegrationTests(TestCase):
                 self.assertEqual(res.status_code, 200)
                 rows = {row["ma_sach"]: row["ton_kho_display"] for row in res.context["book_rows"]}
                 self.assertEqual(rows, expected_all)
-                self.assertContains(res, '<td class="book-table__center">1.250</td>', html=False)
-                self.assertContains(res, '<td class="book-table__center">3.456</td>', html=False)
-                self.assertNotContains(res, '<td class="book-table__center">—</td>', html=False)
+                self.assertContains(
+                    res,
+                    '<td role="cell" class="book-table__num book-table__stock">1.250</td>',
+                    html=True,
+                )
+                self.assertContains(
+                    res,
+                    '<td role="cell" class="book-table__num book-table__stock">3.456</td>',
+                    html=True,
+                )
+                self.assertContains(
+                    res,
+                    '<td role="cell" class="book-table__num book-table__stock"><span class="badge badge--dot badge--danger">Hết hàng</span></td>',
+                    html=True,
+                )
+                self.assertNotContains(
+                    res,
+                    '<td role="cell" class="book-table__num book-table__stock">—</td>',
+                    html=True,
+                )
 
         for user, expected_map in (
             (self.admin_user, expected_all),
