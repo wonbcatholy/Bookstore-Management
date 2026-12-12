@@ -89,31 +89,7 @@
                 </table>
             </div>
 
-            {% if page_items %}
-                <nav class="book-pagination" aria-label="Phân trang kết quả tra cứu sách">
-                    {% if prev_page_url %}
-                        {% include "components/button.html" with label="Trước" href=prev_page_url variant="secondary" size="sm" only %}
-                    {% else %}
-                        {% include "components/button.html" with label="Trước" variant="secondary" size="sm" disabled=True only %}
-                    {% endif %}
-
-                    {% for item in page_items %}
-                        {% if item.is_ellipsis %}
-                            <span class="book-pagination__ellipsis" aria-hidden="true">{{ item.label }}</span>
-                        {% elif item.is_current %}
-                            {% include "components/button.html" with label=item.label variant="primary" size="sm" disabled=True only %}
-                        {% else %}
-                            {% include "components/button.html" with label=item.label href=item.url variant="secondary" size="sm" only %}
-                        {% endif %}
-                    {% endfor %}
-
-                    {% if next_page_url %}
-                        {% include "components/button.html" with label="Sau" href=next_page_url variant="secondary" size="sm" only %}
-                    {% else %}
-                        {% include "components/button.html" with label="Sau" variant="secondary" size="sm" disabled=True only %}
-                    {% endif %}
-                </nav>
-            {% endif %}
+            {% include "components/pagination.html" with page_obj=page_obj page_items=page_items prev_page_url=prev_page_url next_page_url=next_page_url label="Phân trang kết quả tra cứu sách" only %}
         </section>
     {% endif %}
 {% endblock %}

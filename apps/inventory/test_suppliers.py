@@ -585,7 +585,7 @@ class SupplierListAndDetailTests(SupplierViewTestMixin, TestCase):
         )
         self.assertEqual(page1.status_code, 200)
         self.assertEqual(len(page1.context["rows"]), 20)
-        self.assertContains(page1, 'class="book-pagination"')
+        self.assertContains(page1, 'class="pagination"')
         next_url = page1.context["next_page_url"]
         self.assertIn("q=sach+viet", next_url)
         self.assertIn("trang_thai=DANG_HOP_TAC", next_url)

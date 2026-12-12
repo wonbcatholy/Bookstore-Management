@@ -634,7 +634,7 @@ class ImportListAndFilterTests(ImportTestBase):
         page1 = self.client.get(self.list_url)
         self.assertEqual(len(page1.context["rows"]), 20)
         self.assertEqual(page1.context["rows"][0]["code"], "PN23")
-        self.assertContains(page1, "book-pagination")
+        self.assertContains(page1, 'class="pagination"')
 
         page2 = self.client.get(self.list_url, {"page": "2"})
         self.assertEqual(len(page2.context["rows"]), 3)

@@ -50,19 +50,6 @@
     border: 1px solid var(--color-success-border);
 }
 
-.pagination {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-3);
-    margin-top: var(--space-4);
-}
-
-.pagination__info {
-    font-size: var(--text-sm);
-    color: var(--color-text-secondary);
-}
-
 .customer-form-card {
     max-width: 640px;
 }

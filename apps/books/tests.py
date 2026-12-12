@@ -2746,7 +2746,7 @@ class BookSearchViewTests(TestCase):
         # Single page (4 fixture books) hides pagination nav.
         single_res = self.client.get(search_url)
         self.assertEqual(single_res.context["page_items"], [])
-        self.assertNotContains(single_res, "book-pagination")
+        self.assertNotContains(single_res, '<nav class="pagination"')
 
         TonKho.objects.all().delete()
         Sach.objects.all().delete()
@@ -2766,7 +2766,7 @@ class BookSearchViewTests(TestCase):
         exact_page_res = self.client.get(search_url)
         self.assertEqual(exact_page_res.context["result_count"], 20)
         self.assertEqual(len(self._result_codes(exact_page_res)), 20)
-        self.assertNotContains(exact_page_res, "book-pagination")
+        self.assertNotContains(exact_page_res, '<nav class="pagination"')
 
         Sach.objects.bulk_create(
             [
@@ -2791,8 +2791,8 @@ class BookSearchViewTests(TestCase):
         )
         self.assertIsNone(page1.context["prev_page_url"])
         self.assertEqual(page1.context["next_page_url"], "/books/?page=2")
-        self.assertContains(page1, "book-pagination")
-        self.assertContains(page1, "book-pagination__ellipsis")
+        self.assertContains(page1, '<nav class="pagination"')
+        self.assertContains(page1, "pagination__ellipsis")
         self.assertContains(
             page1,
             "Hiển thị <strong>1–20</strong> trong tổng số <strong>205</strong> sách, mới nhất trước.",
@@ -3019,7 +3019,7 @@ class BookSearchViewTests(TestCase):
         )
         self.assertEqual(empty_high.status_code, 200)
         self.assertContains(empty_high, "Không tìm thấy sách phù hợp.")
-        self.assertNotContains(empty_high, "book-pagination")
+        self.assertNotContains(empty_high, '<nav class="pagination"')
 
     def test_search_pagination_sales_scope_excludes_discontinued_from_counts(self):
         TonKho.objects.all().delete()
@@ -3087,7 +3087,7 @@ class BookSearchViewTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertFalse(res.context["show_results"])
         self.assertContains(res, "Không thể tải dữ liệu sách. Vui lòng thử lại.")
-        self.assertNotContains(res, "book-pagination")
+        self.assertNotContains(res, '<nav class="pagination"')
 
 
 class BookManagementServiceTests(TestCase):
