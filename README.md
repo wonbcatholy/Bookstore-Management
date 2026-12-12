@@ -477,6 +477,79 @@ Mỗi file component có phần `{% comment %}` ở đầu mô tả đầy đủ
 {% include "components/messages.html" with messages=messages only %}
 ```
 
+- **Nhãn trạng thái (`status_badge.html`)** — luôn hiển thị chấm đầu dòng (`.badge--dot`) với 4 biến thể ngữ nghĩa:
+  - `success` (xanh lá): đang hoạt động / đang hợp tác / đang sử dụng / đang kinh doanh / đang làm việc / đã xác nhận / đủ ca / đang trong ca / đã hoàn thành ca.
+  - `warning` (vàng, tương phản >= 4,5:1): `Nháp`, `Chưa ra ca`, `Chưa đủ dữ liệu`.
+  - `neutral` (xám trung tính): ngừng hoạt động / ngừng hợp tác / ngừng sử dụng / ngừng kinh doanh / đã hủy / đã khóa / chưa vào ca / chưa xác định.
+  - `danger` (đỏ): chỉ dùng cho `Hết hàng`.
+  - Các nhãn không phải trạng thái (`Chỉ xem`, tên vai trò, `n dòng`, mã SRS) dùng `.badge--muted` / `.badge--role` / `.badge--srs` không có chấm.
+
+```django
+{% include "components/status_badge.html" with label="Đang hợp tác" variant="success" only %}
+{% include "components/status_badge.html" with label="Nháp" variant="warning" only %}
+{% include "components/status_badge.html" with label=row.status_label is_inactive=row.is_discontinued only %}
+```
+
+### Mẫu trang danh sách mới (bộ lọc + bảng thẻ di động)
+
+Một trang danh sách mới sử dụng cùng bộ lớp CSS dùng chung trong `static/css/style.css` (không sao chép CSS thẻ cho từng màn hình):
+
+1. **Thanh bộ lọc (`.card.list-filter-card` + `.list-filter-bar`)**: các ô nhập và nút bấm thẳng hàng trên một dòng ở 1366px (dùng `align-items: flex-start` để ô lỗi không đẩy lệch các ô khác) và giãn đủ chiều rộng trên điện thoại (`<= 639.98px`). Nút **Xóa bộ lọc** chỉ hiển thị khi có bộ lọc đang áp dụng hoặc bộ lọc gửi lên bị lỗi.
+2. **Thẻ kết quả (`.card.list-results-card`)**: dòng tóm tắt `.list-results-card__summary` theo mẫu `"Hiển thị a–b trong tổng số n ..."` (mặc định) hoặc `"Tìm thấy n ... phù hợp (hiển thị a–b)."` (khi đang lọc), bảng đặt trong `.table-responsive.list-table-wrap` và phân trang qua `components/pagination.html`.
+3. **Bảng chuyển thẻ trên điện thoại (`.list-table.list-table--cards`)**:
+   - Giữ thuộc tính ARIA (`role="table"`, `role="rowgroup"`, `role="row"`, `role="columnheader"`, `role="cell"`) để trình đọc màn hình đọc đúng cấu trúc bảng khi chuyển sang thẻ ở `<= 639.98px`.
+   - Gộp tên và mã vào ô chính `.list-table__primary` (`.list-table__title` ở trên, `.list-table__meta` + `.list-table__code` màu chữ phụ bên dưới).
+   - Giữ số điện thoại, ngày, mã, tiền không xuống dòng bằng `.list-table__nowrap` / `.list-table__num`; cho phép tên dài, email, địa chỉ, lý do xuống dòng bằng `.list-table__wrap` (thêm `.list-table__stack` để xếp nhãn trên giá trị trên điện thoại).
+   - Gắn `data-label="..."` cho các ô có giá trị cần nhãn giải thích trên điện thoại (ngày, giờ, SĐT, điểm, tổng tiền, tồn kho...).
+   - Trong bảng và trang chi tiết, nút mở thao tác xóa/hủy/khóa dùng `variant="danger-outline"` hoặc `secondary`; chỉ dùng `variant="danger"` (nền đỏ đặc) ở bước xác nhận cuối.
+
+```django
+<section class="card list-filter-card" aria-label="Bộ lọc mẫu">
+    <form method="get" class="ui-form" role="search" novalidate>
+        <div class="list-filter-bar">
+            {% include "components/form_field.html" with field=form.q extra_class="list-filter-bar__keyword" only %}
+            {% include "components/form_field.html" with field=form.trang_thai extra_class="list-filter-bar__status" only %}
+            <div class="list-filter-bar__actions">
+                {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                {% if has_active_filters %}
+                    {% include "components/button.html" with label="Xóa bộ lọc" href=base_list_url variant="secondary" only %}
+                {% endif %}
+            </div>
+        </div>
+    </form>
+</section>
+
+<section class="card list-results-card" aria-label="Danh sách mẫu">
+    <p class="list-results-card__summary">
+        Hiển thị <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> trong tổng số <strong>{{ result_count }}</strong> bản ghi.
+    </p>
+    <div class="table-responsive list-table-wrap" tabindex="0">
+        <table class="data-table data-table--striped list-table list-table--cards" role="table">
+            <thead role="rowgroup">
+                <tr role="row">
+                    <th scope="col" role="columnheader">Tên</th>
+                    <th scope="col" role="columnheader" class="list-table__num">Tổng tiền</th>
+                    <th scope="col" role="columnheader">Trạng thái</th>
+                </tr>
+            </thead>
+            <tbody role="rowgroup">
+                <tr role="row">
+                    <td role="cell" class="list-table__primary">
+                        <a href="{{ row.detail_url }}" class="list-table__link list-table__title">{{ row.name }}</a>
+                        <span class="list-table__meta"><span class="list-table__code">{{ row.code }}</span></span>
+                    </td>
+                    <td role="cell" class="list-table__num" data-label="Tổng tiền">{{ row.total_display }}</td>
+                    <td role="cell" class="list-table__status">
+                        {% include "components/status_badge.html" with label=row.status_label variant=row.status_variant only %}
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    {% include "components/pagination.html" with page_obj=page_obj query_string=query_string label="Phân trang danh sách" only %}
+</section>
+```
+
 ### Thêm/sửa mục menu và phân quyền vai trò
 
 - Hằng số vai trò (tên Django Group) được khai báo tại `apps/accounts/roles.py`: `ADMIN` (`"Admin"` – Quản trị viên), `SALES` (`"Sales Staff"` – Nhân viên bán hàng), `INVENTORY` (`"Inventory Staff"` – Nhân viên kho).
@@ -486,7 +559,7 @@ Mỗi file component có phần `{% comment %}` ở đầu mô tả đầy đủ
 
 ### Trang xem mẫu UI Kit
 
-Sau khi đăng nhập, truy cập **`/ui-kit/`** để xem trực quan tất cả biến thể nút bấm, 4 mức thông báo, biểu mẫu có lỗi / hợp lệ, bảng có dữ liệu và bảng trống.
+Sau khi đăng nhập, truy cập **`/ui-kit/`** để xem trực quan tất cả biến thể nút bấm, 4 mức thông báo, biểu mẫu có lỗi / hợp lệ, bảng dữ liệu, 4 biến thể nhãn trạng thái (bao gồm nhãn cảnh báo màu vàng) và mẫu trang danh sách kèm thẻ di động.
 
 ### Tài khoản demo (chỉ dùng cho môi trường dev)
 

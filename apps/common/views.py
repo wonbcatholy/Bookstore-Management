@@ -130,7 +130,7 @@ def ui_kit(request):
             "Nhập môn Công nghệ phần mềm",
             "Công nghệ thông tin",
             "145.000 ₫",
-            "Sắp hết hàng",
+            "Hết hàng",
         ],
         ["BK-004", "Số đỏ", "Văn học", "75.000 ₫", "Ngừng kinh doanh"],
     ]
