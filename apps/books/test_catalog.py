@@ -1586,3 +1586,18 @@ class CatalogCodeReuseStalenessAndHistoryTests(TestCase):
         res_orm = self.client.get(detail_url)
         self.assertIsNone(res_orm.context["latest_status_log"])
         self.assertNotContains(res_orm, "Lý do cùng timestamp mới")
+
+    def test_catalog_status_confirm_failed_submit_has_at_most_one_alert_region(self):
+        code = self._create_via_view("the-loai", "Thể loại kiểm thử lỗi")
+        disc_url = reverse(
+            "books:catalog_discontinue", kwargs={"group": "the-loai", "code": code}
+        )
+        token = self.client.get(disc_url).context["form"]["catalog_token"].value()
+        res = self.client.post(disc_url, {"catalog_token": token, "ly_do": ""})
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+        self.assertIn("Còn 1 trường cần sửa", html)
+        self.assertIn('href="#id_ly_do"', html)
+        self.assertIn('role="group"', html)
+        self.assertIn("data-error-summary-autofocus", html)
+        self.assertLessEqual(html.count('role="alert"'), 1)
