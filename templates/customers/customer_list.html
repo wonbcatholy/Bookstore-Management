@@ -17,54 +17,67 @@
 {% endblock %}
 
 {% block content %}
-    <section class="card customer-search" aria-labelledby="customer-search-title">
+    <section class="card list-filter-card" aria-labelledby="customer-search-title">
         <h2 id="customer-search-title" class="sr-only">Tìm kiếm khách hàng</h2>
-        <form method="get" class="customer-search__form" role="search">
-            {% include "components/form_field.html" with field=search_form.q extra_class="customer-search__keyword" only %}
-            {% include "components/form_field.html" with field=search_form.trang_thai extra_class="customer-search__status" only %}
-            <div class="customer-search__actions">
-                {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
-                {% if is_filtered %}
-                    {% url 'customers:list' as list_url %}
-                    {% include "components/button.html" with label="Xóa bộ lọc" href=list_url variant="secondary" only %}
-                {% endif %}
+        <form method="get" class="ui-form" role="search" novalidate>
+            <div class="list-filter-bar">
+                {% include "components/form_field.html" with field=search_form.q extra_class="list-filter-bar__keyword" only %}
+                {% include "components/form_field.html" with field=search_form.trang_thai extra_class="list-filter-bar__status" only %}
+                <div class="list-filter-bar__actions">
+                    {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                    {% if is_filtered %}
+                        {% url 'customers:list' as list_url %}
+                        {% include "components/button.html" with label="Xóa bộ lọc" href=list_url variant="secondary" only %}
+                    {% endif %}
+                </div>
             </div>
         </form>
     </section>
 
-    <section class="customer-results" aria-labelledby="customer-results-title">
-        <h2 id="customer-results-title" class="customer-results__summary">
-            {% if is_filtered %}Tìm thấy {{ page_obj.paginator.count }} khách hàng phù hợp{% else %}Tổng số {{ page_obj.paginator.count }} khách hàng{% endif %}
-        </h2>
+    <section class="card list-results-card" aria-label="Danh sách khách hàng">
+        {% if page_obj.paginator.count > 0 %}
+            <p class="list-results-card__summary">
+                {% if is_filtered %}
+                    Tìm thấy <strong>{{ page_obj.paginator.count }}</strong> khách hàng phù hợp (hiển thị {{ page_obj.start_index }}–{{ page_obj.end_index }}).
+                {% else %}
+                    Hiển thị <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> trong tổng số <strong>{{ page_obj.paginator.count }}</strong> khách hàng.
+                {% endif %}
+            </p>
+        {% endif %}
 
-        <div class="table-responsive" tabindex="0">
-            <table class="data-table data-table--striped">
-                <thead>
-                    <tr>
-                        <th scope="col">Mã KH</th>
-                        <th scope="col">Họ tên</th>
-                        <th scope="col">Số điện thoại</th>
-                        <th scope="col">Email</th>
-                        <th scope="col">Trạng thái</th>
-                        <th scope="col"><span class="sr-only">Thao tác</span></th>
+        <div class="table-responsive list-table-wrap" tabindex="0">
+            <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th scope="col" role="columnheader">Khách hàng</th>
+                        <th scope="col" role="columnheader">Số điện thoại</th>
+                        <th scope="col" role="columnheader">Email</th>
+                        <th scope="col" role="columnheader">Trạng thái</th>
+                        <th scope="col" role="columnheader" class="list-table__actions"><span class="sr-only">Thao tác</span></th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                     {% for customer in customers %}
-                        <tr>
-                            <td><a href="{% url 'customers:detail' customer.ma_khach_hang %}">{{ customer.ma_khach_hang }}</a></td>
-                            <td>{{ customer.ho_ten }}</td>
-                            <td>{{ customer.so_dien_thoai }}</td>
-                            <td>{{ customer.email|default:"—" }}</td>
-                            <td>{% include "customers/_status_badge.html" with customer=customer only %}</td>
-                            <td class="data-table__actions">
-                                <a class="btn btn--link btn--sm" href="{% url 'customers:detail' customer.ma_khach_hang %}">Xem</a>
-                                <a class="btn btn--link btn--sm" href="{% url 'customers:update' customer.ma_khach_hang %}">Sửa</a>
+                        <tr role="row">
+                            <td role="cell" class="list-table__primary">
+                                <a href="{% url 'customers:detail' customer.ma_khach_hang %}" class="list-table__link list-table__title">{{ customer.ho_ten }}</a>
+                                <span class="list-table__meta"><span class="list-table__code">{{ customer.ma_khach_hang }}</span></span>
+                            </td>
+                            <td role="cell" class="list-table__nowrap" data-label="SĐT">{{ customer.so_dien_thoai }}</td>
+                            <td role="cell" class="list-table__wrap list-table__stack" data-label="Email">{{ customer.email|default:"—" }}</td>
+                            <td role="cell" class="list-table__status">{% include "customers/_status_badge.html" with customer=customer only %}</td>
+                            <td role="cell" class="list-table__actions">
+                                <div class="list-table__action-group">
+                                    {% url 'customers:detail' customer.ma_khach_hang as detail_url %}
+                                    {% url 'customers:update' customer.ma_khach_hang as update_url %}
+                                    {% include "components/button.html" with label="Xem" href=detail_url variant="link" size="sm" only %}
+                                    {% include "components/button.html" with label="Sửa" href=update_url variant="secondary" size="sm" only %}
+                                </div>
                             </td>
                         </tr>
                     {% empty %}
-                        <tr>
-                            <td colspan="6" class="data-table__empty">
+                        <tr role="row" class="list-table__empty-row">
+                            <td role="cell" colspan="5" class="data-table__empty">
                                 {% if is_filtered %}Không tìm thấy khách hàng phù hợp. Vui lòng thay đổi điều kiện tìm kiếm.{% else %}Chưa có hồ sơ khách hàng nào.{% endif %}
                             </td>
                         </tr>

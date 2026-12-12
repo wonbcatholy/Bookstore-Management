@@ -17,40 +17,48 @@
 {% endblock %}
 
 {% block content %}
-    <div class="table-responsive" tabindex="0">
-        <table class="data-table data-table--striped">
-            <thead>
-                <tr>
-                    <th scope="col">Thời điểm</th>
-                    <th scope="col">Loại</th>
-                    <th scope="col" class="data-table__number">Thay đổi</th>
-                    <th scope="col" class="data-table__number">Điểm trước</th>
-                    <th scope="col" class="data-table__number">Điểm sau</th>
-                    <th scope="col">Giao dịch nguồn</th>
-                    <th scope="col">Người thực hiện</th>
-                    <th scope="col">Lý do</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for entry in entries %}
-                    <tr>
-                        <td>{{ entry.thoi_diem|date:"d/m/Y H:i" }}</td>
-                        <td>{{ entry.get_loai_phat_sinh_display }}</td>
-                        <td class="data-table__number {% if entry.so_diem_thay_doi > 0 %}points-positive{% else %}points-negative{% endif %}">{% if entry.so_diem_thay_doi > 0 %}+{% endif %}{{ entry.so_diem_thay_doi }}</td>
-                        <td class="data-table__number">{{ entry.diem_truoc }}</td>
-                        <td class="data-table__number">{{ entry.diem_sau }}</td>
-                        <td>{{ entry.get_nguon_phat_sinh_display }}: {{ entry.ma_nguon_phat_sinh }}</td>
-                        <td>{{ entry.tai_khoan.get_username|default:"Hệ thống" }}</td>
-                        <td>{{ entry.ly_do|default:"—" }}</td>
-                    </tr>
-                {% empty %}
-                    <tr>
-                        <td colspan="8" class="data-table__empty">Chưa có lịch sử điểm.</td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
+    <section class="card list-results-card" aria-label="Lịch sử điểm khách hàng">
+        {% if page_obj.paginator.count > 0 %}
+            <p class="list-results-card__summary">
+                Hiển thị <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> trong tổng số <strong>{{ page_obj.paginator.count }}</strong> lượt thay đổi điểm.
+            </p>
+        {% endif %}
 
-    {% include "components/pagination.html" with page_obj=page_obj label="Phân trang lịch sử điểm" only %}
+        <div class="table-responsive list-table-wrap" tabindex="0">
+            <table class="data-table data-table--striped list-table list-table--dense list-table--cards" role="table">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th scope="col" role="columnheader">Thời điểm</th>
+                        <th scope="col" role="columnheader">Loại</th>
+                        <th scope="col" role="columnheader" class="list-table__num">Thay đổi</th>
+                        <th scope="col" role="columnheader" class="list-table__num">Điểm trước</th>
+                        <th scope="col" role="columnheader" class="list-table__num">Điểm sau</th>
+                        <th scope="col" role="columnheader">Giao dịch nguồn</th>
+                        <th scope="col" role="columnheader">Người thực hiện</th>
+                        <th scope="col" role="columnheader">Lý do</th>
+                    </tr>
+                </thead>
+                <tbody role="rowgroup">
+                    {% for entry in entries %}
+                        <tr role="row">
+                            <td role="cell" class="list-table__nowrap" data-label="Thời điểm">{{ entry.thoi_diem|date:"d/m/Y H:i" }}</td>
+                            <td role="cell" class="list-table__wrap" data-label="Loại">{{ entry.get_loai_phat_sinh_display }}</td>
+                            <td role="cell" class="list-table__num {% if entry.so_diem_thay_doi > 0 %}points-positive{% else %}points-negative{% endif %}" data-label="Thay đổi">{% if entry.so_diem_thay_doi > 0 %}+{% endif %}{{ entry.so_diem_thay_doi }}</td>
+                            <td role="cell" class="list-table__num" data-label="Điểm trước">{{ entry.diem_truoc }}</td>
+                            <td role="cell" class="list-table__num" data-label="Điểm sau">{{ entry.diem_sau }}</td>
+                            <td role="cell" class="list-table__wrap list-table__stack" data-label="Nguồn">{{ entry.get_nguon_phat_sinh_display }}: {{ entry.ma_nguon_phat_sinh }}</td>
+                            <td role="cell" class="list-table__wrap" data-label="Người thực hiện">{{ entry.tai_khoan.get_username|default:"Hệ thống" }}</td>
+                            <td role="cell" class="list-table__wrap list-table__stack" data-label="Lý do">{{ entry.ly_do|default:"—" }}</td>
+                        </tr>
+                    {% empty %}
+                        <tr role="row" class="list-table__empty-row">
+                            <td role="cell" colspan="8" class="data-table__empty">Chưa có lịch sử điểm.</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        {% include "components/pagination.html" with page_obj=page_obj label="Phân trang lịch sử điểm" only %}
+    </section>
 {% endblock %}
