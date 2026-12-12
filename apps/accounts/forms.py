@@ -28,7 +28,7 @@ class AccountCreateForm(forms.Form):
         queryset=Employee.objects.filter(status=Employee.WORKING),
         empty_label='— Chọn nhân viên —',
     )
-    role = forms.ChoiceField(label='Vai trò', choices=ROLE_CHOICES)
+    role = forms.ChoiceField(label='Vai trò', choices=[('', '— Chọn vai trò —'), *ROLE_CHOICES])
     def clean_username(self):
         value=self.cleaned_data['username'].strip()
         if User.objects.filter(username__iexact=value).exists(): raise ValidationError('Tên đăng nhập đã tồn tại.')

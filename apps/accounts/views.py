@@ -65,7 +65,7 @@ def user_create(request):
 @perm_required('CN02')
 def user_edit(request,pk):
     user=get_object_or_404(User,pk=pk)
-    current_roles=sorted(get_user_roles(user)) or [ALL_ROLES[0]]
+    current_roles=sorted(get_user_roles(user))
     form=AccountEditForm(request.POST or None,user=user,initial={'email':user.email,'roles':current_roles})
     if request.method=='POST' and form.is_valid():
         selected_roles=set(form.cleaned_data['roles'])
@@ -76,7 +76,7 @@ def user_edit(request,pk):
             active_admins=User.objects.filter(is_active=True, groups__name=ADMIN).exclude(pk=user.pk).distinct().count()
             active_admins += User.objects.filter(is_active=True, is_superuser=True).exclude(pk=user.pk).count()
             if active_admins == 0:
-                form.add_error('roles','Không thể gỡ vai trò Admin của Admin hoạt động cuối cùng.')
+                form.add_error('roles','Không thể gỡ vai trò Quản trị viên của Quản trị viên hoạt động cuối cùng.')
                 return render(request,'accounts/form.html',{'form':form,'title':f'Cập nhật {user.username}'})
         if request.user.pk == user.pk and selected_roles != get_user_roles(user):
             form.add_error('roles','Bạn không thể tự thay đổi vai trò của chính mình.')
@@ -114,16 +114,21 @@ def user_unlock(request,pk):
 def role_list(request):
     groups=Group.objects.filter(name__in=ALL_ROLES).order_by('name').prefetch_related('user_set')
     groups_by_name={g.name:g for g in groups}
-    role_rows=[
-        {
+    superuser_ids=set(User.objects.filter(is_superuser=True).values_list('pk',flat=True))
+    role_rows=[]
+    for r in ALL_ROLES:
+        if r not in groups_by_name:
+            continue
+        group_user_ids={u.pk for u in groups_by_name[r].user_set.all()}
+        if r == ADMIN:
+            group_user_ids |= superuser_ids
+        role_rows.append({
             'group':groups_by_name[r],
             'name':r,
             'label':ROLE_LABELS.get(r,r),
             'description':ROLE_DESCRIPTIONS.get(r,''),
-            'user_count':len(groups_by_name[r].user_set.all()),
-        }
-        for r in ALL_ROLES if r in groups_by_name
-    ]
+            'user_count':len(group_user_ids),
+        })
     return render(request,'accounts/role_list.html',{'groups':groups,'role_rows':role_rows})
 
 @perm_required('CN03')
