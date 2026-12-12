@@ -13,14 +13,18 @@
 
 .customer-search__keyword {
     flex: 2 1 280px;
+    min-width: 0;
 }
 
 .customer-search__status {
     flex: 1 1 180px;
+    min-width: 0;
 }
 
 .customer-search__actions {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: var(--space-2);
 }
 
