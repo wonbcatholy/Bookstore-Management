@@ -54,23 +54,23 @@
     <section class="card" aria-labelledby="customer-points-title">
         <h2 id="customer-points-title" class="section-title">Điểm tích lũy: {{ customer.diem_hien_tai }} điểm</h2>
         {% if recent_points %}
-            <div class="table-responsive" tabindex="0">
-                <table class="data-table data-table--compact">
-                    <thead>
-                        <tr>
-                            <th scope="col">Thời điểm</th>
-                            <th scope="col">Loại</th>
-                            <th scope="col" class="data-table__number">Thay đổi</th>
-                            <th scope="col">Nguồn</th>
+            <div class="table-responsive list-table-wrap" tabindex="0">
+                <table class="data-table data-table--compact list-table list-table--cards" role="table">
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col" role="columnheader">Thời điểm</th>
+                            <th scope="col" role="columnheader">Loại</th>
+                            <th scope="col" role="columnheader" class="list-table__num">Thay đổi</th>
+                            <th scope="col" role="columnheader">Nguồn</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody role="rowgroup">
                         {% for entry in recent_points %}
-                            <tr>
-                                <td>{{ entry.thoi_diem|date:"d/m/Y H:i" }}</td>
-                                <td>{{ entry.get_loai_phat_sinh_display }}</td>
-                                <td class="data-table__number {% if entry.so_diem_thay_doi > 0 %}points-positive{% else %}points-negative{% endif %}">{% if entry.so_diem_thay_doi > 0 %}+{% endif %}{{ entry.so_diem_thay_doi }}</td>
-                                <td>{{ entry.get_nguon_phat_sinh_display }} {{ entry.ma_nguon_phat_sinh }}</td>
+                            <tr role="row">
+                                <td role="cell" class="list-table__nowrap" data-label="Thời điểm">{{ entry.thoi_diem|date:"d/m/Y H:i" }}</td>
+                                <td role="cell" class="list-table__wrap" data-label="Loại">{{ entry.get_loai_phat_sinh_display }}</td>
+                                <td role="cell" class="list-table__num {% if entry.so_diem_thay_doi > 0 %}points-positive{% else %}points-negative{% endif %}" data-label="Thay đổi">{% if entry.so_diem_thay_doi > 0 %}+{% endif %}{{ entry.so_diem_thay_doi }}</td>
+                                <td role="cell" class="list-table__source list-table__stack" data-label="Nguồn">{{ entry.get_nguon_phat_sinh_display }} <span class="list-table__code list-table__code--source">{{ entry.ma_nguon_phat_sinh }}</span></td>
                             </tr>
                         {% endfor %}
                     </tbody>
@@ -105,7 +105,7 @@
                     </form>
                 {% endif %}
                 {% url 'customers:delete' customer.ma_khach_hang as delete_url %}
-                {% include "components/button.html" with label="Xóa hồ sơ" href=delete_url variant="danger" only %}
+                {% include "components/button.html" with label="Xóa hồ sơ" href=delete_url variant="danger-outline" only %}
             </div>
         </section>
     {% endif %}

@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.shortcuts import render
 
 from apps.accounts.roles import ADMIN, INVENTORY, SALES
-from apps.books.models import Sach
+from apps.books.models import Sach, TrangThaiKinhDoanh
 from apps.common.context_processors import get_request_user_roles
 
 from .forms import TonKhoSearchForm
@@ -49,13 +49,18 @@ def stock_list(request):
         is_filtered = True
 
     page_obj = Paginator(books, PAGE_SIZE).get_page(request.GET.get("page"))
+    page_books = list(page_obj.object_list)
+    for book in page_books:
+        book.business_status_is_active = (
+            book.trang_thai_kinh_doanh == TrangThaiKinhDoanh.DANG_KINH_DOANH
+        )
     query_params = request.GET.copy()
     query_params.pop("page", None)
 
     context = {
         "search_form": search_form,
         "page_obj": page_obj,
-        "books": page_obj.object_list,
+        "books": page_books,
         "is_filtered": is_filtered,
         "query_string": query_params.urlencode(),
     }

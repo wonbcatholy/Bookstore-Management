@@ -1,0 +1,21 @@
+{% comment %}
+Reusable leading-dot status badge component.
+
+Usage:
+    {% include "components/status_badge.html" with label="Đang hợp tác" variant="success" only %}
+    {% include "components/status_badge.html" with label="Nháp" variant="warning" only %}
+    {% include "components/status_badge.html" with label="Hết hàng" variant="danger" only %}
+    {% include "components/status_badge.html" with label="Ngừng hợp tác" variant="neutral" only %}
+    {% include "components/status_badge.html" with label=row.status_label is_inactive=row.is_discontinued only %}
+
+Parameters:
+    - label (required): Visible status text.
+    - variant (optional): "success" | "warning" | "danger" | "neutral".
+    - badge_class (optional): Modifier class (e.g. "badge--warning") when supplied by Python helpers.
+    - is_active (optional): Boolean shorthand; True -> "success", False -> "neutral".
+    - is_inactive (optional): Boolean shorthand; True -> "neutral", False -> "success".
+    - title (optional): Optional HTML title attribute.
+{% endcomment %}
+{% load form_tags %}
+{% resolve_status_badge_class variant=variant badge_class=badge_class is_active=is_active is_inactive=is_inactive as modifier_class %}
+<span class="badge badge--dot {{ modifier_class }}"{% if title %} title="{{ title }}"{% endif %}>{{ label }}</span>

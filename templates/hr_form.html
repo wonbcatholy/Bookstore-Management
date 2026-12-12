@@ -19,45 +19,39 @@
     </section>
 
     {% if history or show_history %}
-        <section class="card" aria-labelledby="adjust-history-title">
+        <section class="card list-results-card" aria-labelledby="adjust-history-title">
             <h2 id="adjust-history-title" class="section-title">Lịch sử điều chỉnh gần đây</h2>
-            <div class="table-responsive" tabindex="0">
-                <table class="data-table data-table--compact data-table--striped">
-                    <thead>
-                        <tr>
-                            <th scope="col">Nhân viên</th>
-                            <th scope="col">Ngày</th>
-                            <th scope="col">Giờ cũ &rarr; Giờ mới</th>
-                            <th scope="col">Người chỉnh sửa</th>
-                            <th scope="col">Thời điểm</th>
-                            <th scope="col">Lý do</th>
+            <div class="table-responsive list-table-wrap" tabindex="0">
+                <table class="data-table data-table--compact data-table--striped list-table list-table--dense list-table--cards" role="table">
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col" role="columnheader">Nhân viên</th>
+                            <th scope="col" role="columnheader">Ngày</th>
+                            <th scope="col" role="columnheader">Giờ cũ &rarr; Giờ mới</th>
+                            <th scope="col" role="columnheader">Người chỉnh sửa</th>
+                            <th scope="col" role="columnheader">Thời điểm</th>
+                            <th scope="col" role="columnheader">Lý do</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody role="rowgroup">
                         {% for item in history %}
-                            <tr>
-                                <td>{{ item.attendance.employee.code }} – {{ item.attendance.employee.full_name }}</td>
-                                <td>{{ item.attendance.work_date|date:"d/m/Y" }}</td>
-                                <td>
-                                    {% if not item.old_check_in and not item.old_check_out %}
-                                        —
-                                    {% else %}
-                                        {{ item.old_check_in|time:"H:i:s"|default:"—" }} – {{ item.old_check_out|time:"H:i:s"|default:"—" }}
-                                    {% endif %}
-                                    &rarr;
-                                    {% if not item.new_check_in and not item.new_check_out %}
-                                        —
-                                    {% else %}
-                                        {{ item.new_check_in|time:"H:i:s"|default:"—" }} – {{ item.new_check_out|time:"H:i:s"|default:"—" }}
-                                    {% endif %}
+                            <tr role="row">
+                                <td role="cell" class="list-table__primary">
+                                    <span class="list-table__title">{{ item.attendance.employee.full_name }}</span>
+                                    <span class="list-table__meta"><span class="list-table__code">{{ item.attendance.employee.code }}</span></span>
                                 </td>
-                                <td>{% if item.edited_by %}{{ item.edited_by.username }}{% else %}—{% endif %}</td>
-                                <td>{{ item.edited_at|localtime|date:"d/m/Y H:i" }}</td>
-                                <td class="staff-table__wrap">{{ item.reason }}</td>
+                                <td role="cell" class="list-table__nowrap" data-label="Ngày">{{ item.attendance.work_date|date:"d/m/Y" }}</td>
+                                <td role="cell" class="list-table__wrap list-table__stack" data-label="Giờ cũ → Giờ mới">
+                                    <span class="list-table__nowrap-chunk">{% if not item.old_check_in and not item.old_check_out %}—{% else %}{{ item.old_check_in|time:"H:i:s"|default:"—" }} – {{ item.old_check_out|time:"H:i:s"|default:"—" }}{% endif %}</span>
+                                    <span class="list-table__nowrap-chunk">&rarr; {% if not item.new_check_in and not item.new_check_out %}—{% else %}{{ item.new_check_in|time:"H:i:s"|default:"—" }} – {{ item.new_check_out|time:"H:i:s"|default:"—" }}{% endif %}</span>
+                                </td>
+                                <td role="cell" class="list-table__wrap" data-label="Người chỉnh sửa">{% if item.edited_by %}{{ item.edited_by.username }}{% else %}—{% endif %}</td>
+                                <td role="cell" class="list-table__nowrap" data-label="Thời điểm">{{ item.edited_at|localtime|date:"d/m/Y H:i" }}</td>
+                                <td role="cell" class="list-table__wrap list-table__stack" data-label="Lý do">{{ item.reason }}</td>
                             </tr>
                         {% empty %}
-                            <tr>
-                                <td colspan="6" class="data-table__empty">Chưa có lịch sử điều chỉnh chấm công nào.</td>
+                            <tr role="row" class="list-table__empty-row">
+                                <td role="cell" colspan="6" class="data-table__empty">Chưa có lịch sử điều chỉnh chấm công nào.</td>
                             </tr>
                         {% endfor %}
                     </tbody>

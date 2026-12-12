@@ -298,6 +298,7 @@ def supplier_list(request):
         **pagination_context,
         "show_results": show_results,
         "is_filtered": is_filtered,
+        "has_active_filters": is_filtered or bool(form.errors),
         "can_manage": can_manage,
         "create_url": create_url,
         "base_list_url": base_list_url,

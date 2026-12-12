@@ -701,18 +701,118 @@ class UiKitAndComponentTests(TestCase):
         self.assertIn("height: auto;", btn_lg_rule.group(1))
         self.assertIn("min-height: 46px;", btn_lg_rule.group(1))
 
-        # Shared .data-table cells retain original padding; only suppliers table and book cards tighten horizontally.
+        # Shared .data-table cells retain original padding; shared .list-table tightens horizontally for dense lists.
         table_cell_rule = re.search(r"\.data-table th,\s*\.data-table td\s*\{([^}]*)\}", css)
         self.assertIsNotNone(table_cell_rule)
         self.assertIn("padding: 0.7rem var(--space-4);", table_cell_rule.group(1))
-        suppliers_rule = re.search(
-            r'section\[aria-label="Danh sách nhà cung cấp"\] \.data-table th,\s*'
-            r'section\[aria-label="Danh sách nhà cung cấp"\] \.data-table td\s*\{([^}]*)\}',
+        list_table_cell_rule = re.search(r"\.list-table th,\s*\.list-table td\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(list_table_cell_rule)
+        self.assertIn("padding: 0.65rem 0.75rem;", list_table_cell_rule.group(1))
+
+        # Shared list filter bar aligns inputs and actions at the top so field errors never misalign controls.
+        list_filter_rule = re.search(r"\.list-filter-bar\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(list_filter_rule)
+        self.assertIn("align-items: flex-start;", list_filter_rule.group(1))
+        list_filter_actions_rule = re.search(r"\.list-filter-bar__actions\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(list_filter_actions_rule)
+        self.assertIn(
+            "margin-top: calc(var(--filter-label-height) + var(--filter-label-gap));",
+            list_filter_actions_rule.group(1),
+        )
+
+        # Shared mobile card table & filter bar rules live in one reusable block inside max-width: 639.98px.
+        for marker in (
+            ".list-filter-bar {",
+            ".list-table-wrap {",
+            ".list-table--cards thead {",
+            ".list-table--cards tbody tr {",
+            ".list-table--cards tbody td[data-label]::before {",
+            ".list-table--cards tbody td[data-label] > .list-table__value {",
+            ".list-table--cards tbody td[data-label] > .badge {",
+            ".list-table--cards tbody td[data-label] > .role-badge-list {",
+            ".list-table--cards tfoot tr {",
+        ):
+            self.assertIn(marker, mobile_css)
+
+        # Unified mobile card alignment: label always left, short values right on one line,
+        # stacked long-text cells rendered as block below their label, unlabeled badges left.
+        card_data_cell_rule = re.search(
+            r"\.list-table--cards tbody td\[data-label\]\s*\{([^}]*)\}",
+            mobile_css,
+        )
+        self.assertIsNotNone(card_data_cell_rule)
+        self.assertIn("grid-template-columns: auto minmax(0, 1fr);", card_data_cell_rule.group(1))
+        self.assertIn("text-align: right;", card_data_cell_rule.group(1))
+        card_label_rule = re.search(
+            r"\.list-table--cards tbody td\[data-label\]::before\s*\{([^}]*)\}",
+            mobile_css,
+        )
+        self.assertIsNotNone(card_label_rule)
+        self.assertIn("text-align: left;", card_label_rule.group(1))
+        self.assertNotIn(".list-table--cards tbody td[data-label].list-table__num", mobile_css)
+        card_stack_rule = re.search(
+            r"\.list-table--cards tbody td\[data-label\]\.list-table__stack\s*\{([^}]*)\}",
+            mobile_css,
+        )
+        self.assertIsNotNone(card_stack_rule)
+        self.assertIn("display: block;", card_stack_rule.group(1))
+        self.assertIn("text-align: left;", card_stack_rule.group(1))
+        card_status_rule = re.search(
+            r"\.list-table--cards tbody td\.list-table__status\s*\{([^}]*)\}",
+            mobile_css,
+        )
+        self.assertIsNotNone(card_status_rule)
+        self.assertIn("text-align: left;", card_status_rule.group(1))
+
+        # Card record links provide at least a 44px (--control-height-sm on phones) tap target.
+        for selector in (
+            r"\.list-table--cards tbody td\.list-table__primary > a\.list-table__link\s*\{([^}]*)\}",
+            r"\.list-table--cards tbody td\[data-label\] \.list-table__value > a\.list-table__link\s*\{([^}]*)\}",
+        ):
+            tap_rule = re.search(selector, mobile_css)
+            self.assertIsNotNone(tap_rule)
+            self.assertIn("min-height: var(--control-height-sm);", tap_rule.group(1))
+
+        # Desktop single-line action groups across all list pages (including customer, catalog, and accounts).
+        desktop_actions_match = re.search(
+            r"@media\s*\(min-width:\s*1024px\)\s*\{([\s\S]*?)\n\}",
             css,
         )
-        self.assertIsNotNone(suppliers_rule)
-        self.assertIn("padding-left: var(--space-3);", suppliers_rule.group(1))
-        self.assertIn("padding-right: var(--space-3);", suppliers_rule.group(1))
+        self.assertIsNotNone(desktop_actions_match)
+        desktop_actions_css = desktop_actions_match.group(1)
+        self.assertRegex(
+            desktop_actions_css,
+            r"\.list-table__action-group\s*\{\s*flex-wrap:\s*nowrap;",
+        )
+        self.assertRegex(
+            desktop_actions_css,
+            r"\.list-table th\.list-table__actions,\s*\.list-table td\.list-table__actions\s*\{\s*width:\s*1%;",
+        )
+        self.assertNotIn("list-table__action-group--nowrap", css)
+
+        modules_css = (settings.BASE_DIR / "static" / "css" / "modules.css").read_text(encoding="utf-8")
+        self.assertRegex(
+            modules_css,
+            r"@media\s*\(min-width:\s*1024px\)\s*\{\s*\.table-action-group\s*\{\s*flex-wrap:\s*nowrap;",
+        )
+
+        # Source transaction codes stay whole while allowing description wrapping and preventing 375px overflow.
+        source_code_rule = re.search(r"\.list-table__code--source\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(source_code_rule)
+        self.assertIn("display: inline-block;", source_code_rule.group(1))
+        self.assertIn("max-width: 100%;", source_code_rule.group(1))
+        self.assertIn("white-space: nowrap;", source_code_rule.group(1))
+        self.assertIn("overflow-x: auto;", source_code_rule.group(1))
+        source_cell_rule = re.search(r"\.list-table__source\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(source_cell_rule)
+        self.assertIn("overflow-wrap: break-word;", source_cell_rule.group(1))
+        self.assertIn(".list-table--cards tbody td.list-table__source {", mobile_css)
+
+        # Warning badge variant exists and keeps accessible contrast.
+        warning_badge_rule = re.search(r"\.badge--warning\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(warning_badge_rule)
+        self.assertIn("background-color: #fdf3c4;", warning_badge_rule.group(1))
+        self.assertIn("color: var(--color-warning);", warning_badge_rule.group(1))
 
         # Book filter rows top-align inputs so inline field errors never lift controls out of alignment.
         primary_row_rule = re.search(r"\.book-filter-primary\s*\{([^}]*)\}", css)
@@ -757,8 +857,55 @@ class UiKitAndComponentTests(TestCase):
         for bg in ("#ffffff", "#f8fafc"):
             self.assertGreaterEqual(_contrast("#7c8aa0", bg), 3.0)
         self.assertGreaterEqual(_contrast("#166534", "#ecfdf3"), 4.5)
-        self.assertGreaterEqual(_contrast("#475569", "#e9edf2"), 4.5)
+        self.assertGreaterEqual(_contrast("#854d0e", "#fdf3c4"), 4.5)
         self.assertGreaterEqual(_contrast("#b91c1c", "#fef2f2"), 4.5)
+        self.assertGreaterEqual(_contrast("#475569", "#e9edf2"), 4.5)
+
+    def test_status_badge_component_variants_and_shorthands(self):
+        cases = [
+            ({"label": "Đang hợp tác", "variant": "success"}, '<span class="badge badge--dot badge--success">Đang hợp tác</span>'),
+            ({"label": "Nháp", "variant": "warning"}, '<span class="badge badge--dot badge--warning">Nháp</span>'),
+            ({"label": "Hết hàng", "variant": "danger"}, '<span class="badge badge--dot badge--danger">Hết hàng</span>'),
+            ({"label": "Đã hủy", "variant": "neutral"}, '<span class="badge badge--dot badge--neutral">Đã hủy</span>'),
+            ({"label": "Nháp", "badge_class": "badge--warning"}, '<span class="badge badge--dot badge--warning">Nháp</span>'),
+            ({"label": "Đang hoạt động", "is_active": True}, '<span class="badge badge--dot badge--success">Đang hoạt động</span>'),
+            ({"label": "Ngừng hoạt động", "is_active": False}, '<span class="badge badge--dot badge--neutral">Ngừng hoạt động</span>'),
+            ({"label": "Đang sử dụng", "is_inactive": False}, '<span class="badge badge--dot badge--success">Đang sử dụng</span>'),
+            ({"label": "Ngừng sử dụng", "is_inactive": True}, '<span class="badge badge--dot badge--neutral">Ngừng sử dụng</span>'),
+            ({"label": "Chưa xác định", "variant": "unknown", "title": "Chưa có tồn"}, '<span class="badge badge--dot badge--neutral" title="Chưa có tồn">Chưa xác định</span>'),
+        ]
+        for ctx, expected in cases:
+            with self.subTest(ctx=ctx):
+                html = render_to_string("components/status_badge.html", ctx).strip()
+                self.assertEqual(html, expected)
+
+    def test_ui_kit_shows_warning_badge_list_card_pattern_and_readme_docs(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("ui_kit"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertIn('<span class="badge badge--dot badge--success">Đang kinh doanh</span>', html)
+        self.assertIn('<span class="badge badge--dot badge--warning">Nháp</span>', html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng kinh doanh</span>', html)
+        self.assertIn('<span class="badge badge--dot badge--danger">Hết hàng</span>', html)
+        self.assertNotIn("Sắp hết", html)
+
+        # List/card pattern demonstration with filter bar, primary cells, ARIA roles, and data-labels.
+        self.assertIn("list-filter-bar", html)
+        self.assertIn("list-results-card", html)
+        self.assertIn("list-table--cards", html)
+        self.assertIn("list-table__primary", html)
+        self.assertIn('role="table"', html)
+        self.assertIn('role="columnheader"', html)
+        self.assertIn('role="cell"', html)
+        self.assertIn('data-label="Giá trị"', html)
+
+        readme = (settings.BASE_DIR / "README.md").read_text(encoding="utf-8")
+        self.assertIn("status_badge.html", readme)
+        self.assertIn(".list-filter-bar", readme)
+        self.assertIn(".list-table--cards", readme)
+        self.assertIn("data-label", readme)
 
     def test_pagination_component_numbered_ellipsis_current_and_single_page(self):
         from django.core.paginator import Paginator

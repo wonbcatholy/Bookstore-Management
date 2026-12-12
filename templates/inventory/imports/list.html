@@ -14,20 +14,22 @@
 {% endblock %}
 
 {% block content %}
-    <section class="card" aria-label="Bộ lọc phiếu nhập sách">
+    <section class="card list-filter-card" aria-label="Bộ lọc phiếu nhập sách">
         <form method="get" action="{{ base_list_url }}" class="ui-form" role="search" novalidate>
             {% if non_field_error_messages %}
                 {% include "components/messages.html" with messages=non_field_error_messages dismissible=False only %}
             {% endif %}
-            <div class="book-search-grid import-search-grid">
-                {% include "components/form_field.html" with field=form.tu_ngay extra_class="import-search-grid__date" only %}
-                {% include "components/form_field.html" with field=form.den_ngay extra_class="import-search-grid__date" only %}
-                {% include "components/form_field.html" with field=form.ma_phieu extra_class="import-search-grid__code" only %}
-                {% include "components/form_field.html" with field=form.ten_sach extra_class="book-search-grid__keyword" only %}
-                {% include "books/multiselect_filter_field.html" with field=form.trang_thai extra_class="import-search-grid__status" only %}
-                <div class="ui-form__actions book-search-grid__actions">
+            <div class="list-filter-bar list-filter-bar--dense">
+                {% include "components/form_field.html" with field=form.tu_ngay extra_class="list-filter-bar__date" only %}
+                {% include "components/form_field.html" with field=form.den_ngay extra_class="list-filter-bar__date" only %}
+                {% include "components/form_field.html" with field=form.ma_phieu extra_class="list-filter-bar__code" only %}
+                {% include "components/form_field.html" with field=form.ten_sach extra_class="list-filter-bar__keyword" only %}
+                {% include "books/multiselect_filter_field.html" with field=form.trang_thai extra_class="list-filter-bar__status" only %}
+                <div class="list-filter-bar__actions">
                     {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
-                    {% include "components/button.html" with label="Xóa điều kiện" href=base_list_url variant="secondary" only %}
+                    {% if has_active_filters %}
+                        {% include "components/button.html" with label="Xóa bộ lọc" href=base_list_url variant="secondary" only %}
+                    {% endif %}
                 </div>
             </div>
         </form>
@@ -36,9 +38,9 @@
     {% if load_error %}
         {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
     {% elif show_results %}
-        <section class="card book-results-card" aria-label="Danh sách phiếu nhập sách">
+        <section class="card list-results-card" aria-label="Danh sách phiếu nhập sách">
             {% if result_count > 0 %}
-                <p class="book-results-card__summary">
+                <p class="list-results-card__summary">
                     {% if is_filtered %}
                         Tìm thấy <strong>{{ result_count }}</strong> phiếu nhập phù hợp (hiển thị {{ page_obj.start_index }}–{{ page_obj.end_index }}).
                     {% else %}
@@ -47,29 +49,29 @@
                 </p>
             {% endif %}
 
-            <div class="table-responsive" tabindex="0">
-                <table class="data-table data-table--striped book-table">
-                    <thead>
-                        <tr>
-                            <th scope="col">Mã phiếu</th>
+            <div class="table-responsive list-table-wrap" tabindex="0">
+                <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col" role="columnheader">Mã phiếu</th>
                             {% if show_matching_books %}
-                                <th scope="col">Sách khớp (SL × giá nhập)</th>
+                                <th scope="col" role="columnheader">Sách khớp (SL × giá nhập)</th>
                             {% endif %}
-                            <th scope="col">Nhà cung cấp</th>
-                            <th scope="col">Thời gian lập</th>
-                            <th scope="col">Người lập</th>
-                            <th scope="col" class="book-table__num">Tổng giá trị</th>
-                            <th scope="col">Trạng thái</th>
+                            <th scope="col" role="columnheader">Nhà cung cấp</th>
+                            <th scope="col" role="columnheader">Thời gian lập</th>
+                            <th scope="col" role="columnheader">Người lập</th>
+                            <th scope="col" role="columnheader" class="list-table__num">Tổng giá trị</th>
+                            <th scope="col" role="columnheader">Trạng thái</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody role="rowgroup">
                         {% for row in rows %}
-                            <tr class="data-table__row-link" data-row-href="{{ row.detail_url }}">
-                                <td class="book-table__code">
-                                    <a href="{{ row.detail_url }}" class="book-table__link book-table__title">{{ row.code }}</a>
+                            <tr role="row" class="data-table__row-link" data-row-href="{{ row.detail_url }}">
+                                <td role="cell" class="list-table__primary list-table__nowrap">
+                                    <a href="{{ row.detail_url }}" class="list-table__link list-table__title list-table__code">{{ row.code }}</a>
                                 </td>
                                 {% if show_matching_books %}
-                                    <td class="book-table__wrap">
+                                    <td role="cell" class="list-table__wrap list-table__stack" data-label="Sách khớp">
                                         <ul class="import-matched-lines">
                                             {% for line in row.matching_lines %}
                                                 <li>
@@ -80,17 +82,17 @@
                                         </ul>
                                     </td>
                                 {% endif %}
-                                <td class="book-table__wrap">{{ row.supplier_display }}</td>
-                                <td class="book-table__year">{{ row.created_at|localtime|date:"d/m/Y H:i" }}</td>
-                                <td class="book-table__wrap">{{ row.creator_display }}</td>
-                                <td class="book-table__num">{{ row.total_display }}</td>
-                                <td>
-                                    <span class="badge {{ row.status_badge_class }}">{{ row.status_label }}</span>
+                                <td role="cell" class="list-table__wrap" data-label="Nhà cung cấp">{{ row.supplier_display }}</td>
+                                <td role="cell" class="list-table__nowrap" data-label="Thời gian lập">{{ row.created_at|localtime|date:"d/m/Y H:i" }}</td>
+                                <td role="cell" class="list-table__wrap" data-label="Người lập">{{ row.creator_display }}</td>
+                                <td role="cell" class="list-table__num" data-label="Tổng giá trị">{{ row.total_display }}</td>
+                                <td role="cell" class="list-table__status">
+                                    {% include "components/status_badge.html" with label=row.status_label badge_class=row.status_badge_class only %}
                                 </td>
                             </tr>
                         {% empty %}
-                            <tr>
-                                <td colspan="{% if show_matching_books %}7{% else %}6{% endif %}" class="data-table__empty">{{ empty_message }}</td>
+                            <tr role="row" class="list-table__empty-row">
+                                <td role="cell" colspan="{% if show_matching_books %}7{% else %}6{% endif %}" class="data-table__empty">{{ empty_message }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

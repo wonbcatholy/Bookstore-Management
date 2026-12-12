@@ -36,14 +36,16 @@
         </ul>
     </nav>
 
-    <section class="card" aria-label="Bộ lọc {{ spec.label_lower }}">
-        <form method="get" action="{{ base_list_url }}" class="ui-form" novalidate>
-            <div class="book-search-grid">
-                {% include "components/form_field.html" with field=form.q extra_class="book-search-grid__keyword" only %}
-                {% include "components/form_field.html" with field=form.trang_thai extra_class="catalog-search-grid__status" only %}
-                <div class="ui-form__actions book-search-grid__actions">
+    <section class="card list-filter-card" aria-label="Bộ lọc {{ spec.label_lower }}">
+        <form method="get" action="{{ base_list_url }}" class="ui-form" role="search" novalidate>
+            <div class="list-filter-bar">
+                {% include "components/form_field.html" with field=form.q extra_class="list-filter-bar__keyword" only %}
+                {% include "components/form_field.html" with field=form.trang_thai extra_class="list-filter-bar__status" only %}
+                <div class="list-filter-bar__actions">
                     {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
-                    {% include "components/button.html" with label="Xóa điều kiện" href=base_list_url variant="secondary" only %}
+                    {% if has_active_filters %}
+                        {% include "components/button.html" with label="Xóa bộ lọc" href=base_list_url variant="secondary" only %}
+                    {% endif %}
                 </div>
             </div>
         </form>
@@ -52,9 +54,9 @@
     {% if load_error %}
         {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
     {% elif show_results %}
-        <section class="card book-results-card" aria-label="Danh sách {{ spec.label_lower }}">
+        <section class="card list-results-card" aria-label="Danh sách {{ spec.label_lower }}">
             {% if result_count > 0 %}
-                <p class="book-results-card__summary">
+                <p class="list-results-card__summary">
                     {% if is_filtered %}
                         Tìm thấy <strong>{{ result_count }}</strong> {{ spec.label_lower }} phù hợp (hiển thị {{ page_obj.start_index }}–{{ page_obj.end_index }}).
                     {% else %}
@@ -63,40 +65,35 @@
                 </p>
             {% endif %}
 
-            <div class="table-responsive" tabindex="0">
-                <table class="data-table data-table--striped book-table">
-                    <thead>
-                        <tr>
-                            <th scope="col">{{ spec.code_label }}</th>
-                            <th scope="col">{{ spec.name_label }}</th>
-                            <th scope="col">Mô tả</th>
-                            <th scope="col">Trạng thái</th>
-                            <th scope="col">Thao tác</th>
+            <div class="table-responsive list-table-wrap" tabindex="0">
+                <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col" role="columnheader">{{ spec.label }}</th>
+                            <th scope="col" role="columnheader">Mô tả</th>
+                            <th scope="col" role="columnheader">Trạng thái</th>
+                            <th scope="col" role="columnheader" class="list-table__actions">Thao tác</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody role="rowgroup">
                         {% for row in rows %}
-                            <tr>
-                                <td class="book-table__code">
-                                    <a href="{{ row.detail_url }}" class="book-table__link">{{ row.code }}</a>
+                            <tr role="row">
+                                <td role="cell" class="list-table__primary">
+                                    <a href="{{ row.detail_url }}" class="list-table__link list-table__title">{{ row.name }}</a>
+                                    <span class="list-table__meta"><span class="list-table__code">{{ row.code }}</span></span>
                                 </td>
-                                <td class="book-table__wrap">
-                                    <a href="{{ row.detail_url }}" class="book-table__link book-table__title">{{ row.name }}</a>
-                                </td>
-                                <td class="book-table__wrap catalog-table__desc"{% if row.description %} title="{{ row.description }}"{% endif %}>
+                                <td role="cell" class="list-table__wrap list-table__stack" data-label="Mô tả"{% if row.description %} title="{{ row.description }}"{% endif %}>
                                     {% if row.description %}
                                         {{ row.description|truncatechars:description_preview_length }}
                                     {% else %}
                                         —
                                     {% endif %}
                                 </td>
-                                <td>
-                                    <span class="badge {% if row.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
-                                        {{ row.status_label }}
-                                    </span>
+                                <td role="cell" class="list-table__status">
+                                    {% include "components/status_badge.html" with label=row.status_label is_inactive=row.is_discontinued only %}
                                 </td>
-                                <td>
-                                    <div class="book-table__actions">
+                                <td role="cell" class="list-table__actions">
+                                    <div class="list-table__action-group">
                                         {% include "components/button.html" with label="Xem" href=row.detail_url variant="link" size="sm" only %}
                                         {% if can_manage %}
                                             {% include "components/button.html" with label="Sửa" href=row.edit_url variant="secondary" size="sm" only %}
@@ -105,14 +102,14 @@
                                             {% elif row.reactivate_url %}
                                                 {% include "components/button.html" with label="Sử dụng lại" href=row.reactivate_url variant="secondary" size="sm" only %}
                                             {% endif %}
-                                            {% include "components/button.html" with label="Xóa" href=row.delete_url variant="danger" size="sm" only %}
+                                            {% include "components/button.html" with label="Xóa" href=row.delete_url variant="danger-outline" size="sm" only %}
                                         {% endif %}
                                     </div>
                                 </td>
                             </tr>
                         {% empty %}
-                            <tr>
-                                <td colspan="5" class="data-table__empty">{{ empty_message }}</td>
+                            <tr role="row" class="list-table__empty-row">
+                                <td role="cell" colspan="4" class="data-table__empty">{{ empty_message }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

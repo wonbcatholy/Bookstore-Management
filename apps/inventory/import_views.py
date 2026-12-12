@@ -305,6 +305,7 @@ def import_list(request):
             **pagination_context,
             "show_results": show_results,
             "is_filtered": is_filtered,
+            "has_active_filters": is_filtered or bool(form.errors),
             "show_matching_books": bool(show_results and book_title),
             "create_url": create_url,
             "base_list_url": base_list_url,

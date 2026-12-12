@@ -402,7 +402,9 @@ class AccountViewsTests(TestCase):
         self.assertContains(res, reverse("accounts:user_create"))
 
         # Linked employee, superuser without employee, Vietnamese roles, statuses
-        self.assertContains(res, f"{self.sales_emp.code} – {self.sales_emp.full_name}")
+        self.assertContains(res, self.sales_emp.full_name)
+        self.assertContains(res, self.sales_emp.code)
+        self.assertContains(res, reverse("staff:employee_detail", kwargs={"pk": self.sales_emp.pk}))
         self.assertContains(res, "root_admin")
         self.assertContains(res, "Quản trị viên")
         self.assertContains(res, "Nhân viên bán hàng")
@@ -432,13 +434,15 @@ class AccountViewsTests(TestCase):
         self.assertContains(res, "Mở khóa")
         self.assertNotContains(res, f'action="{locked_lock_url}"')
 
-        # Compact table + wrapping cells + stacked open disclosure layout prevent 1366px clipping
+        # Compact table + wrapping cells + stacked open disclosure layout prevent desktop clipping
         from django.conf import settings
-        self.assertContains(res, "data-table--compact user-table")
-        self.assertContains(res, 'class="user-table__username"')
-        self.assertContains(res, 'class="user-table__email"')
-        self.assertContains(res, 'class="user-table__employee"')
-        self.assertContains(res, 'class="user-table__actions"')
+        self.assertContains(res, "data-table--compact")
+        self.assertContains(res, "user-table")
+        self.assertContains(res, "user-table__account")
+        self.assertContains(res, "user-table__username")
+        self.assertContains(res, "user-table__email")
+        self.assertContains(res, "user-table__employee")
+        self.assertContains(res, "user-table__actions")
         modules_css = (settings.BASE_DIR / "static" / "css" / "modules.css").read_text(encoding="utf-8")
         self.assertIn(".table-action-group:has(.inline-disclosure[open])", modules_css)
         self.assertIn(".inline-disclosure[open]", modules_css)
@@ -556,7 +560,11 @@ class AccountViewsTests(TestCase):
                 res, reverse("accounts:role_permissions", kwargs={"role_name": role_name})
             )
         # Sales Staff has 2 users (sales_user + locked_user)
-        self.assertContains(res, '<td class="data-table__number">2</td>', html=True)
+        self.assertContains(
+            res,
+            '<td role="cell" class="list-table__num" data-label="Số tài khoản">2</td>',
+            html=True,
+        )
         self.assertNotContains(res, "CN-03")
         self.assertNotContains(res, "CN03")
 
@@ -708,7 +716,11 @@ class AccountViewsTests(TestCase):
         )
         self.assertEqual(admin_row["user_count"], 3)
         self.assertEqual(admin_row["user_count"], user_list_admin_count)
-        self.assertContains(res_roles, '<td class="data-table__number">3</td>', html=True)
+        self.assertContains(
+            res_roles,
+            '<td role="cell" class="list-table__num" data-label="Số tài khoản">3</td>',
+            html=True,
+        )
 
     def test_user_edit_last_admin_error_uses_vietnamese_role_name(self):
         from django.urls import reverse
@@ -817,6 +829,61 @@ class AccountViewsTests(TestCase):
             before_count,
         )
         self.assertEqual(self.client.get(sales_unlock_url).status_code, 405)
+
+    def test_accounts_and_roles_ui_redesign_badges_cards_filters_and_disclosure_buttons(self):
+        import re
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        user_url = reverse("accounts:user_list")
+        res = self.client.get(user_url)
+        html = res.content.decode("utf-8")
+
+        # Card wrapper, unified filter bar, card table semantics, dot status badges, non-dot role badges.
+        self.assertIn("list-filter-bar", html)
+        self.assertIn("list-results-card", html)
+        self.assertIn("list-table--cards", html)
+        self.assertIn('role="table"', html)
+        self.assertIn('role="columnheader"', html)
+        self.assertIn('role="cell"', html)
+        self.assertIn('class="list-table__wrap user-table__employee" data-label="Nhân viên"', html)
+        self.assertIn('class="user-table__roles" data-label="Vai trò"', html)
+        self.assertNotIn("list-table__stack", html)
+        self.assertRegex(
+            html,
+            r'<td[^>]*data-label="Nhân viên"[^>]*>[\s\S]*?<span class="list-table__value">[\s\S]*?<a href="[^"]*" class="list-table__link list-table__title">',
+        )
+        self.assertIn('<span class="badge badge--dot badge--success">Đang hoạt động</span>', html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Đã khóa</span>', html)
+        self.assertNotIn("badge--danger", html)
+        self.assertIn('<span class="badge badge--role">Quản trị viên</span>', html)
+        self.assertIn('<span class="badge badge--muted">Chưa gán vai trò</span>', html)
+
+        # Lock disclosure trigger is outlined; only final "Xác nhận khóa" submit is solid red.
+        self.assertIn(
+            '<summary class="btn btn--danger-outline btn--sm inline-disclosure__summary">Khóa</summary>',
+            html,
+        )
+        solid_danger_matches = re.findall(r'<[^>]*class="[^"]*\bbtn--danger\b(?!-outline)[^"]*"[^>]*>([^<]+)<', html)
+        self.assertTrue(solid_danger_matches)
+        self.assertTrue(all(label.strip() == "Xác nhận khóa" for label in solid_danger_matches))
+
+        # Whitespace-only query counts as not filtered.
+        self.assertNotContains(self.client.get(user_url, {"q": "   "}), "Xóa bộ lọc")
+
+        # Role list & role permissions sit in cards with card-table semantics and non-dot badges.
+        role_html = self.client.get(reverse("accounts:role_list")).content.decode("utf-8")
+        self.assertIn("list-results-card", role_html)
+        self.assertIn("list-table--cards", role_html)
+        self.assertIn('role="table"', role_html)
+        self.assertIn('data-label="Số tài khoản"', role_html)
+
+        perm_html = self.client.get(
+            reverse("accounts:role_permissions", kwargs={"role_name": ADMIN})
+        ).content.decode("utf-8")
+        self.assertIn("list-results-card", perm_html)
+        self.assertIn("list-table--cards", perm_html)
+        self.assertIn('<span class="badge badge--muted">Chỉ xem</span>', perm_html)
 
 
 

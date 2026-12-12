@@ -1,5 +1,9 @@
 """Tests tồn kho (CN11): model, service cộng/trừ tồn, áp dụng phiếu nhập, trang tra cứu."""
 
+import html as html_lib
+import re
+from urllib.parse import parse_qs, urlparse
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db import IntegrityError, transaction
@@ -219,9 +223,81 @@ class StockListViewTests(InventoryDataMixin, TestCase):
                 nha_xuat_ban=self.nxb,
             )
 
-        res = self.client.get(reverse("inventory:stock"), {"q": "Sách Tồn Kho"})
+        stock_url = reverse("inventory:stock")
+        res = self.client.get(stock_url, {"q": "Sách Tồn Kho"})
         self.assertEqual(res.status_code, 200)
         self.assertContains(res, '<nav class="pagination"')
         self.assertContains(res, 'pagination__item--current" aria-current="page">1</span>')
         self.assertContains(res, ">Sau</a>")
-        self.assertContains(res, "page=2")
+
+        body = res.content.decode("utf-8")
+        next_match = re.search(
+            r'<a[^>]*class="[^"]*pagination__nav[^"]*"[^>]*href="([^"]+)"[^>]*>Sau</a>',
+            body,
+        )
+        self.assertIsNotNone(next_match)
+        next_href = html_lib.unescape(next_match.group(1))
+        next_params = parse_qs(urlparse(next_href).query)
+        self.assertEqual(next_params.get("page"), ["2"])
+        self.assertEqual(next_params.get("q"), ["Sách Tồn Kho"])
+
+        page2_match = re.search(
+            r'<a[^>]*class="pagination__item"[^>]*href="([^"]+)"[^>]*>2</a>',
+            body,
+        )
+        self.assertIsNotNone(page2_match)
+        page2_params = parse_qs(urlparse(html_lib.unescape(page2_match.group(1))).query)
+        self.assertEqual(page2_params.get("page"), ["2"])
+        self.assertEqual(page2_params.get("q"), ["Sách Tồn Kho"])
+
+        page2_res = self.client.get(f"{stock_url}{next_href}" if next_href.startswith("?") else next_href)
+        self.assertEqual(page2_res.status_code, 200)
+        self.assertContains(page2_res, 'pagination__item--current" aria-current="page">2</span>')
+        self.assertEqual(self._codes(page2_res), ["STKP021", "STKP022", "STKP023", "STKP024"])
+
+    def test_stock_list_redesign_badges_primary_cell_filters_and_summary(self):
+        self.client.force_login(self.users[ADMIN])
+        TonKho.objects.filter(sach_id="S03").delete()
+
+        url = reverse("inventory:stock")
+        res = self.client.get(url)
+        html = res.content.decode("utf-8")
+
+        self.assertIn("list-filter-bar", html)
+        self.assertIn("list-results-card", html)
+        self.assertIn("list-table--cards", html)
+        self.assertIn('role="table"', html)
+        self.assertIn('role="columnheader"', html)
+        self.assertIn('role="cell"', html)
+        self.assertIn('data-label="Tồn"', html)
+        self.assertIn("Hiển thị <strong>1–3</strong> trong tổng số <strong>3</strong> đầu sách.", html)
+
+        # Primary cell combines title + "code, ISBN", and title is NOT a link.
+        self.assertIn("Lập trình Python", html)
+        self.assertIn("S01", html)
+        self.assertIn("9780306406157", html)
+        self.assertNotIn('<a href=', html.split("<tbody", 1)[1].split("</tbody>", 1)[0])
+
+        # Dot badges: active green, discontinued neutral, 0 stock red Hết hàng, missing neutral Chưa xác định.
+        self.assertIn('<span class="badge badge--dot badge--success">Đang kinh doanh</span>', html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng kinh doanh</span>', html)
+        self.assertIn('<span class="badge badge--dot badge--danger">Hết hàng</span>', html)
+        self.assertIn(
+            '<span class="badge badge--dot badge--neutral" title="Chưa có bản ghi tồn kho">Chưa xác định</span>',
+            html,
+        )
+        self.assertNotIn("Sắp hết", html)
+
+        # Clear button visibility across unfiltered, empty, active, and invalid filters.
+        self.assertNotIn("Xóa bộ lọc", html)
+        empty_res = self.client.get(url, {"q": "   ", "trang_thai_kinh_doanh": "", "tinh_trang_ton": ""})
+        self.assertNotContains(empty_res, "Xóa bộ lọc")
+        filtered_res = self.client.get(url, {"q": "python"})
+        self.assertContains(filtered_res, "Xóa bộ lọc")
+        self.assertContains(
+            filtered_res,
+            "Tìm thấy <strong>1</strong> đầu sách phù hợp (hiển thị 1–1).",
+            html=True,
+        )
+        invalid_res = self.client.get(url, {"tinh_trang_ton": "khong_hop_le"})
+        self.assertContains(invalid_res, "Xóa bộ lọc")

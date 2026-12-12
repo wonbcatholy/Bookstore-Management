@@ -1,41 +1,6 @@
-/* Shared styles for business modules (customers CN12–CN13, inventory CN11) – builds on tokens in style.css */
+/* Shared styles for business modules (customers CN12–CN13, inventory CN11, accounts/staff CN01–CN05) – builds on tokens in style.css */
 
-.customer-search {
-    margin-bottom: var(--space-4);
-}
-
-.customer-search__form {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: var(--space-3);
-}
-
-.customer-search__keyword {
-    flex: 2 1 280px;
-    min-width: 0;
-}
-
-.customer-search__status {
-    flex: 1 1 180px;
-    min-width: 0;
-}
-
-.customer-search__actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-}
-
-.customer-results__summary {
-    margin: 0 0 var(--space-3);
-    font-size: var(--text-sm);
-    font-weight: 600;
-    color: var(--color-text-secondary);
-}
-
-.data-table td a {
+.data-table td a:not(.btn) {
     color: var(--color-primary);
     font-weight: 600;
 }
@@ -44,10 +9,9 @@
     text-align: right;
 }
 
-.badge--status-active {
-    background-color: var(--color-success-bg);
-    color: var(--color-success);
-    border: 1px solid var(--color-success-border);
+.data-table__number {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
 }
 
 .customer-form-card {
@@ -81,6 +45,7 @@
     font-size: var(--text-sm);
     color: var(--color-text);
     font-weight: 500;
+    overflow-wrap: anywhere;
 }
 
 @media (max-width: 560px) {
@@ -88,14 +53,6 @@
         grid-template-columns: 1fr;
         gap: var(--space-1);
     }
-}
-
-.data-table__number {
-    text-align: right;
-}
-
-.card + .card {
-    margin-top: var(--space-4);
 }
 
 .points-positive {
@@ -132,10 +89,6 @@
 
 /* Accounts & Staff modules (CN01–CN05) */
 
-.data-table td a.btn--secondary {
-    color: var(--color-text);
-}
-
 .checkbox-group {
     border: 0;
     margin: 0;
@@ -160,26 +113,19 @@
     gap: var(--space-1);
 }
 
-.data-table td.user-table__username {
-    white-space: normal;
-    overflow-wrap: anywhere;
-    min-width: 100px;
-}
-
-.data-table td.user-table__email {
-    white-space: normal;
-    overflow-wrap: anywhere;
-    min-width: 140px;
-}
-
+.data-table td.user-table__account,
 .data-table td.user-table__employee {
     white-space: normal;
     overflow-wrap: anywhere;
-    min-width: 150px;
+}
+
+.data-table td.user-table__roles {
+    white-space: normal;
 }
 
 .data-table td.user-table__actions {
     vertical-align: top;
+    text-align: left;
 }
 
 .table-action-group {
@@ -194,6 +140,16 @@
     align-items: flex-start;
 }
 
+@media (min-width: 1024px) {
+    .table-action-group {
+        flex-wrap: nowrap;
+    }
+
+    .table-action-group:has(.inline-disclosure[open]) {
+        flex-wrap: wrap;
+    }
+}
+
 .inline-action-form {
     margin: 0;
     display: inline-flex;
@@ -206,10 +162,12 @@
 
 .inline-disclosure[open] {
     width: 210px;
+    max-width: 100%;
 }
 
 .inline-disclosure__summary {
     list-style: none;
+    cursor: pointer;
 }
 
 .inline-disclosure__summary::-webkit-details-marker {
@@ -222,6 +180,7 @@
     width: 100%;
     min-width: 0;
     white-space: normal;
+    text-align: left;
     background-color: var(--color-surface-muted);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
@@ -235,11 +194,6 @@
     padding: 0.4rem 0.6rem;
 }
 
-.staff-table__wrap {
-    white-space: normal !important;
-    min-width: 180px;
-}
-
 .attendance-today__head {
     display: flex;
     flex-wrap: wrap;
@@ -251,4 +205,25 @@
 
 .attendance-today__head .section-title {
     margin: 0;
+}
+
+@media (max-width: 639.98px) {
+    .inline-disclosure,
+    .inline-disclosure[open] {
+        width: auto;
+        max-width: 100%;
+    }
+
+    .inline-disclosure[open] {
+        width: 100%;
+        flex: 1 1 100%;
+    }
+
+    .inline-disclosure__summary {
+        display: inline-flex;
+    }
+
+    .inline-disclosure__panel .btn {
+        width: 100%;
+    }
 }

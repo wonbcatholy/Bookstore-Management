@@ -43,9 +43,7 @@
                 <div class="book-detail-list__item">
                     <dt class="book-detail-list__term">Trạng thái hiện tại</dt>
                     <dd class="book-detail-list__value">
-                        <span class="badge {% if supplier.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
-                            {{ supplier.status_label }}
-                        </span>
+                        {% include "components/status_badge.html" with label=supplier.status_label is_inactive=supplier.is_discontinued only %}
                     </dd>
                 </div>
                 <div class="book-detail-list__item">

@@ -45,7 +45,13 @@ def user_list(request):
             emp=u.employee
         except Employee.DoesNotExist:
             emp=None
-        user_rows.append({'user':u,'employee':emp,'role_labels':get_role_labels(role_names)})
+        user_rows.append({
+            'user':u,
+            'employee':emp,
+            'role_labels':get_role_labels(role_names),
+            'status_label':'Đang hoạt động' if u.is_active else 'Đã khóa',
+            'status_variant':'success' if u.is_active else 'neutral',
+        })
     return render(request,'accounts/user_list.html',{'users':users,'user_rows':user_rows,'q':q})
 
 @perm_required('CN02')

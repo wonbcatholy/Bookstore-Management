@@ -1359,3 +1359,119 @@ class SeedSuppliersCommandTests(TestCase):
         call_command("seed_suppliers", stdout=StringIO())
         self.assertEqual(NhaCungCap.objects.count(), 5)
         self.assertFalse(NhaCungCap.objects.filter(pk="NCC01").exists())
+
+
+class SupplierUiRedesignTests(SupplierViewTestMixin, TestCase):
+    def setUp(self):
+        self.active = _make_supplier(
+            code="NCC01",
+            name="Công ty Phát hành sách Phương Nam",
+            phone="0901234567",
+            address="940 Đường 3/2, Phường 15, Quận 11, TP.HCM",
+            email="lienhe@phuongnam.vn",
+            tax_code="0301234567",
+        )
+        self.inactive = _make_supplier(
+            code="NCC02",
+            name="Nhà cung cấp Đã Ngừng",
+            phone="0907654321",
+            address="12 Lý Thường Kiệt, Hà Nội",
+            email=None,
+            tax_code="0307654321",
+            status=TrangThaiHopTac.NGUNG_HOP_TAC,
+        )
+        supplier_services.discontinue_supplier(
+            self.active.pk,
+            reason="Tạm ngưng kiểm tra lịch sử",
+            user=self.admin,
+            expected_token=supplier_services.compute_supplier_identity_token(self.active.pk),
+        )
+        supplier_services.reactivate_supplier(
+            self.active.pk,
+            reason="Hợp tác trở lại",
+            user=self.admin,
+            expected_token=supplier_services.compute_supplier_identity_token(self.active.pk),
+        )
+
+    def test_list_primary_cell_cards_semantics_filters_and_view_only_role(self):
+        self.client.force_login(self.admin)
+        list_url = reverse("inventory:supplier_list")
+
+        res = self.client.get(list_url)
+        html = res.content.decode("utf-8")
+        self.assertIn("list-filter-bar", html)
+        self.assertIn("list-results-card", html)
+        self.assertIn("list-table--cards", html)
+        self.assertIn('role="table"', html)
+        self.assertIn('role="columnheader"', html)
+        self.assertIn('role="cell"', html)
+        self.assertIn('data-label="SĐT"', html)
+        self.assertIn('data-label="Email"', html)
+        self.assertIn('data-label="Địa chỉ"', html)
+        # Primary cell links the supplier name to detail and shows muted code below.
+        detail_url = reverse("inventory:supplier_detail", kwargs={"code": self.active.pk})
+        self.assertRegex(
+            html,
+            rf'<td[^>]*list-table__primary[^>]*>[\s\S]*?<a href="{re.escape(detail_url)}"[^>]*>{re.escape(self.active.ten_nha_cung_cap)}</a>[\s\S]*?{self.active.pk}',
+        )
+        # Clear button hidden when unfiltered or empty; shown when active or invalid.
+        self.assertNotIn("Xóa điều kiện", html)
+        self.assertNotIn("Xóa bộ lọc", html)
+        empty_res = self.client.get(list_url, {"q": "   ", "trang_thai": ""})
+        self.assertNotContains(empty_res, "Xóa bộ lọc")
+        active_res = self.client.get(list_url, {"q": "Phương Nam"})
+        self.assertContains(active_res, "Xóa bộ lọc")
+        invalid_res = self.client.get(list_url, {"trang_thai": "KHONG_HOP_LE"})
+        self.assertContains(invalid_res, "Xóa bộ lọc")
+
+        # Inventory staff stays view-only with non-dot "Chỉ xem" badge and no edit action.
+        self.client.force_login(self.inventory)
+        inv_res = self.client.get(list_url)
+        self.assertContains(inv_res, '<span class="badge badge--muted">Chỉ xem</span>', html=True)
+        self.assertNotContains(inv_res, ">Thao tác<")
+        self.assertNotContains(inv_res, "Thêm nhà cung cấp")
+
+    def test_status_dot_badges_and_danger_button_rules_across_supplier_pages(self):
+        self.client.force_login(self.admin)
+        solid_danger_re = re.compile(r'class="[^"]*\bbtn--danger\b(?!-outline)')
+
+        list_html = self.client.get(reverse("inventory:supplier_list")).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--success">Đang hợp tác</span>', list_html)
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng hợp tác</span>', list_html)
+        self.assertNotIn("badge--danger", list_html)
+        self.assertIsNone(solid_danger_re.search(list_html))
+
+        # Detail pages (including status history) use dot badges and outlined delete button.
+        active_detail = self.client.get(
+            reverse("inventory:supplier_detail", kwargs={"code": self.active.pk})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--success">Đang hợp tác</span>', active_detail)
+        self.assertIn('<span class="badge badge--dot badge--success">Hợp tác lại</span>', active_detail)
+        self.assertIn("btn--danger-outline", active_detail)
+        self.assertIsNone(solid_danger_re.search(active_detail))
+
+        inactive_detail = self.client.get(
+            reverse("inventory:supplier_detail", kwargs={"code": self.inactive.pk})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng hợp tác</span>', inactive_detail)
+        self.assertNotIn("badge--danger", inactive_detail)
+        self.assertIsNone(solid_danger_re.search(inactive_detail))
+
+        # Edit form, delete confirm, and status confirm all use dot badges; only final confirm uses solid red.
+        edit_html = self.client.get(
+            reverse("inventory:supplier_update", kwargs={"code": self.inactive.pk})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng hợp tác</span>', edit_html)
+        self.assertIsNone(solid_danger_re.search(edit_html))
+
+        delete_html = self.client.get(
+            reverse("inventory:supplier_delete", kwargs={"code": self.inactive.pk})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng hợp tác</span>', delete_html)
+        self.assertIsNotNone(solid_danger_re.search(delete_html))
+
+        status_html = self.client.get(
+            reverse("inventory:supplier_discontinue", kwargs={"code": self.active.pk})
+        ).content.decode("utf-8")
+        self.assertIn('<span class="badge badge--dot badge--success">Đang hợp tác</span>', status_html)
+        self.assertIsNotNone(solid_danger_re.search(status_html))

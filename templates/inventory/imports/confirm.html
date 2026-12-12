@@ -44,7 +44,7 @@
                 <div class="book-detail-list__item">
                     <dt class="book-detail-list__term">Trạng thái hiện tại</dt>
                     <dd class="book-detail-list__value">
-                        <span class="badge {{ receipt.status_badge_class }}">{{ receipt.status_label }}</span>
+                        {% include "components/status_badge.html" with label=receipt.status_label badge_class=receipt.status_badge_class only %}
                     </dd>
                 </div>
                 <div class="book-detail-list__item">
@@ -52,7 +52,7 @@
                     <dd class="book-detail-list__value">
                         {{ receipt.supplier_display }}
                         {% if receipt.supplier_is_discontinued %}
-                            <span class="badge badge--danger">Ngừng hợp tác</span>
+                            {% include "components/status_badge.html" with label="Ngừng hợp tác" variant="neutral" only %}
                         {% endif %}
                     </dd>
                 </div>
@@ -70,37 +70,38 @@
                 </div>
             </dl>
 
-            <div class="table-responsive" tabindex="0">
-                <table class="data-table data-table--striped book-table">
-                    <thead>
-                        <tr>
-                            <th scope="col">Mã sách</th>
-                            <th scope="col">Tên sách</th>
-                            <th scope="col" class="book-table__num">Số lượng</th>
-                            <th scope="col" class="book-table__num">Giá nhập</th>
-                            <th scope="col" class="book-table__num">Thành tiền</th>
+            <div class="table-responsive list-table-wrap" tabindex="0">
+                <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col" role="columnheader">Sách</th>
+                            <th scope="col" role="columnheader" class="list-table__num">Số lượng</th>
+                            <th scope="col" role="columnheader" class="list-table__num">Giá nhập</th>
+                            <th scope="col" role="columnheader" class="list-table__num">Thành tiền</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody role="rowgroup">
                         {% for line in lines %}
-                            <tr>
-                                <td class="book-table__code">{{ line.book_code }}</td>
-                                <td class="book-table__wrap">{{ line.book_title }}</td>
-                                <td class="book-table__num">{{ line.quantity_display }}</td>
-                                <td class="book-table__num">{{ line.unit_price_display }}</td>
-                                <td class="book-table__num">{{ line.line_total_display }}</td>
+                            <tr role="row">
+                                <td role="cell" class="list-table__primary">
+                                    <span class="list-table__title">{{ line.book_title }}</span>
+                                    <span class="list-table__meta"><span class="list-table__code">{{ line.book_code }}</span></span>
+                                </td>
+                                <td role="cell" class="list-table__num" data-label="Số lượng">{{ line.quantity_display }}</td>
+                                <td role="cell" class="list-table__num" data-label="Giá nhập">{{ line.unit_price_display }}</td>
+                                <td role="cell" class="list-table__num" data-label="Thành tiền">{{ line.line_total_display }}</td>
                             </tr>
                         {% empty %}
-                            <tr>
-                                <td colspan="5" class="data-table__empty">Phiếu nhập chưa có dòng sách nào.</td>
+                            <tr role="row" class="list-table__empty-row">
+                                <td role="cell" colspan="4" class="data-table__empty">Phiếu nhập chưa có dòng sách nào.</td>
                             </tr>
                         {% endfor %}
                     </tbody>
                     {% if lines %}
-                        <tfoot>
-                            <tr class="import-lines-table__total-row">
-                                <th scope="row" colspan="4" class="book-table__num">Tổng giá trị</th>
-                                <td class="book-table__num">{{ receipt.total_display }}</td>
+                        <tfoot role="rowgroup">
+                            <tr role="row" class="import-lines-table__total-row">
+                                <th scope="row" role="rowheader" colspan="3" class="list-table__num">Tổng giá trị</th>
+                                <td role="cell" class="list-table__num">{{ receipt.total_display }}</td>
                             </tr>
                         </tfoot>
                     {% endif %}

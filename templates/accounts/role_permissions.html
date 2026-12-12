@@ -20,34 +20,34 @@
 {% endblock %}
 
 {% block content %}
-    <section class="card" aria-label="Danh sách quyền của vai trò">
+    <section class="card list-results-card" aria-label="Danh sách quyền của vai trò">
         <h2 class="section-title">Quyền được cấp</h2>
-        <div class="table-responsive" tabindex="0">
-            <table class="data-table data-table--striped">
-                <thead>
-                    <tr>
-                        <th scope="col">Chức năng</th>
-                        <th scope="col">Mô tả quyền</th>
+        <div class="table-responsive list-table-wrap" tabindex="0">
+            <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th scope="col" role="columnheader">Chức năng</th>
+                        <th scope="col" role="columnheader">Mô tả quyền</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                     {% if permission_items %}
                         {% for item in permission_items %}
-                            <tr>
-                                <td><strong>{{ item.title }}</strong></td>
-                                <td class="staff-table__wrap">{{ item.description }}</td>
+                            <tr role="row">
+                                <td role="cell" class="list-table__primary"><span class="list-table__title">{{ item.title }}</span></td>
+                                <td role="cell" class="list-table__wrap">{{ item.description }}</td>
                             </tr>
                         {% endfor %}
                     {% elif permissions %}
                         {% for code in permissions %}
-                            <tr>
-                                <td><strong>Quyền khác ({{ code }})</strong></td>
-                                <td class="staff-table__wrap">Quyền được cấu hình bổ sung cho vai trò này.</td>
+                            <tr role="row">
+                                <td role="cell" class="list-table__primary"><span class="list-table__title">Quyền khác ({{ code }})</span></td>
+                                <td role="cell" class="list-table__wrap">Quyền được cấu hình bổ sung cho vai trò này.</td>
                             </tr>
                         {% endfor %}
                     {% else %}
-                        <tr>
-                            <td colspan="2" class="data-table__empty">Vai trò này chưa có quyền nào được gán.</td>
+                        <tr role="row" class="list-table__empty-row">
+                            <td role="cell" colspan="2" class="data-table__empty">Vai trò này chưa có quyền nào được gán.</td>
                         </tr>
                     {% endif %}
                 </tbody>

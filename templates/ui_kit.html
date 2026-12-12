@@ -81,11 +81,121 @@
     </section>
 
     <section class="card uikit-section" aria-labelledby="uikit-badges">
-        <h2 id="uikit-badges" class="uikit-section__title">5. Nhãn trạng thái</h2>
+        <h2 id="uikit-badges" class="uikit-section__title">5. Nhãn trạng thái (<code>components/status_badge.html</code>)</h2>
+        <p class="uikit-section__hint">
+            Tất cả nhãn trạng thái dùng chấm đầu dòng: xanh lá (hoạt động/hoàn thành), vàng (nháp/chưa hoàn tất), xám trung tính (ngừng/hủy/khóa/chưa xác định), đỏ (chỉ dùng cho Hết hàng).
+            Nhãn phân loại không phải trạng thái (như <strong>Chỉ xem</strong> hoặc tên vai trò) không có chấm.
+        </p>
         <div class="uikit-row">
-            <span class="badge badge--dot badge--success">Đang kinh doanh</span>
-            <span class="badge badge--dot badge--neutral">Ngừng kinh doanh</span>
-            <span class="badge badge--dot badge--danger">Hết hàng</span>
+            {% include "components/status_badge.html" with label="Đang kinh doanh" variant="success" only %}
+            {% include "components/status_badge.html" with label="Nháp" variant="warning" only %}
+            {% include "components/status_badge.html" with label="Ngừng kinh doanh" variant="neutral" only %}
+            {% include "components/status_badge.html" with label="Hết hàng" variant="danger" only %}
+        </div>
+        <div class="uikit-row">
+            <span class="badge badge--role">Quản trị viên</span>
+            <span class="badge badge--muted">Chỉ xem</span>
+            <span class="badge badge--muted">3 dòng</span>
+        </div>
+    </section>
+
+    <section class="card uikit-section" aria-labelledby="uikit-list-cards">
+        <h2 id="uikit-list-cards" class="uikit-section__title">6. Mẫu trang danh sách và thẻ di động (<code>.list-filter-bar</code> &amp; <code>.list-table--cards</code>)</h2>
+        <p class="uikit-section__hint">
+            Thu hẹp trình duyệt xuống dưới <code>640px</code> để xem mỗi dòng chuyển thành thẻ dọc có nhãn <code>data-label</code>, không cuộn ngang và vẫn giữ ngữ nghĩa bảng cho trình đọc màn hình.
+        </p>
+
+        <div class="uikit-panel">
+            <div class="list-filter-bar" role="group" aria-label="Minh họa thanh bộ lọc">
+                <div class="form-group list-filter-bar__keyword">
+                    <label class="form-label" for="uikit-filter-q">Từ khóa</label>
+                    <div class="form-control-wrap">
+                        <input id="uikit-filter-q" type="search" placeholder="Nhập mã, tên hoặc số điện thoại..." value="Fahasa" readonly>
+                    </div>
+                </div>
+                <div class="form-group list-filter-bar__status">
+                    <label class="form-label" for="uikit-filter-status">Trạng thái</label>
+                    <div class="form-control-wrap">
+                        <select id="uikit-filter-status" disabled>
+                            <option selected>Tất cả</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="list-filter-bar__actions">
+                    {% include "components/button.html" with label="Tìm kiếm" variant="primary" disabled=True only %}
+                    {% include "components/button.html" with label="Xóa bộ lọc" variant="secondary" disabled=True only %}
+                </div>
+            </div>
+        </div>
+
+        <div class="list-results-card">
+            <p class="list-results-card__summary">
+                Hiển thị <strong>1–3</strong> trong tổng số <strong>3</strong> bản ghi minh họa.
+            </p>
+            <div class="table-responsive list-table-wrap" tabindex="0">
+                <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col" role="columnheader">Bản ghi</th>
+                            <th scope="col" role="columnheader">Liên hệ</th>
+                            <th scope="col" role="columnheader" class="list-table__num">Giá trị</th>
+                            <th scope="col" role="columnheader">Trạng thái</th>
+                            <th scope="col" role="columnheader" class="list-table__actions">Thao tác</th>
+                        </tr>
+                    </thead>
+                    <tbody role="rowgroup">
+                        <tr role="row">
+                            <td role="cell" class="list-table__primary">
+                                <span class="list-table__title">Công ty Phát hành sách TP.HCM</span>
+                                <span class="list-table__meta"><span class="list-table__code">NCC01</span></span>
+                            </td>
+                            <td role="cell" class="list-table__nowrap" data-label="SĐT">02838225798</td>
+                            <td role="cell" class="list-table__num" data-label="Giá trị">12.500.000 ₫</td>
+                            <td role="cell" class="list-table__status">
+                                {% include "components/status_badge.html" with label="Đang hợp tác" variant="success" only %}
+                            </td>
+                            <td role="cell" class="list-table__actions">
+                                <div class="list-table__action-group">
+                                    {% include "components/button.html" with label="Sửa" variant="secondary" size="sm" disabled=True only %}
+                                </div>
+                            </td>
+                        </tr>
+                        <tr role="row">
+                            <td role="cell" class="list-table__primary">
+                                <span class="list-table__title">Phiếu nhập đợt tháng 12</span>
+                                <span class="list-table__meta"><span class="list-table__code">PN12</span></span>
+                            </td>
+                            <td role="cell" class="list-table__nowrap" data-label="Ngày lập">13/12/2026</td>
+                            <td role="cell" class="list-table__num" data-label="Giá trị">4.800.000 ₫</td>
+                            <td role="cell" class="list-table__status">
+                                {% include "components/status_badge.html" with label="Nháp" variant="warning" only %}
+                            </td>
+                            <td role="cell" class="list-table__actions">
+                                <div class="list-table__action-group">
+                                    {% include "components/button.html" with label="Sửa" variant="secondary" size="sm" disabled=True only %}
+                                    {% include "components/button.html" with label="Hủy" variant="danger-outline" size="sm" disabled=True only %}
+                                </div>
+                            </td>
+                        </tr>
+                        <tr role="row">
+                            <td role="cell" class="list-table__primary">
+                                <span class="list-table__title">Nhà xuất bản Văn học (ngừng hợp tác)</span>
+                                <span class="list-table__meta"><span class="list-table__code">NCC05</span></span>
+                            </td>
+                            <td role="cell" class="list-table__nowrap" data-label="SĐT">02438222135</td>
+                            <td role="cell" class="list-table__num" data-label="Giá trị">0 ₫</td>
+                            <td role="cell" class="list-table__status">
+                                {% include "components/status_badge.html" with label="Ngừng hợp tác" variant="neutral" only %}
+                            </td>
+                            <td role="cell" class="list-table__actions">
+                                <div class="list-table__action-group">
+                                    {% include "components/button.html" with label="Sửa" variant="secondary" size="sm" disabled=True only %}
+                                </div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
         </div>
     </section>
 {% endblock %}

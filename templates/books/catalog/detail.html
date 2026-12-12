@@ -22,7 +22,7 @@
         {% include "components/button.html" with label="Sử dụng lại" href=reactivate_url variant="secondary" only %}
     {% endif %}
     {% if can_manage and delete_url %}
-        {% include "components/button.html" with label="Xóa" href=delete_url variant="danger" only %}
+        {% include "components/button.html" with label="Xóa" href=delete_url variant="danger-outline" only %}
     {% endif %}
     {% include "components/button.html" with label="Quay lại" href=back_url variant="secondary" only %}
 {% endblock %}
@@ -34,9 +34,7 @@
         <section class="card book-detail-card" aria-label="Thông tin chi tiết {{ spec.label_lower }}">
             <div class="book-detail-card__head">
                 <h2 class="book-detail-card__title">Thông tin {{ spec.label_lower }}</h2>
-                <span class="badge {% if item.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
-                    {{ item.status_label }}
-                </span>
+                {% include "components/status_badge.html" with label=item.status_label is_inactive=item.is_discontinued only %}
             </div>
 
             <dl class="book-detail-list">
@@ -47,9 +45,7 @@
                 <div class="book-detail-list__item">
                     <dt class="book-detail-list__term">Trạng thái sử dụng</dt>
                     <dd class="book-detail-list__value">
-                        <span class="badge {% if item.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
-                            {{ item.status_label }}
-                        </span>
+                        {% include "components/status_badge.html" with label=item.status_label is_inactive=item.is_discontinued only %}
                     </dd>
                 </div>
                 <div class="book-detail-list__item">
@@ -77,9 +73,7 @@
             <section class="card book-detail-card" aria-label="Lịch sử thay đổi trạng thái gần nhất">
                 <div class="book-detail-card__head">
                     <h2 class="book-detail-card__title">Thay đổi trạng thái gần nhất</h2>
-                    <span class="badge {% if latest_status_log.is_discontinued %}badge--danger{% else %}badge--success{% endif %}">
-                        {{ latest_status_log.action_label }}
-                    </span>
+                    {% include "components/status_badge.html" with label=latest_status_log.action_label is_inactive=latest_status_log.is_discontinued only %}
                 </div>
 
                 <dl class="book-detail-list">
