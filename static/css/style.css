@@ -920,6 +920,59 @@ code {
     color: var(--color-danger);
 }
 
+.error-summary {
+    background-color: var(--color-danger-bg);
+    border: 1px solid var(--color-danger);
+    border-left-width: 4px;
+    border-radius: var(--radius-md);
+    padding: 0.9rem var(--space-4);
+    color: var(--color-danger);
+    font-size: var(--text-sm);
+    line-height: 1.5;
+}
+
+.error-summary:focus {
+    outline: 2px solid var(--color-danger);
+    outline-offset: 2px;
+}
+
+.error-summary__title {
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: 700;
+    color: var(--color-danger);
+}
+
+.error-summary__general {
+    margin-top: var(--space-2);
+}
+
+.error-summary__text {
+    margin: 0;
+}
+
+.error-summary__text + .error-summary__text {
+    margin-top: var(--space-1);
+}
+
+.error-summary__list {
+    margin: var(--space-2) 0 0;
+    padding-left: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.error-summary__link {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+}
+
+.error-summary__link:hover {
+    color: var(--color-danger-hover);
+}
+
 /* ==========================================================================
    Component: Tables
    ========================================================================== */

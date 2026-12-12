@@ -54,7 +54,7 @@
             <div class="uikit-panel">
                 <h3 class="uikit-group__label">Biểu mẫu minh họa trạng thái lỗi (lỗi trường và lỗi chung)</h3>
                 <p class="uikit-section__hint">Chỉ dùng để xem mẫu giao diện báo lỗi và không gửi dữ liệu.</p>
-                {% include "components/form.html" with form=error_form submit_label="Chỉ minh họa" submit_variant="primary" submit_disabled=True novalidate=True %}
+                {% include "components/form.html" with form=error_form submit_label="Chỉ minh họa" submit_variant="primary" submit_disabled=True novalidate=True error_summary_autofocus=False error_summary_role="region" %}
             </div>
             <div class="uikit-panel">
                 <h3 class="uikit-group__label">Biểu mẫu tương tác</h3>

@@ -45,7 +45,7 @@
                     {% endif %}
                 </div>
                 {% if not widget.disabled %}
-                    <p class="form-errors catalog-picker__row-error" data-picker-row-error role="alert" hidden></p>
+                    <p class="form-errors catalog-picker__row-error" data-picker-row-error aria-live="polite" hidden></p>
                 {% endif %}
             </div>
         {% endfor %}
@@ -82,7 +82,7 @@
                         data-picker-remove
                     >&times;</button>
                 </div>
-                <p class="form-errors catalog-picker__row-error" data-picker-row-error role="alert" hidden></p>
+                <p class="form-errors catalog-picker__row-error" data-picker-row-error aria-live="polite" hidden></p>
             </div>
         </template>
     {% endif %}

@@ -541,4 +541,32 @@
             }
         });
     });
+    // Error summary: move focus to the top summary on failed POST load, and
+    // focus the linked control when a summary item is clicked.
+    var autoErrorSummary = document.querySelector("[data-error-summary-autofocus]");
+    if (autoErrorSummary) {
+        autoErrorSummary.focus();
+    }
+
+    document.addEventListener("click", function (event) {
+        var summaryLink = event.target.closest
+            ? event.target.closest('[data-error-summary] a[href^="#"]')
+            : null;
+        if (!summaryLink) {
+            return;
+        }
+        var targetId = summaryLink.getAttribute("href").slice(1);
+        if (!targetId) {
+            return;
+        }
+        var target = document.getElementById(targetId);
+        if (!target) {
+            return;
+        }
+        event.preventDefault();
+        if (typeof target.scrollIntoView === "function") {
+            target.scrollIntoView({ block: "center" });
+        }
+        target.focus();
+    });
 })();

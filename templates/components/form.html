@@ -23,11 +23,15 @@ Parameters:
     - cancel_label (optional): Cancel button text (default: "Hủy").
     - next_url (optional): When set, adds `<input type="hidden" name="next" value="...">`.
     - novalidate (optional): Truthy to add the HTML `novalidate` attribute.
+    - show_error_summary (optional): Override whether POST error summary renders (default: True unless `form.show_error_summary` is False).
+    - error_summary_autofocus (optional): Set to False to skip moving focus to the error summary on load.
+    - error_summary_role (optional): ARIA role for the error summary (default: "alert").
     - form_id (optional): HTML `id` attribute for the `<form>`.
     - extra_class (optional): Additional CSS class names for the `<form>`.
 {% endcomment %}
 {% load form_tags %}
 {% with form_method=method|default:"post" hidden_errors=form|hidden_field_errors %}
+{% should_show_error_summary form form_method show_error_summary as use_error_summary %}
 <form
     method="{{ form_method }}"
     {% if action %}action="{{ action }}"{% endif %}
@@ -44,7 +48,11 @@ Parameters:
         <input type="hidden" name="next" value="{{ next_url }}">
     {% endif %}
 
-    {% if form.non_field_errors or hidden_errors %}
+    {% if use_error_summary %}
+        {% with err_summary_id=form_id|default:form.prefix|default:"form-error-summary" %}
+            {% include "components/error_summary.html" with form=form summary_id=err_summary_id autofocus=error_summary_autofocus role=error_summary_role only %}
+        {% endwith %}
+    {% elif form.non_field_errors or hidden_errors %}
         <div class="alert alert--error" role="alert">
             <div class="alert__body">
                 {% for error in form.non_field_errors %}

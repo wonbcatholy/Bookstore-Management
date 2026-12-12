@@ -84,6 +84,9 @@ class CategoryMultiSelectWidget(forms.CheckboxSelectMultiple):
     def use_required_attribute(self, initial) -> bool:
         return False
 
+    def id_for_label(self, id_: str, index: str | None = None) -> str:
+        return f"{id_}_trigger" if id_ else id_
+
     def render(self, name, value, attrs=None, renderer=None):
         attrs = attrs or {}
         base_id = attrs.get("id") or f"id_{name}"

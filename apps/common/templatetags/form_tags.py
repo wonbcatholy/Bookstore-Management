@@ -20,6 +20,104 @@ def hidden_field_errors(form) -> list[dict[str, str]]:
     return errors
 
 
+def _field_error_target_id(bound_field) -> str:
+    """Return the HTML id of the visible, focusable control for ``bound_field``."""
+    return bound_field.id_for_label or bound_field.auto_id or ""
+
+
+@register.simple_tag
+def should_show_error_summary(form, method: str = "post", show_error_summary=None) -> bool:
+    """Return True when ``components/form.html`` should render the full error summary."""
+    if (method or "post").lower() == "get":
+        return False
+    if show_error_summary not in (None, ""):
+        return bool(show_error_summary)
+    return bool(getattr(form, "show_error_summary", True))
+
+
+@register.simple_tag
+def build_error_summary(form=None, formset=None, extra_errors=None) -> dict | None:
+    """Collect general and field errors from a form and optional formset.
+
+    Returns ``None`` when there are no errors to display.
+    """
+    general_errors: list[str] = []
+    seen_general: set[str] = set()
+    field_errors: list[dict[str, str]] = []
+    invalid_field_count = 0
+
+    def _add_general(text: str) -> None:
+        msg = str(text).strip()
+        if msg and msg not in seen_general:
+            seen_general.add(msg)
+            general_errors.append(msg)
+
+    def _collect_form(target_form, *, line_number: int | None = None) -> None:
+        nonlocal invalid_field_count
+        if not target_form:
+            return
+        if hasattr(target_form, "non_field_errors"):
+            for err in target_form.non_field_errors():
+                prefix = f"Dòng {line_number}: " if line_number is not None else ""
+                _add_general(f"{prefix}{err}")
+        if hasattr(target_form, "hidden_fields"):
+            for hidden_field in target_form.hidden_fields():
+                label = hidden_field.label or hidden_field.name
+                for err in hidden_field.errors:
+                    prefix = (
+                        f"Dòng {line_number} – " if line_number is not None else ""
+                    )
+                    _add_general(f"{prefix}{label}: {err}")
+        if hasattr(target_form, "visible_fields"):
+            for bf in target_form.visible_fields():
+                if not bf.errors:
+                    continue
+                invalid_field_count += 1
+                label = str(bf.label or bf.name)
+                if line_number is not None:
+                    label = f"Dòng {line_number} – {label}"
+                target_id = _field_error_target_id(bf)
+                for err in bf.errors:
+                    field_errors.append(
+                        {
+                            "target_id": target_id,
+                            "label": label,
+                            "message": str(err),
+                        }
+                    )
+
+    _collect_form(form)
+
+    if formset is not None:
+        if hasattr(formset, "non_form_errors"):
+            for err in formset.non_form_errors():
+                _add_general(str(err))
+        for idx, line_form in enumerate(getattr(formset, "forms", ()), start=1):
+            _collect_form(line_form, line_number=idx)
+
+    if extra_errors:
+        for entry in extra_errors:
+            if isinstance(entry, dict):
+                _add_general(entry.get("message", ""))
+            else:
+                _add_general(str(entry))
+
+    if not general_errors and not field_errors:
+        return None
+
+    if invalid_field_count > 0:
+        heading = f"Còn {invalid_field_count} trường cần sửa"
+    else:
+        heading = "Vui lòng kiểm tra lại thông tin"
+
+    return {
+        "field_count": invalid_field_count,
+        "heading": heading,
+        "general_errors": general_errors,
+        "field_errors": field_errors,
+    }
+
+
 @register.simple_tag
 def build_pagination(
     page_obj,

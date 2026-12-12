@@ -57,6 +57,7 @@
 
             <form method="post" class="ui-form" novalidate data-import-lines-editor data-prefix="{{ line_formset.prefix }}" data-max-lines="{{ max_import_lines }}">
                 {% csrf_token %}
+                {% include "components/error_summary.html" with form=form formset=line_formset extra_errors=lines_error_messages summary_id="import-error-summary" only %}
                 {% for hidden in form.hidden_fields %}
                     {{ hidden }}
                 {% endfor %}
@@ -74,10 +75,6 @@
                     <p class="form-help" role="status" data-import-max-lines-notice{% if line_formset|length < max_import_lines %} hidden{% endif %}>
                         Đã đạt giới hạn tối đa {{ max_import_lines }} dòng sách cho mỗi phiếu nhập.
                     </p>
-
-                    {% if lines_error_messages %}
-                        {% include "components/messages.html" with messages=lines_error_messages dismissible=False only %}
-                    {% endif %}
 
                     {{ line_formset.management_form }}
 
