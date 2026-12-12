@@ -1,5 +1,5 @@
 <section class="card book-filter-card" aria-label="{{ aria_label }}">
-    <form method="get" action="{{ action_url }}" class="ui-form book-filter-form" novalidate>
+    <form method="get" action="{{ action_url }}" class="ui-form book-filter-form" novalidate data-more-filters-form>
         <div class="book-filter-primary">
             {% include "components/form_field.html" with field=form.q extra_class="book-filter-primary__keyword" only %}
             {% if "trang_thai" in form.fields %}
@@ -10,28 +10,39 @@
             {% endif %}
             <div class="ui-form__actions book-filter-primary__actions">
                 {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                <span class="book-filters-more__control" data-more-filters-control>
+                    <input
+                        type="checkbox"
+                        id="book-more-filters-toggle"
+                        class="sr-only book-filters-more__checkbox"
+                        {% if advanced_filters_open %}checked{% endif %}
+                        data-more-filters-checkbox
+                    >
+                    <label
+                        for="book-more-filters-toggle"
+                        class="btn btn--secondary book-filters-more__toggle"
+                        data-more-filters-toggle
+                    >
+                        <span class="book-filters-more__label">Bộ lọc khác</span>
+                        <span
+                            class="book-filters-more__count"
+                            data-more-filters-count
+                            {% if not active_advanced_filter_count %}hidden{% endif %}
+                            aria-label="{{ active_advanced_filter_count }} bộ lọc nâng cao đang chọn"
+                        >{{ active_advanced_filter_count }}</span>
+                    </label>
+                </span>
                 {% if has_active_filters %}
                     {% include "components/button.html" with label="Xóa bộ lọc" href=action_url variant="secondary" only %}
                 {% endif %}
             </div>
         </div>
 
-        <details class="book-filters-more"{% if advanced_filters_open %} open{% endif %} data-more-filters>
-            <summary class="book-filters-more__summary">
-                <span class="book-filters-more__label">Bộ lọc khác</span>
-                <span
-                    class="book-filters-more__count"
-                    data-more-filters-count
-                    {% if not active_advanced_filter_count %}hidden{% endif %}
-                    aria-label="{{ active_advanced_filter_count }} bộ lọc nâng cao đang chọn"
-                >{{ active_advanced_filter_count }}</span>
-            </summary>
-            <div class="book-filters-more__panel">
-                {% include "books/multiselect_filter_field.html" with field=form.the_loai extra_class="book-filters-more__field book-filters-more__category" only %}
-                {% include "components/form_field.html" with field=form.gia_tu extra_class="book-filters-more__field book-filters-more__price" only %}
-                {% include "components/form_field.html" with field=form.gia_den extra_class="book-filters-more__field book-filters-more__price" only %}
-                {% include "components/form_field.html" with field=form.ket_hop extra_class="book-filters-more__field book-filters-more__combine" only %}
-            </div>
-        </details>
+        <div id="book-more-filters-panel" class="book-filters-more__panel" data-more-filters-panel>
+            {% include "books/multiselect_filter_field.html" with field=form.the_loai extra_class="book-filters-more__field book-filters-more__category" only %}
+            {% include "components/form_field.html" with field=form.gia_tu extra_class="book-filters-more__field book-filters-more__price" only %}
+            {% include "components/form_field.html" with field=form.gia_den extra_class="book-filters-more__field book-filters-more__price" only %}
+            {% include "components/form_field.html" with field=form.ket_hop extra_class="book-filters-more__field book-filters-more__combine" only %}
+        </div>
     </form>
 </section>

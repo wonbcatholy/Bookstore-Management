@@ -6015,7 +6015,19 @@ class BookUiRedesignTests(TestCase):
                 self.assertIn('value="OR"', html)
                 self.assertNotIn("Xóa bộ lọc", html)
                 self.assertNotIn("Xóa điều kiện", html)
-                self.assertIn('<details class="book-filters-more" data-more-filters>', html)
+                # "Bộ lọc khác" toggle sits inside the primary filter row and has no name attribute.
+                primary_block = re.search(
+                    r'<div class="book-filter-primary">([\s\S]*?)<div id="book-more-filters-panel"',
+                    html,
+                )
+                self.assertIsNotNone(primary_block)
+                self.assertIn("Bộ lọc khác", primary_block.group(1))
+                toggle_input = re.search(
+                    r"<input\b[^>]*data-more-filters-checkbox[^>]*>", html
+                )
+                self.assertIsNotNone(toggle_input)
+                self.assertNotIn("name=", toggle_input.group(0))
+                self.assertNotIn("checked", toggle_input.group(0))
                 self.assertFalse(res.context["advanced_filters_open"])
                 self.assertEqual(res.context["active_advanced_filter_count"], 0)
                 if url_name == "books:search":
@@ -6029,7 +6041,12 @@ class BookUiRedesignTests(TestCase):
                 self.assertFalse(res.context["advanced_filters_open"])
                 self.assertEqual(res.context["active_advanced_filter_count"], 0)
                 self.assertContains(res, "Xóa bộ lọc")
-                self.assertContains(res, '<details class="book-filters-more" data-more-filters>')
+                toggle_input = re.search(
+                    r"<input\b[^>]*data-more-filters-checkbox[^>]*>",
+                    res.content.decode("utf-8"),
+                )
+                self.assertIsNotNone(toggle_input)
+                self.assertNotIn("checked", toggle_input.group(0))
 
             with self.subTest(url_name=url_name, state="advanced_filters_active"):
                 res = self.client.get(
@@ -6039,10 +6056,15 @@ class BookUiRedesignTests(TestCase):
                 self.assertTrue(res.context["has_active_filters"])
                 self.assertTrue(res.context["advanced_filters_open"])
                 self.assertEqual(res.context["active_advanced_filter_count"], 3)
-                self.assertContains(res, '<details class="book-filters-more" open data-more-filters>')
+                html = res.content.decode("utf-8")
+                toggle_input = re.search(
+                    r"<input\b[^>]*data-more-filters-checkbox[^>]*>", html
+                )
+                self.assertIsNotNone(toggle_input)
+                self.assertIn("checked", toggle_input.group(0))
                 self.assertContains(res, "Xóa bộ lọc")
                 self.assertRegex(
-                    res.content.decode("utf-8"),
+                    html,
                     r'data-more-filters-count[^>]*>3</span>',
                 )
 
@@ -6050,8 +6072,22 @@ class BookUiRedesignTests(TestCase):
                 res = self.client.get(url, {"gia_tu": "-10"})
                 self.assertTrue(res.context["advanced_filters_open"])
                 self.assertTrue(res.context["has_active_filters"])
-                self.assertContains(res, '<details class="book-filters-more" open data-more-filters>')
+                toggle_input = re.search(
+                    r"<input\b[^>]*data-more-filters-checkbox[^>]*>",
+                    res.content.decode("utf-8"),
+                )
+                self.assertIsNotNone(toggle_input)
+                self.assertIn("checked", toggle_input.group(0))
                 self.assertContains(res, "Giá từ không được nhỏ hơn 0.")
+
+            with self.subTest(url_name=url_name, state="invalid_combine_mode_no_raw_and_or"):
+                res = self.client.get(url, {"ket_hop": "XOR"})
+                self.assertTrue(res.context["advanced_filters_open"])
+                self.assertIn("ket_hop", res.context["form"].errors)
+                err_text = " ".join(res.context["form"].errors["ket_hop"])
+                self.assertIn("Kiểu kết hợp điều kiện không hợp lệ.", err_text)
+                self.assertNotIn("AND", err_text)
+                self.assertNotIn("OR", err_text)
 
         # Sales role does not get status filter, still gets keyword, sort, and Bộ lọc khác.
         self.client.force_login(self.sales_user)

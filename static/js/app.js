@@ -542,36 +542,71 @@
             }
         });
     });
-    // Update active-count badge inside collapsed "Bộ lọc khác" disclosures.
-    var moreFiltersNodes = document.querySelectorAll("[data-more-filters]");
-    Array.prototype.forEach.call(moreFiltersNodes, function (details) {
-        var badge = details.querySelector("[data-more-filters-count]");
-        if (!badge) {
-            return;
+    // Progressively enhance "Bộ lọc khác" disclosure: upgrade the no-JS
+    // checkbox+label into a semantic <button aria-expanded> and keep the
+    // collapsed active-filter count badge updated live.
+    var moreFilterForms = document.querySelectorAll("[data-more-filters-form]");
+    Array.prototype.forEach.call(moreFilterForms, function (form) {
+        var control = form.querySelector("[data-more-filters-control]");
+        var checkbox = form.querySelector("[data-more-filters-checkbox]");
+        var labelToggle = form.querySelector("[data-more-filters-toggle]");
+        var panel = form.querySelector("[data-more-filters-panel]");
+        var badge = form.querySelector("[data-more-filters-count]");
+
+        if (control && checkbox && labelToggle && panel) {
+            var button = document.createElement("button");
+            button.type = "button";
+            button.className = labelToggle.className;
+            button.setAttribute("data-more-filters-toggle", "");
+            if (panel.id) {
+                button.setAttribute("aria-controls", panel.id);
+            }
+            while (labelToggle.firstChild) {
+                button.appendChild(labelToggle.firstChild);
+            }
+            checkbox.hidden = true;
+            checkbox.setAttribute("tabindex", "-1");
+            checkbox.setAttribute("aria-hidden", "true");
+            labelToggle.parentNode.replaceChild(button, labelToggle);
+
+            var syncOpenState = function () {
+                var isOpen = Boolean(checkbox.checked);
+                form.classList.toggle("is-more-open", isOpen);
+                button.setAttribute("aria-expanded", isOpen ? "true" : "false");
+            };
+
+            syncOpenState();
+            button.addEventListener("click", function () {
+                checkbox.checked = !checkbox.checked;
+                syncOpenState();
+            });
         }
-        function updateMoreFilterCount() {
-            var count = 0;
-            if (details.querySelectorAll('input[type="checkbox"][name="the_loai"]:checked').length > 0) {
-                count += 1;
-            }
-            var priceFrom = details.querySelector('[name="gia_tu"]');
-            if (priceFrom && priceFrom.value.trim() !== "") {
-                count += 1;
-            }
-            var priceTo = details.querySelector('[name="gia_den"]');
-            if (priceTo && priceTo.value.trim() !== "") {
-                count += 1;
-            }
-            var combine = details.querySelector('[name="ket_hop"]');
-            if (combine && combine.value && combine.value !== "AND") {
-                count += 1;
-            }
-            badge.textContent = String(count);
-            badge.hidden = count === 0;
-            badge.setAttribute("aria-label", count + " bộ lọc nâng cao đang chọn");
+
+        if (panel && badge) {
+            var updateMoreFilterCount = function () {
+                var count = 0;
+                if (panel.querySelectorAll('input[type="checkbox"][name="the_loai"]:checked').length > 0) {
+                    count += 1;
+                }
+                var priceFrom = panel.querySelector('[name="gia_tu"]');
+                if (priceFrom && priceFrom.value.trim() !== "") {
+                    count += 1;
+                }
+                var priceTo = panel.querySelector('[name="gia_den"]');
+                if (priceTo && priceTo.value.trim() !== "") {
+                    count += 1;
+                }
+                var combine = panel.querySelector('[name="ket_hop"]');
+                if (combine && combine.value && combine.value !== "AND") {
+                    count += 1;
+                }
+                badge.textContent = String(count);
+                badge.hidden = count === 0;
+                badge.setAttribute("aria-label", count + " bộ lọc nâng cao đang chọn");
+            };
+            panel.addEventListener("change", updateMoreFilterCount);
+            panel.addEventListener("input", updateMoreFilterCount);
         }
-        details.addEventListener("change", updateMoreFilterCount);
-        details.addEventListener("input", updateMoreFilterCount);
     });
 
     // Error summary: move focus to the top summary on failed POST load, and

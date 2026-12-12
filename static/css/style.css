@@ -1283,7 +1283,7 @@ code {
     padding-top: 0;
 }
 
-/* Redesigned book filter bar with progressive disclosure ("Bộ lọc khác") */
+/* Redesigned book filter bar with inline progressive disclosure ("Bộ lọc khác") */
 .book-filter-form {
     gap: var(--space-3);
 }
@@ -1300,15 +1300,17 @@ code {
 }
 
 .book-filter-primary__keyword {
-    flex: 3 1 260px;
+    flex: 3 1 255px;
 }
 
 .book-filter-primary__status {
-    flex: 1 1 160px;
+    flex: 0 1 142px;
+    min-width: 132px;
 }
 
 .book-filter-primary__sort {
-    flex: 1 1 190px;
+    flex: 0 1 174px;
+    min-width: 162px;
 }
 
 .book-filter-primary__actions {
@@ -1317,42 +1319,20 @@ code {
     padding-top: 0;
 }
 
-.book-filters-more {
-    overflow: visible;
+.book-filter-primary__actions .btn {
+    padding: 0 0.85rem;
 }
 
-.book-filters-more__summary {
+.book-filters-more__control {
+    position: relative;
     display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    height: var(--control-height);
-    padding: 0 0.9rem;
-    border: 1px solid var(--color-border-control);
-    border-radius: var(--radius-md);
-    background-color: var(--color-surface);
-    color: var(--color-text);
-    font-size: var(--text-sm);
-    font-weight: 600;
-    line-height: 1.3;
-    cursor: pointer;
-    list-style: none;
+}
+
+.book-filters-more__toggle {
     user-select: none;
-    transition:
-        background-color var(--transition-fast),
-        border-color var(--transition-fast),
-        color var(--transition-fast);
 }
 
-.book-filters-more__summary::-webkit-details-marker {
-    display: none;
-}
-
-.book-filters-more__summary:hover {
-    background-color: var(--color-primary-soft);
-    border-color: var(--color-text-muted);
-}
-
-.book-filters-more__summary::after {
+.book-filters-more__toggle::after {
     content: "";
     flex: 0 0 auto;
     width: 0.45rem;
@@ -1364,13 +1344,20 @@ code {
     transition: transform var(--transition-fast);
 }
 
-.book-filters-more[open] > .book-filters-more__summary {
+.book-filters-more__checkbox:focus-visible + .book-filters-more__toggle {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+}
+
+.book-filters-more__checkbox:checked ~ .book-filters-more__toggle,
+.book-filter-form.is-more-open .book-filters-more__toggle {
     border-color: var(--color-primary);
     background-color: var(--color-primary-soft);
     color: var(--color-primary);
 }
 
-.book-filters-more[open] > .book-filters-more__summary::after {
+.book-filters-more__checkbox:checked ~ .book-filters-more__toggle::after,
+.book-filter-form.is-more-open .book-filters-more__toggle::after {
     transform: translateY(2px) rotate(-135deg);
 }
 
@@ -1391,19 +1378,24 @@ code {
 }
 
 .book-filters-more__count[hidden],
-.book-filters-more[open] > .book-filters-more__summary .book-filters-more__count {
+.book-filters-more__checkbox:checked ~ .book-filters-more__toggle .book-filters-more__count,
+.book-filter-form.is-more-open .book-filters-more__count {
     display: none;
 }
 
 .book-filters-more__panel {
-    display: flex;
+    display: none;
     flex-wrap: wrap;
     align-items: flex-end;
     gap: var(--space-3) var(--space-2);
-    margin-top: var(--space-3);
     padding-top: var(--space-3);
     border-top: 1px solid var(--color-border);
     overflow: visible;
+}
+
+.book-filter-form:has(.book-filters-more__checkbox:checked) .book-filters-more__panel,
+.book-filter-form.is-more-open .book-filters-more__panel {
+    display: flex;
 }
 
 .book-filters-more__field {
@@ -2361,13 +2353,13 @@ a.pagination__item:hover {
         flex-wrap: wrap;
     }
 
-    .book-filter-primary__actions .btn {
+    .book-filter-primary__actions .btn,
+    .book-filters-more__control {
         flex: 1 1 auto;
     }
 
-    .book-filters-more__summary {
+    .book-filters-more__toggle {
         width: 100%;
-        justify-content: space-between;
     }
 
     .book-table-wrap {

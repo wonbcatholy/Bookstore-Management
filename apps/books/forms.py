@@ -233,7 +233,7 @@ class BookSearchForm(forms.Form):
         choices=COMBINE_MODE_DISPLAY_CHOICES,
         initial=COMBINE_AND,
         error_messages={
-            "invalid_choice": "Kiểu kết hợp điều kiện không hợp lệ (chỉ chấp nhận AND hoặc OR).",
+            "invalid_choice": "Kiểu kết hợp điều kiện không hợp lệ.",
         },
     )
     sap_xep = _FallbackSortChoiceField(
