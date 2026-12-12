@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Phân quyền {{ role_label|default:role }} | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Phân quyền: {{ role_label|default:role }}{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">
+        Danh sách quyền được gán cho vai trò này.
+        <span class="badge badge--muted">Chỉ xem</span>
+    </p>
+{% endblock %}
+
+{% block page_actions %}
+    {% url 'accounts:role_list' as role_list_url %}
+    {% include "components/button.html" with label="Quay lại danh sách vai trò" href=role_list_url variant="secondary" only %}
+{% endblock %}
+
+{% block content %}
+    <section class="card" aria-label="Danh sách quyền của vai trò">
+        <h2 class="section-title">Quyền được cấp</h2>
+        <div class="table-responsive" tabindex="0">
+            <table class="data-table data-table--striped">
+                <thead>
+                    <tr>
+                        <th scope="col">Chức năng</th>
+                        <th scope="col">Mô tả quyền</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% if permission_items %}
+                        {% for item in permission_items %}
+                            <tr>
+                                <td><strong>{{ item.title }}</strong></td>
+                                <td class="staff-table__wrap">{{ item.description }}</td>
+                            </tr>
+                        {% endfor %}
+                    {% elif permissions %}
+                        {% for code in permissions %}
+                            <tr>
+                                <td><strong>Quyền khác ({{ code }})</strong></td>
+                                <td class="staff-table__wrap">Quyền được cấu hình bổ sung cho vai trò này.</td>
+                            </tr>
+                        {% endfor %}
+                    {% else %}
+                        <tr>
+                            <td colspan="2" class="data-table__empty">Vai trò này chưa có quyền nào được gán.</td>
+                        </tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endblock %}

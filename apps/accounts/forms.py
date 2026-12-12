@@ -4,16 +4,31 @@ from django.contrib.auth.models import Group
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from apps.staff.models import Employee
-from .roles import ALL_ROLES
+from .roles import ALL_ROLES, ROLE_LABELS
 
 User = get_user_model()
+ROLE_CHOICES = [(r, ROLE_LABELS[r]) for r in ALL_ROLES]
 
 class AccountCreateForm(forms.Form):
-    username = forms.CharField(label='Tên đăng nhập', max_length=150)
-    email = forms.EmailField(label='Email')
-    password = forms.CharField(label='Mật khẩu', widget=forms.PasswordInput)
-    employee = forms.ModelChoiceField(label='Hồ sơ nhân viên', queryset=Employee.objects.filter(status=Employee.WORKING))
-    role = forms.ChoiceField(label='Vai trò', choices=[(r, r) for r in ALL_ROLES])
+    username = forms.CharField(
+        label='Tên đăng nhập',
+        max_length=150,
+        widget=forms.TextInput(attrs={'autocomplete': 'username', 'placeholder': 'Nhập tên đăng nhập'}),
+    )
+    email = forms.EmailField(
+        label='Email',
+        widget=forms.EmailInput(attrs={'autocomplete': 'email', 'placeholder': 'example@nhasach.vn'}),
+    )
+    password = forms.CharField(
+        label='Mật khẩu',
+        widget=forms.PasswordInput(attrs={'autocomplete': 'new-password', 'placeholder': 'Nhập mật khẩu'}),
+    )
+    employee = forms.ModelChoiceField(
+        label='Hồ sơ nhân viên',
+        queryset=Employee.objects.filter(status=Employee.WORKING),
+        empty_label='— Chọn nhân viên —',
+    )
+    role = forms.ChoiceField(label='Vai trò', choices=ROLE_CHOICES)
     def clean_username(self):
         value=self.cleaned_data['username'].strip()
         if User.objects.filter(username__iexact=value).exists(): raise ValidationError('Tên đăng nhập đã tồn tại.')
@@ -32,8 +47,15 @@ class AccountCreateForm(forms.Form):
         return value
 
 class AccountEditForm(forms.Form):
-    email=forms.EmailField(label='Email')
-    roles=forms.MultipleChoiceField(label='Vai trò', choices=[(r,r) for r in ALL_ROLES], widget=forms.CheckboxSelectMultiple)
+    email = forms.EmailField(
+        label='Email',
+        widget=forms.EmailInput(attrs={'autocomplete': 'email'}),
+    )
+    roles = forms.MultipleChoiceField(
+        label='Vai trò',
+        choices=ROLE_CHOICES,
+        widget=forms.CheckboxSelectMultiple,
+    )
     def __init__(self,*args,user=None,**kwargs):
         self.user=user
         super().__init__(*args,**kwargs)

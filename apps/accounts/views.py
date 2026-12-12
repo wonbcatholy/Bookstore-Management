@@ -11,17 +11,42 @@ from apps.common.exceptions import BusinessError
 from apps.staff.models import Employee
 from .forms import AccountCreateForm, AccountEditForm, ReasonForm
 from .permissions import perm_required
-from .roles import ALL_ROLES, ADMIN, get_user_roles
+from .roles import ALL_ROLES, ADMIN, INVENTORY, ROLE_LABELS, SALES, get_role_labels, get_user_roles
 from .services import lock_account
 
 User=get_user_model()
+
+ROLE_DESCRIPTIONS = {
+    ADMIN: 'Toàn quyền quản trị tài khoản, nhân sự, chấm công và vận hành cửa hàng.',
+    SALES: 'Thực hiện bán hàng, quản lý khách hàng và chấm công cá nhân.',
+    INVENTORY: 'Quản lý danh mục sách, nhập kho, nhà cung cấp và chấm công cá nhân.',
+}
+
+PERMISSION_LABELS = {
+    'CN01': ('Đăng nhập và đăng xuất', 'Truy cập hệ thống bằng tài khoản được cấp và kết thúc phiên làm việc.'),
+    'CN02': ('Quản lý tài khoản người dùng', 'Xem danh sách, tạo mới, cập nhật, khóa và mở khóa tài khoản.'),
+    'CN03': ('Vai trò và phân quyền', 'Xem danh sách vai trò và các quyền được gán cho từng vai trò.'),
+    'CN04': ('Quản lý hồ sơ nhân viên', 'Tra cứu, thêm mới, cập nhật và ngừng hoạt động hồ sơ nhân viên.'),
+    'CN05_SELF': ('Chấm công cá nhân', 'Ghi nhận giờ vào ca, ra ca và xem lịch sử chấm công của bản thân.'),
+    'CN05_MANAGE': ('Quản lý chấm công', 'Tra cứu, bổ sung và điều chỉnh dữ liệu chấm công của toàn bộ nhân viên.'),
+}
 
 @perm_required('CN02')
 def user_list(request):
     users=User.objects.prefetch_related('groups').select_related('employee').order_by('username')
     q=request.GET.get('q','').strip()
     if q: users=users.filter(username__icontains=q) | users.filter(email__icontains=q)
-    return render(request,'accounts/user_list.html',{'users':users,'q':q})
+    user_rows=[]
+    for u in users:
+        role_names={g.name for g in u.groups.all() if g.name in ALL_ROLES}
+        if u.is_superuser:
+            role_names.add(ADMIN)
+        try:
+            emp=u.employee
+        except Employee.DoesNotExist:
+            emp=None
+        user_rows.append({'user':u,'employee':emp,'role_labels':get_role_labels(role_names)})
+    return render(request,'accounts/user_list.html',{'users':users,'user_rows':user_rows,'q':q})
 
 @perm_required('CN02')
 def user_create(request):
@@ -88,10 +113,34 @@ def user_unlock(request,pk):
 @perm_required('CN03')
 def role_list(request):
     groups=Group.objects.filter(name__in=ALL_ROLES).order_by('name').prefetch_related('user_set')
-    return render(request,'accounts/role_list.html',{'groups':groups})
+    groups_by_name={g.name:g for g in groups}
+    role_rows=[
+        {
+            'group':groups_by_name[r],
+            'name':r,
+            'label':ROLE_LABELS.get(r,r),
+            'description':ROLE_DESCRIPTIONS.get(r,''),
+            'user_count':len(groups_by_name[r].user_set.all()),
+        }
+        for r in ALL_ROLES if r in groups_by_name
+    ]
+    return render(request,'accounts/role_list.html',{'groups':groups,'role_rows':role_rows})
 
 @perm_required('CN03')
 def role_permissions(request,role_name):
     if role_name not in ALL_ROLES: raise PermissionDenied
     from .permissions import ROLE_PERMISSIONS
-    return render(request,'accounts/role_permissions.html',{'role':role_name,'permissions':sorted(ROLE_PERMISSIONS.get(role_name,set()))})
+    codes=sorted(ROLE_PERMISSIONS.get(role_name,set()))
+    permission_items=[
+        {
+            'title':PERMISSION_LABELS[c][0] if c in PERMISSION_LABELS else f'Quyền khác ({c})',
+            'description':PERMISSION_LABELS[c][1] if c in PERMISSION_LABELS else 'Quyền được cấu hình bổ sung cho vai trò này.',
+        }
+        for c in codes
+    ]
+    return render(request,'accounts/role_permissions.html',{
+        'role':role_name,
+        'role_label':ROLE_LABELS.get(role_name,role_name),
+        'permissions':codes,
+        'permission_items':permission_items,
+    })
