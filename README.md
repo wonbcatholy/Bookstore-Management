@@ -435,16 +435,22 @@ Các block có sẵn trong `base.html`:
 
 Mỗi file component có phần `{% comment %}` ở đầu mô tả đầy đủ tham số.
 
-- **Nút bấm (`button.html`)** — biến thể `primary`, `secondary`, `danger`, `link`; kích thước `sm`, `md`, `lg`; truyền `href` để render thẻ `<a>`:
+- **Nút bấm (`button.html`)** — biến thể `primary`, `secondary`, `danger-outline` (viền đỏ cho nút mở bước xóa), `danger` (nền đỏ chỉ dùng ở bước xác nhận cuối của thao tác không hoàn tác), `link`; kích thước `sm`, `md`, `lg`; truyền `href` để render thẻ `<a>`:
 
 ```django
 {% include "components/button.html" with label="Lưu" type="submit" variant="primary" size="md" only %}
 ```
 
-- **Biểu mẫu đầy đủ (`form.html`)** — tự động render CSRF token (với `POST`), lỗi chung (`non_field_errors`), từng trường qua `form_field.html` và nút gửi/hủy qua `button.html` (*không thêm `only` với form `POST` để giữ `csrf_token`*):
+- **Biểu mẫu đầy đủ (`form.html`)** — tự động render CSRF token (với `POST`), khung tóm tắt lỗi đầu biểu mẫu (`components/error_summary.html`, tự chuyển focus khi tải lại sau lỗi và liên kết tới từng trường cần sửa; bỏ qua trên form `GET` và form có `show_error_summary = False` như đăng nhập), lỗi chung (`non_field_errors`), từng trường qua `form_field.html` và nút gửi/hủy qua `button.html` (*không thêm `only` với form `POST` để giữ `csrf_token`*):
 
 ```django
 {% include "components/form.html" with form=form submit_label="Lưu thay đổi" cancel_href="/dashboard/" %}
+```
+
+- **Tóm tắt lỗi độc lập (`error_summary.html`)** — dùng cho các biểu mẫu tùy chỉnh có formset (ví dụ phiếu nhập sách):
+
+```django
+{% include "components/error_summary.html" with form=form formset=line_formset extra_errors=lines_error_messages only %}
 ```
 
 - **Một trường biểu mẫu (`form_field.html`)** — dùng khi cần tự bố trí layout form:
@@ -457,6 +463,12 @@ Mỗi file component có phần `{% comment %}` ở đầu mô tả đầy đủ
 
 ```django
 {% include "components/table.html" with headers=headers rows=rows empty_text="Chưa có dữ liệu." striped=True only %}
+```
+
+- **Phân trang (`pagination.html`)** — dùng chung cho mọi màn hình danh sách; hiển thị `Trước` / đánh số trang kèm dấu `…` / `Sau`, đánh dấu trang hiện tại bằng `aria-current="page"` (không dùng `<button>`), tự động ẩn khi chỉ có một trang và giữ nguyên bộ lọc:
+
+```django
+{% include "components/pagination.html" with page_obj=page_obj query_string=query_string label="Phân trang danh sách" only %}
 ```
 
 - **Thông báo (`messages.html`)** — hỗ trợ 4 mức `success`, `info`, `warning`, `error`, có nút đóng (truyền `dismissible=False` để ẩn nút đóng):

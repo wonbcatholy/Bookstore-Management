@@ -17,6 +17,7 @@
             <div class="uikit-row">
                 {% include "components/button.html" with label="Nút chính" variant="primary" only %}
                 {% include "components/button.html" with label="Nút phụ" variant="secondary" only %}
+                {% include "components/button.html" with label="Xóa (viền cảnh báo)" variant="danger-outline" only %}
                 {% include "components/button.html" with label="Cảnh báo / Xóa" variant="danger" only %}
                 {% include "components/button.html" with label="Dạng liên kết" variant="link" only %}
             </div>
@@ -76,6 +77,15 @@
         <div class="uikit-group">
             <h3 class="uikit-group__label">Bảng trống (khi chưa có dữ liệu)</h3>
             {% include "components/table.html" with headers=empty_table_headers rows=empty_table_rows empty_text="Chưa có phiếu nhập sách nào được ghi nhận." only %}
+        </div>
+    </section>
+
+    <section class="card uikit-section" aria-labelledby="uikit-badges">
+        <h2 id="uikit-badges" class="uikit-section__title">5. Nhãn trạng thái</h2>
+        <div class="uikit-row">
+            <span class="badge badge--dot badge--success">Đang kinh doanh</span>
+            <span class="badge badge--dot badge--neutral">Ngừng kinh doanh</span>
+            <span class="badge badge--dot badge--danger">Hết hàng</span>
         </div>
     </section>
 {% endblock %}
