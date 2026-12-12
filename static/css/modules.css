@@ -169,11 +169,38 @@
     gap: var(--space-1);
 }
 
+.data-table td.user-table__username {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 100px;
+}
+
+.data-table td.user-table__email {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 140px;
+}
+
+.data-table td.user-table__employee {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 150px;
+}
+
+.data-table td.user-table__actions {
+    vertical-align: top;
+}
+
 .table-action-group {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
     gap: var(--space-2);
+}
+
+.table-action-group:has(.inline-disclosure[open]) {
+    flex-direction: column;
+    align-items: flex-start;
 }
 
 .inline-action-form {
@@ -183,6 +210,11 @@
 
 .inline-disclosure {
     display: inline-block;
+    max-width: 100%;
+}
+
+.inline-disclosure[open] {
+    width: 210px;
 }
 
 .inline-disclosure__summary {
@@ -195,9 +227,9 @@
 
 .inline-disclosure__panel {
     margin-top: var(--space-2);
-    padding: var(--space-3);
-    min-width: 220px;
-    max-width: 280px;
+    padding: var(--space-2) var(--space-3);
+    width: 100%;
+    min-width: 0;
     white-space: normal;
     background-color: var(--color-surface-muted);
     border: 1px solid var(--color-border);
@@ -205,6 +237,11 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+}
+
+.inline-disclosure__panel .form-control-wrap input {
+    min-width: 0;
+    padding: 0.4rem 0.6rem;
 }
 
 .staff-table__wrap {

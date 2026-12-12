@@ -51,7 +51,7 @@
         </p>
 
         <div class="table-responsive" tabindex="0">
-            <table class="data-table data-table--striped">
+            <table class="data-table data-table--striped data-table--compact user-table">
                 <thead>
                     <tr>
                         <th scope="col">Tên đăng nhập</th>
@@ -65,9 +65,9 @@
                 <tbody>
                     {% for row in user_rows %}
                         <tr>
-                            <td><strong>{{ row.user.username }}</strong></td>
-                            <td>{{ row.user.email|default:"—" }}</td>
-                            <td>
+                            <td class="user-table__username"><strong>{{ row.user.username }}</strong></td>
+                            <td class="user-table__email">{{ row.user.email|default:"—" }}</td>
+                            <td class="user-table__employee">
                                 {% if row.employee %}
                                     <a href="{% url 'staff:employee_detail' row.employee.pk %}">{{ row.employee.code }} – {{ row.employee.full_name }}</a>
                                 {% else %}
@@ -90,7 +90,7 @@
                                     <span class="badge badge--danger">Đã khóa</span>
                                 {% endif %}
                             </td>
-                            <td>
+                            <td class="user-table__actions">
                                 <div class="table-action-group">
                                     {% url 'accounts:user_edit' row.user.pk as edit_url %}
                                     {% include "components/button.html" with label="Sửa" href=edit_url variant="secondary" size="sm" only %}
