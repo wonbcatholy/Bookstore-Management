@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Quản lý chấm công | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Quản lý chấm công{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Theo dõi, bổ sung và điều chỉnh dữ liệu chấm công của nhân viên.</p>
+{% endblock %}
+
+{% block page_actions %}
+    {% url 'staff:attendance_adjust' as adjust_url %}
+    {% include "components/button.html" with label="Bổ sung / điều chỉnh" href=adjust_url variant="primary" only %}
+{% endblock %}
+
+{% block content %}
+    <section class="card customer-search" aria-label="Bộ lọc chấm công">
+        <form method="get" class="customer-search__form" role="search">
+            {% include "components/form_field.html" with field=form.employee extra_class="customer-search__keyword" only %}
+            {% include "components/form_field.html" with field=form.date_from extra_class="customer-search__status" only %}
+            {% include "components/form_field.html" with field=form.date_to extra_class="customer-search__status" only %}
+            <div class="customer-search__actions">
+                {% include "components/button.html" with label="Lọc" type="submit" variant="primary" only %}
+                {% if is_filtered %}
+                    {% url 'staff:attendance_manage' as manage_url %}
+                    {% include "components/button.html" with label="Xóa bộ lọc" href=manage_url variant="secondary" only %}
+                {% endif %}
+            </div>
+        </form>
+    </section>
+
+    <section class="customer-results" aria-label="Danh sách chấm công">
+        {% if df and dt %}
+            <p class="customer-results__summary">
+                Kỳ hiển thị: {{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }} ({{ records|length }} bản ghi)
+            </p>
+        {% endif %}
+
+        <div class="table-responsive" tabindex="0">
+            <table class="data-table data-table--striped">
+                <thead>
+                    <tr>
+                        <th scope="col">Mã NV</th>
+                        <th scope="col">Họ tên</th>
+                        <th scope="col">Ngày</th>
+                        <th scope="col">Giờ vào</th>
+                        <th scope="col">Giờ ra</th>
+                        <th scope="col">Trạng thái</th>
+                        <th scope="col">Thao tác</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for rec in records %}
+                        <tr>
+                            <td><a href="{% url 'staff:employee_detail' rec.employee_id %}">{{ rec.employee.code }}</a></td>
+                            <td>{{ rec.employee.full_name }}</td>
+                            <td>{{ rec.work_date|date:"d/m/Y" }}</td>
+                            <td>{% if rec.check_in %}{{ rec.check_in|time:"H:i:s" }}{% else %}—{% endif %}</td>
+                            <td>{% if rec.check_out %}{{ rec.check_out|time:"H:i:s" }}{% else %}—{% endif %}</td>
+                            <td>
+                                {% if rec.check_in and rec.check_out %}
+                                    <span class="badge badge--success">Đủ ca</span>
+                                {% elif rec.check_in %}
+                                    <span class="badge badge--muted">Chưa ra ca</span>
+                                {% else %}
+                                    <span class="badge badge--muted">Chưa đủ dữ liệu</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% url 'staff:attendance_adjust' as adjust_url %}
+                                <a class="btn btn--secondary btn--sm" href="{{ adjust_url }}?employee={{ rec.employee_id }}&amp;work_date={{ rec.work_date|date:'Y-m-d' }}">Điều chỉnh</a>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="7" class="data-table__empty">Không có dữ liệu chấm công phù hợp.</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endblock %}

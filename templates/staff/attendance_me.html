@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Chấm công cá nhân | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Chấm công cá nhân{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Ghi nhận giờ vào ca, ra ca và theo dõi lịch sử chấm công của bạn.</p>
+{% endblock %}
+
+{% block content %}
+    {% if not emp %}
+        <section class="card" aria-labelledby="no-employee-title">
+            <h2 id="no-employee-title" class="section-title">Chưa liên kết hồ sơ nhân viên</h2>
+            <div class="alert alert--warning" role="status">
+                <div class="alert__body">
+                    <p class="alert__text">
+                        Tài khoản hiện tại chưa được liên kết với hồ sơ nhân viên nào nên không thể thực hiện chấm công.
+                        Vui lòng liên hệ quản trị viên để được liên kết hồ sơ.
+                    </p>
+                </div>
+            </div>
+        </section>
+    {% else %}
+        <section class="card" aria-labelledby="today-attendance-title">
+            <div class="attendance-today__head">
+                <h2 id="today-attendance-title" class="section-title">Chấm công hôm nay</h2>
+                {% if emp.status == "stopped" %}
+                    <span class="badge badge--danger">{{ emp.get_status_display }}</span>
+                {% elif not today or not today.check_in %}
+                    <span class="badge badge--muted">Chưa vào ca</span>
+                {% elif not today.check_out %}
+                    <span class="badge badge--success">Đang trong ca</span>
+                {% else %}
+                    <span class="badge badge--role">Đã hoàn thành ca</span>
+                {% endif %}
+            </div>
+
+            <dl class="customer-detail">
+                <div class="customer-detail__row">
+                    <dt>Nhân viên</dt>
+                    <dd>{{ emp.code }} – {{ emp.full_name }}</dd>
+                </div>
+                <div class="customer-detail__row">
+                    <dt>Giờ vào ca hôm nay</dt>
+                    <dd>{% if today and today.check_in %}{{ today.check_in|time:"H:i:s" }}{% else %}—{% endif %}</dd>
+                </div>
+                <div class="customer-detail__row">
+                    <dt>Giờ ra ca hôm nay</dt>
+                    <dd>{% if today and today.check_out %}{{ today.check_out|time:"H:i:s" }}{% else %}—{% endif %}</dd>
+                </div>
+            </dl>
+
+            {% if emp.status == "stopped" %}
+                <div class="card-actions">
+                    <div class="alert alert--warning" role="status">
+                        <div class="alert__body">
+                            <p class="alert__text">Hồ sơ nhân viên đã ngừng hoạt động, không thể thực hiện vào ca hoặc ra ca.</p>
+                        </div>
+                    </div>
+                </div>
+            {% else %}
+                <div class="card-actions">
+                    {% if not today or not today.check_in %}
+                        <form method="post" action="{% url 'staff:check_in' %}">
+                            {% csrf_token %}
+                            {% include "components/button.html" with label="Vào ca" type="submit" variant="primary" only %}
+                        </form>
+                    {% elif not today.check_out %}
+                        <form method="post" action="{% url 'staff:check_out' %}">
+                            {% csrf_token %}
+                            {% include "components/button.html" with label="Ra ca" type="submit" variant="primary" only %}
+                        </form>
+                    {% else %}
+                        <p class="confirm-card__text">Bạn đã hoàn thành chấm công vào ca và ra ca trong ngày hôm nay.</p>
+                    {% endif %}
+                </div>
+            {% endif %}
+        </section>
+
+        <section class="card customer-search" aria-label="Lọc lịch sử chấm công">
+            <form method="get" class="customer-search__form" role="search">
+                {% include "components/form_field.html" with field=form.date_from extra_class="customer-search__status" only %}
+                {% include "components/form_field.html" with field=form.date_to extra_class="customer-search__status" only %}
+                <div class="customer-search__actions">
+                    {% include "components/button.html" with label="Lọc" type="submit" variant="primary" only %}
+                    {% if request.GET.date_from or request.GET.date_to %}
+                        {% url 'staff:attendance_me' as me_url %}
+                        {% include "components/button.html" with label="Xóa bộ lọc" href=me_url variant="secondary" only %}
+                    {% endif %}
+                </div>
+            </form>
+        </section>
+
+        <section class="customer-results" aria-label="Bảng lịch sử chấm công cá nhân">
+            <p class="customer-results__summary">
+                Kỳ hiển thị: {{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }} ({{ records|length }} bản ghi)
+            </p>
+
+            <div class="table-responsive" tabindex="0">
+                <table class="data-table data-table--striped">
+                    <thead>
+                        <tr>
+                            <th scope="col">Ngày</th>
+                            <th scope="col">Giờ vào</th>
+                            <th scope="col">Giờ ra</th>
+                            <th scope="col">Trạng thái</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for rec in records %}
+                            <tr>
+                                <td>{{ rec.work_date|date:"d/m/Y" }}</td>
+                                <td>{% if rec.check_in %}{{ rec.check_in|time:"H:i:s" }}{% else %}—{% endif %}</td>
+                                <td>{% if rec.check_out %}{{ rec.check_out|time:"H:i:s" }}{% else %}—{% endif %}</td>
+                                <td>
+                                    {% if rec.check_in and rec.check_out %}
+                                        <span class="badge badge--success">Đủ ca</span>
+                                    {% elif rec.check_in %}
+                                        <span class="badge badge--muted">Chưa ra ca</span>
+                                    {% else %}
+                                        <span class="badge badge--muted">Chưa đủ dữ liệu</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% empty %}
+                            <tr>
+                                <td colspan="4" class="data-table__empty">
+                                    Không có dữ liệu chấm công trong khoảng thời gian {{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}.
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    {% endif %}
+{% endblock %}

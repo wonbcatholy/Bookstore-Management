@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Nhân viên | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Nhân viên{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Tra cứu và quản lý hồ sơ nhân viên cửa hàng.</p>
+{% endblock %}
+
+{% block page_actions %}
+    {% url 'staff:employee_create' as create_url %}
+    {% include "components/button.html" with label="Thêm nhân viên" href=create_url variant="primary" only %}
+{% endblock %}
+
+{% block content %}
+    <section class="card customer-search" aria-label="Tìm kiếm và lọc nhân viên">
+        <form method="get" class="customer-search__form" role="search">
+            <div class="form-group customer-search__keyword">
+                <label class="form-label" for="id_q">Tìm kiếm</label>
+                <div class="form-control-wrap">
+                    <input
+                        type="text"
+                        id="id_q"
+                        name="q"
+                        value="{{ q }}"
+                        placeholder="Mã nhân viên, họ tên hoặc số điện thoại..."
+                    >
+                </div>
+            </div>
+            <div class="form-group customer-search__status">
+                <label class="form-label" for="id_status">Trạng thái</label>
+                <div class="form-control-wrap">
+                    <select id="id_status" name="status">
+                        <option value="">Tất cả trạng thái</option>
+                        {% for value, label in status_choices %}
+                            <option value="{{ value }}"{% if status == value %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div class="customer-search__actions">
+                {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                {% if is_filtered %}
+                    {% url 'staff:employee_list' as list_url %}
+                    {% include "components/button.html" with label="Xóa bộ lọc" href=list_url variant="secondary" only %}
+                {% endif %}
+            </div>
+        </form>
+    </section>
+
+    <section class="customer-results" aria-label="Danh sách nhân viên">
+        <p class="customer-results__summary">
+            {% if is_filtered %}
+                Tìm thấy {{ emps|length }} nhân viên phù hợp
+            {% else %}
+                Tổng số {{ emps|length }} nhân viên
+            {% endif %}
+        </p>
+
+        <div class="table-responsive" tabindex="0">
+            <table class="data-table data-table--striped">
+                <thead>
+                    <tr>
+                        <th scope="col">Mã NV</th>
+                        <th scope="col">Họ tên</th>
+                        <th scope="col">Số điện thoại</th>
+                        <th scope="col">Ngày vào làm</th>
+                        <th scope="col">Trạng thái</th>
+                        <th scope="col">Tài khoản</th>
+                        <th scope="col">Thao tác</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for e in emps %}
+                        <tr>
+                            <td><a href="{% url 'staff:employee_detail' e.pk %}">{{ e.code }}</a></td>
+                            <td><a href="{% url 'staff:employee_detail' e.pk %}">{{ e.full_name }}</a></td>
+                            <td>{{ e.phone }}</td>
+                            <td>{{ e.hire_date|date:"d/m/Y" }}</td>
+                            <td>
+                                {% if e.status == "working" %}
+                                    <span class="badge badge--success">{{ e.get_status_display }}</span>
+                                {% else %}
+                                    <span class="badge badge--danger">{{ e.get_status_display }}</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if e.user %}
+                                    {{ e.user.username }}
+                                    {% if not e.user.is_active %}
+                                        <span class="badge badge--muted">Đã khóa</span>
+                                    {% endif %}
+                                {% else %}
+                                    —
+                                {% endif %}
+                            </td>
+                            <td>
+                                <div class="table-action-group">
+                                    {% url 'staff:employee_detail' e.pk as detail_url %}
+                                    {% url 'staff:employee_edit' e.pk as edit_url %}
+                                    {% include "components/button.html" with label="Chi tiết" href=detail_url variant="link" size="sm" only %}
+                                    {% include "components/button.html" with label="Sửa" href=edit_url variant="link" size="sm" only %}
+                                </div>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="7" class="data-table__empty">
+                                {% if is_filtered %}
+                                    Không tìm thấy nhân viên phù hợp. Vui lòng thay đổi điều kiện tìm kiếm.
+                                {% else %}
+                                    Chưa có hồ sơ nhân viên nào.
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endblock %}

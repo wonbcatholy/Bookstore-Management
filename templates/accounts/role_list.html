@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Vai trò và phân quyền | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Vai trò và phân quyền{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Danh sách các vai trò người dùng trong hệ thống và số lượng tài khoản được gán.</p>
+{% endblock %}
+
+{% block content %}
+    <section class="customer-results" aria-label="Danh sách vai trò">
+        <div class="table-responsive" tabindex="0">
+            <table class="data-table data-table--striped">
+                <thead>
+                    <tr>
+                        <th scope="col">Vai trò</th>
+                        <th scope="col">Mô tả</th>
+                        <th scope="col" class="data-table__number">Số tài khoản</th>
+                        <th scope="col">Thao tác</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in role_rows %}
+                        <tr>
+                            <td><span class="badge badge--role">{{ row.label }}</span></td>
+                            <td class="staff-table__wrap">{{ row.description|default:"—" }}</td>
+                            <td class="data-table__number">{{ row.user_count }}</td>
+                            <td>
+                                {% url 'accounts:role_permissions' row.name as perm_url %}
+                                {% include "components/button.html" with label="Xem phân quyền" href=perm_url variant="secondary" size="sm" only %}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="4" class="data-table__empty">Chưa có vai trò nào trong hệ thống.</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endblock %}

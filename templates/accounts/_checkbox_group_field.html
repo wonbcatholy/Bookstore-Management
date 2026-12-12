@@ -1,0 +1,28 @@
+<fieldset
+    class="form-group checkbox-group{% if field.errors %} form-group--error{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
+    {% if field.errors and field.auto_id %}aria-describedby="{{ field.auto_id }}_error"{% endif %}
+>
+    {% if field.label %}
+        <legend class="form-label">
+            {{ field.label }}{% if field.field.required %}<span class="form-required" aria-hidden="true"> *</span>{% endif %}
+        </legend>
+    {% endif %}
+    <div class="checkbox-group__list"{% if field.auto_id %} id="{{ field.auto_id }}"{% endif %}>
+        {% for option in field %}
+            <label class="form-check" for="{{ option.id_for_label }}">
+                {{ option.tag }}
+                <span class="form-check__label">{{ option.choice_label }}</span>
+            </label>
+        {% endfor %}
+    </div>
+    {% if field.help_text %}
+        <p class="form-help"{% if field.auto_id %} id="{{ field.auto_id }}_helptext"{% endif %}>{{ field.help_text }}</p>
+    {% endif %}
+    {% if field.errors %}
+        <ul class="form-errors"{% if field.auto_id %} id="{{ field.auto_id }}_error"{% endif %} role="alert">
+            {% for error in field.errors %}
+                <li>{{ error }}</li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+</fieldset>

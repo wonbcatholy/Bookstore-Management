@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Tài khoản | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Tài khoản{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Quản lý tài khoản đăng nhập, vai trò và trạng thái hoạt động của người dùng.</p>
+{% endblock %}
+
+{% block page_actions %}
+    {% url 'accounts:user_create' as create_url %}
+    {% include "components/button.html" with label="Tạo tài khoản" href=create_url variant="primary" only %}
+{% endblock %}
+
+{% block content %}
+    <section class="card customer-search" aria-label="Tìm kiếm tài khoản">
+        <form method="get" class="customer-search__form" role="search">
+            <div class="form-group customer-search__keyword">
+                <label class="form-label" for="id_q">Tìm kiếm</label>
+                <div class="form-control-wrap">
+                    <input
+                        type="text"
+                        id="id_q"
+                        name="q"
+                        value="{{ q }}"
+                        placeholder="Nhập tên đăng nhập hoặc email..."
+                    >
+                </div>
+            </div>
+            <div class="customer-search__actions">
+                {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                {% if q %}
+                    {% url 'accounts:user_list' as list_url %}
+                    {% include "components/button.html" with label="Xóa bộ lọc" href=list_url variant="secondary" only %}
+                {% endif %}
+            </div>
+        </form>
+    </section>
+
+    <section class="customer-results" aria-label="Danh sách tài khoản">
+        <p class="customer-results__summary">
+            {% if q %}
+                Tìm thấy {{ user_rows|length }} tài khoản phù hợp
+            {% else %}
+                Tổng số {{ user_rows|length }} tài khoản
+            {% endif %}
+        </p>
+
+        <div class="table-responsive" tabindex="0">
+            <table class="data-table data-table--striped data-table--compact user-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Tên đăng nhập</th>
+                        <th scope="col">Email</th>
+                        <th scope="col">Nhân viên liên kết</th>
+                        <th scope="col">Vai trò</th>
+                        <th scope="col">Trạng thái</th>
+                        <th scope="col">Thao tác</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in user_rows %}
+                        <tr>
+                            <td class="user-table__username"><strong>{{ row.user.username }}</strong></td>
+                            <td class="user-table__email">{{ row.user.email|default:"—" }}</td>
+                            <td class="user-table__employee">
+                                {% if row.employee %}
+                                    <a href="{% url 'staff:employee_detail' row.employee.pk %}">{{ row.employee.code }} – {{ row.employee.full_name }}</a>
+                                {% else %}
+                                    —
+                                {% endif %}
+                            </td>
+                            <td>
+                                <div class="role-badge-list">
+                                    {% for role_label in row.role_labels %}
+                                        <span class="badge badge--role">{{ role_label }}</span>
+                                    {% empty %}
+                                        <span class="badge badge--muted">Chưa gán vai trò</span>
+                                    {% endfor %}
+                                </div>
+                            </td>
+                            <td>
+                                {% if row.user.is_active %}
+                                    <span class="badge badge--success">Đang hoạt động</span>
+                                {% else %}
+                                    <span class="badge badge--danger">Đã khóa</span>
+                                {% endif %}
+                            </td>
+                            <td class="user-table__actions">
+                                <div class="table-action-group">
+                                    {% url 'accounts:user_edit' row.user.pk as edit_url %}
+                                    {% include "components/button.html" with label="Sửa" href=edit_url variant="secondary" size="sm" only %}
+
+                                    {% if row.user.is_active %}
+                                        {% if row.user.pk != request.user.pk %}
+                                            <details class="inline-disclosure">
+                                                <summary class="btn btn--danger btn--sm inline-disclosure__summary">Khóa</summary>
+                                                <form method="post" action="{% url 'accounts:user_lock' row.user.pk %}" class="inline-disclosure__panel">
+                                                    {% csrf_token %}
+                                                    <div class="form-group">
+                                                        <label class="form-label" for="lock-reason-{{ row.user.pk }}">
+                                                            Lý do khóa<span class="form-required" aria-hidden="true"> *</span>
+                                                        </label>
+                                                        <div class="form-control-wrap">
+                                                            <input
+                                                                type="text"
+                                                                id="lock-reason-{{ row.user.pk }}"
+                                                                name="reason"
+                                                                required
+                                                                maxlength="255"
+                                                                placeholder="Nhập lý do khóa"
+                                                            >
+                                                        </div>
+                                                    </div>
+                                                    {% include "components/button.html" with label="Xác nhận khóa" type="submit" variant="danger" size="sm" only %}
+                                                </form>
+                                            </details>
+                                        {% endif %}
+                                    {% else %}
+                                        <form method="post" action="{% url 'accounts:user_unlock' row.user.pk %}" class="inline-action-form">
+                                            {% csrf_token %}
+                                            {% include "components/button.html" with label="Mở khóa" type="submit" variant="secondary" size="sm" only %}
+                                        </form>
+                                    {% endif %}
+                                </div>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="6" class="data-table__empty">
+                                {% if q %}
+                                    Không tìm thấy tài khoản phù hợp với từ khóa "{{ q }}".
+                                {% else %}
+                                    Chưa có tài khoản nào.
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endblock %}
