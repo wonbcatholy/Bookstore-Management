@@ -69,6 +69,7 @@ def ghi_nhan_thanh_toan(ma_hoa_don, ...):
 
 ## 3. Việc còn lại khi có bảng mới (S8)
 
-- `LichSuDiem`: thêm FK `ma_hoa_don` → `hoa_don` và `ma_yeu_cau` → `yeu_cau_huy_hoan_tra` (NULL, PROTECT) theo ERD; hiện nguồn đã lưu ở `nguon_phat_sinh` + `ma_nguon_phat_sinh`.
-- Trang chi tiết khách hàng: mục “Lịch sử mua hàng” (Admin) đang để trống, nối với danh sách hóa đơn CN14.
+- `LichSuDiem`: ~~FK `ma_hoa_don`~~ đã thêm ở S8-T04; còn FK `ma_yeu_cau` → `yeu_cau_huy_hoan_tra` (NULL, PROTECT) khi có bảng CN17.
+- ~~Trang chi tiết khách hàng: mục “Lịch sử mua hàng”~~ đã nối với hóa đơn CN14 ở S8-T02.
+- Hóa đơn và thanh toán: xem `docs/S8_Huong_dan_hoa_don_thanh_toan.md`.
 - `HoaDon.ma_khach_hang`, `GioHang.ma_khach_hang` dùng `on_delete=PROTECT` để chặn xóa khách đã có giao dịch (CN12 BF-06 đã dựa vào `ProtectedError`).

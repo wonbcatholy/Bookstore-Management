@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% load static sales_tags %}
+
+{% block title %}Hóa đơn {{ hoa_don.ma_hoa_don }} | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Hóa đơn {{ hoa_don.ma_hoa_don }}{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Lập lúc {{ hoa_don.ngay_lap|date:"d/m/Y H:i" }} bởi {{ nguoi_lap }}</p>
+{% endblock %}
+
+{% block page_actions %}
+    {% url 'sales:invoice_list' as list_url %}
+    {% url 'sales:invoice_print' hoa_don.ma_hoa_don as print_url %}
+    {% url 'sales:invoice_export' hoa_don.ma_hoa_don as export_url %}
+    {% include "components/button.html" with label="Danh sách" href=list_url variant="secondary" only %}
+    {% include "components/button.html" with label="In hóa đơn" href=print_url variant="secondary" only %}
+    {% include "components/button.html" with label="Xuất CSV" href=export_url variant="secondary" only %}
+    {% if can_pay %}
+        {% url 'sales:invoice_payment' hoa_don.ma_hoa_don as pay_url %}
+        {% include "components/button.html" with label="Chuyển thanh toán" href=pay_url variant="primary" only %}
+    {% endif %}
+{% endblock %}
+
+{% block content %}
+    <section class="card" aria-labelledby="invoice-info-title">
+        <h2 id="invoice-info-title" class="section-title">Thông tin chung</h2>
+        <dl class="customer-detail">
+            <div class="customer-detail__row"><dt>Mã hóa đơn</dt><dd>{{ hoa_don.ma_hoa_don }}</dd></div>
+            <div class="customer-detail__row"><dt>Thời gian lập</dt><dd>{{ hoa_don.ngay_lap|date:"d/m/Y H:i" }}</dd></div>
+            <div class="customer-detail__row"><dt>Nhân viên lập</dt><dd>{{ nguoi_lap }}</dd></div>
+            <div class="customer-detail__row">
+                <dt>Khách hàng</dt>
+                <dd>{% if hoa_don.khach_hang %}{{ hoa_don.khach_hang.ho_ten }} ({{ hoa_don.khach_hang.ma_khach_hang }} · {{ hoa_don.khach_hang.so_dien_thoai }}){% else %}Khách lẻ{% endif %}</dd>
+            </div>
+            <div class="customer-detail__row"><dt>Chứng từ</dt><dd>{{ hoa_don.get_trang_thai_chung_tu_display }}</dd></div>
+            <div class="customer-detail__row"><dt>Thanh toán</dt><dd>{% include "sales/_payment_badge.html" with hoa_don=hoa_don only %}</dd></div>
+        </dl>
+    </section>
+
+    <section class="card" aria-labelledby="invoice-lines-title">
+        <h2 id="invoice-lines-title" class="section-title">Sách đã bán</h2>
+        <p class="confirm-card__text">Tên sách và đơn giá là dữ liệu đã chốt khi lập hóa đơn, không thay đổi theo danh mục hiện hành.</p>
+        <div class="table-responsive list-table-wrap" tabindex="0">
+            <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th scope="col" role="columnheader">Sách</th>
+                        <th scope="col" role="columnheader" class="list-table__num">Số lượng</th>
+                        <th scope="col" role="columnheader" class="list-table__num">Đơn giá</th>
+                        <th scope="col" role="columnheader" class="list-table__num">Thành tiền</th>
+                    </tr>
+                </thead>
+                <tbody role="rowgroup">
+                    {% for line in lines %}
+                        <tr role="row">
+                            <td role="cell" class="list-table__primary">
+                                <span class="list-table__title">{{ line.ten_sach_da_ghi_nhan }}</span>
+                                <span class="list-table__meta"><span class="list-table__code">{{ line.sach_id }}</span></span>
+                            </td>
+                            <td role="cell" class="list-table__num" data-label="Số lượng">{{ line.so_luong }}</td>
+                            <td role="cell" class="list-table__num list-table__nowrap" data-label="Đơn giá">{{ line.don_gia_da_ghi_nhan|vnd }}</td>
+                            <td role="cell" class="list-table__num list-table__nowrap" data-label="Thành tiền">{{ line.thanh_tien|vnd }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <dl class="customer-detail invoice-totals">
+            <div class="customer-detail__row"><dt>Tổng tiền hàng</dt><dd>{{ hoa_don.tong_tien_hang|vnd }}</dd></div>
+            <div class="customer-detail__row"><dt>Giảm giá</dt><dd>{{ hoa_don.tong_giam_gia|vnd }}</dd></div>
+            <div class="customer-detail__row"><dt>Tổng thanh toán</dt><dd><strong>{{ hoa_don.tong_thanh_toan|vnd }}</strong></dd></div>
+        </dl>
+    </section>
+
+    <section class="card" aria-labelledby="invoice-payment-title">
+        <h2 id="invoice-payment-title" class="section-title">Thanh toán</h2>
+        {% if thanh_toan %}
+            <dl class="customer-detail">
+                <div class="customer-detail__row"><dt>Mã thanh toán</dt><dd>{{ thanh_toan.ma_thanh_toan }}</dd></div>
+                <div class="customer-detail__row"><dt>Thời điểm</dt><dd>{{ thanh_toan.thoi_diem|date:"d/m/Y H:i" }}</dd></div>
+                <div class="customer-detail__row"><dt>Phương thức</dt><dd>{{ thanh_toan.get_phuong_thuc_display }}</dd></div>
+                <div class="customer-detail__row"><dt>Khách trả</dt><dd>{{ thanh_toan.so_tien_khach_tra|vnd }}</dd></div>
+                <div class="customer-detail__row"><dt>Thực thu</dt><dd>{{ thanh_toan.so_tien_thuc_thu|vnd }}</dd></div>
+                <div class="customer-detail__row"><dt>Tiền trả lại</dt><dd>{{ thanh_toan.tien_tra_lai|vnd }}</dd></div>
+                {% if diem %}
+                    <div class="customer-detail__row"><dt>Điểm tích lũy</dt><dd>+{{ diem.so_diem_thay_doi }} điểm ({{ diem.diem_truoc }} → {{ diem.diem_sau }})</dd></div>
+                {% endif %}
+            </dl>
+        {% else %}
+            <p class="confirm-card__text">Hóa đơn chưa được thanh toán. Tồn kho chỉ giảm khi thanh toán thành công.</p>
+        {% endif %}
+    </section>
+{% endblock %}

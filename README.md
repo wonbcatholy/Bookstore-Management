@@ -158,6 +158,7 @@ python manage.py seed_demo_users  # tài khoản demo (admin_demo, sales_demo, i
 python manage.py seed_suppliers   # dữ liệu mẫu: 5 nhà cung cấp
 python manage.py seed_imports     # dữ liệu mẫu: 20 phiếu nhập (cộng tồn kho cho các phiếu đã xác nhận)
 python manage.py seed_customers   # dữ liệu mẫu: 5 khách hàng
+python manage.py seed_invoices    # dữ liệu mẫu: 5 hóa đơn của sales_demo (3 đã thanh toán)
 python manage.py runserver
 ```
 
@@ -172,6 +173,7 @@ python manage.py seed_demo_users  # đảm bảo tài khoản demo đã tồn t�
 python manage.py seed_suppliers   # bổ sung nhà cung cấp mẫu còn thiếu
 python manage.py seed_imports     # tạo 20 phiếu nhập mẫu nếu chưa có (yêu cầu 3 lệnh seed trên)
 python manage.py seed_customers   # bổ sung khách hàng mẫu còn thiếu
+python manage.py seed_invoices    # tạo hóa đơn mẫu nếu chưa có (yêu cầu các lệnh seed trên)
 ```
 
 `db.sqlite3` không được commit nên dữ liệu không tự đồng bộ qua Git. Các lệnh seed đều chạy lại nhiều lần an toàn: `seed_data` chỉ thêm bản ghi còn thiếu và không sửa/xóa dữ liệu đã nhập; `seed_imports` yêu cầu đã có sách, tài khoản demo và nhà cung cấp đang hợp tác, cộng tồn kho đúng một lần cho các phiếu đã xác nhận, và sẽ bỏ qua nếu dữ liệu phiếu nhập mẫu đã tồn tại.

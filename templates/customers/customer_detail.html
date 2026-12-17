@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static %}
+{% load static sales_tags %}
 
 {% block title %}{{ customer.ma_khach_hang }} - {{ customer.ho_ten }} | Quản lý Nhà sách{% endblock %}
 
@@ -88,7 +88,35 @@
     {% if is_admin %}
         <section class="card" aria-labelledby="customer-history-title">
             <h2 id="customer-history-title" class="section-title">Lịch sử mua hàng</h2>
-            <p class="confirm-card__text">Không có lịch sử mua hàng để hiển thị. Hóa đơn của khách hàng sẽ được liệt kê tại đây khi phân hệ hóa đơn (CN-14) hoàn thành.</p>
+            {% if recent_invoices %}
+                <div class="table-responsive list-table-wrap" tabindex="0">
+                    <table class="data-table data-table--compact list-table list-table--cards" role="table">
+                        <thead role="rowgroup">
+                            <tr role="row">
+                                <th scope="col" role="columnheader">Hóa đơn</th>
+                                <th scope="col" role="columnheader">Thời gian lập</th>
+                                <th scope="col" role="columnheader" class="list-table__num">Tổng tiền</th>
+                                <th scope="col" role="columnheader">Trạng thái</th>
+                            </tr>
+                        </thead>
+                        <tbody role="rowgroup">
+                            {% for hoa_don in recent_invoices %}
+                                <tr role="row">
+                                    <td role="cell" class="list-table__primary"><a class="list-table__title invoice-code" href="{% url 'sales:invoice_detail' hoa_don.ma_hoa_don %}">{{ hoa_don.ma_hoa_don }}</a></td>
+                                    <td role="cell" class="list-table__nowrap" data-label="Thời gian">{{ hoa_don.ngay_lap|date:"d/m/Y H:i" }}</td>
+                                    <td role="cell" class="list-table__num list-table__nowrap" data-label="Tổng tiền">{{ hoa_don.tong_thanh_toan|vnd }}</td>
+                                    <td role="cell" class="list-table__status">{% include "sales/_payment_badge.html" with hoa_don=hoa_don only %}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <div class="card-actions">
+                    <a class="btn btn--link btn--md" href="{% url 'sales:invoice_list' %}?q={{ customer.ma_khach_hang|urlencode }}">Xem tất cả hóa đơn của khách hàng</a>
+                </div>
+            {% else %}
+                <p class="confirm-card__text">Khách hàng chưa có hóa đơn nào.</p>
+            {% endif %}
         </section>
 
         <section class="card" aria-labelledby="customer-admin-title">

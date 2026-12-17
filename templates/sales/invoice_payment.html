@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% load static sales_tags %}
+
+{% block title %}Thanh toán {{ hoa_don.ma_hoa_don }} | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Ghi nhận thanh toán{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Mỗi hóa đơn chỉ thanh toán một lần, bằng tiền mặt hoặc chuyển khoản (CN-16).</p>
+{% endblock %}
+
+{% block content %}
+    <section class="card" aria-labelledby="payment-invoice-title">
+        <h2 id="payment-invoice-title" class="section-title">Hóa đơn {{ hoa_don.ma_hoa_don }}</h2>
+        <dl class="customer-detail">
+            <div class="customer-detail__row"><dt>Khách hàng</dt><dd>{% if hoa_don.khach_hang %}{{ hoa_don.khach_hang.ho_ten }} ({{ hoa_don.khach_hang.ma_khach_hang }}){% else %}Khách lẻ{% endif %}</dd></div>
+            <div class="customer-detail__row"><dt>Trạng thái</dt><dd>{% include "sales/_payment_badge.html" with hoa_don=hoa_don only %}</dd></div>
+            <div class="customer-detail__row"><dt>Số tiền phải thanh toán</dt><dd><strong id="amount-due" data-amount="{{ hoa_don.tong_thanh_toan }}">{{ hoa_don.tong_thanh_toan|vnd }}</strong></dd></div>
+        </dl>
+    </section>
+
+    <section class="card" aria-labelledby="payment-form-title">
+        <h2 id="payment-form-title" class="section-title">Thông tin thanh toán</h2>
+        <form method="post" class="ui-form" id="payment-form" novalidate>
+            {% csrf_token %}
+            {% include "components/error_summary.html" with form=form only %}
+            {% include "components/form_field.html" with field=form.phuong_thuc only %}
+            {% include "components/form_field.html" with field=form.so_tien_khach_tra only %}
+            <p class="form-help" id="payment-hint" aria-live="polite">
+                {% if con_thieu %}Còn thiếu: {{ con_thieu|vnd }}.{% endif %}
+            </p>
+            <div id="transfer-confirm">
+                {% include "components/form_field.html" with field=form.da_xac_nhan_nhan_tien only %}
+            </div>
+            <div class="card-actions">
+                {% url 'sales:invoice_detail' hoa_don.ma_hoa_don as back_url %}
+                {% include "components/button.html" with label="Quay lại" href=back_url variant="secondary" only %}
+                {% include "components/button.html" with label="Xác nhận thanh toán" type="submit" variant="primary" id="payment-submit" only %}
+            </div>
+        </form>
+    </section>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+    var form = document.getElementById("payment-form");
+    var due = parseInt(document.getElementById("amount-due").dataset.amount, 10);
+    var amount = document.getElementById("{{ form.so_tien_khach_tra.id_for_label }}");
+    var hint = document.getElementById("payment-hint");
+    var transfer = document.getElementById("transfer-confirm");
+    var fmt = function (n) { return n.toLocaleString("vi-VN") + " ₫"; };
+    var method = function () {
+        var checked = form.querySelector("input[name='phuong_thuc']:checked");
+        return checked ? checked.value : "";
+    };
+    function update() {
+        transfer.hidden = method() !== "{{ chuyen_khoan }}";
+        var raw = amount.value.trim();
+        if (!/^\d+$/.test(raw)) { hint.textContent = raw ? "Chỉ nhập chữ số 0–9." : ""; return; }
+        var paid = parseInt(raw, 10);
+        if (paid < due) { hint.textContent = "Còn thiếu: " + fmt(due - paid) + "."; }
+        else if (method() === "{{ tien_mat }}") { hint.textContent = "Tiền trả lại: " + fmt(paid - due) + "."; }
+        else if (paid > due) { hint.textContent = "Số tiền chuyển khoản vượt giá trị cần thanh toán."; }
+        else { hint.textContent = ""; }
+    }
+    form.addEventListener("input", update);
+    form.addEventListener("change", update);
+    form.addEventListener("submit", function () {
+        // CN16: ngăn xác nhận lặp khi đang xử lý.
+        var button = document.getElementById("payment-submit");
+        button.disabled = true;
+        button.textContent = "Đang xử lý…";
+    });
+    update();
+})();
+</script>
+{% endblock %}
