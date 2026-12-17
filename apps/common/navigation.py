@@ -63,6 +63,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Hóa đơn",
                 srs="CN-14",
                 roles=frozenset({ADMIN, SALES}),
+                url_name="sales:invoice_list",
             ),
             MenuItem(
                 slug="returns",

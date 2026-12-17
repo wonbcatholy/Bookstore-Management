@@ -100,10 +100,13 @@ def customer_list(request):
 @customer_role_required
 def customer_detail(request, ma_khach_hang):
     customer = get_object_or_404(KhachHang, pk=ma_khach_hang)
+    is_admin = _is_admin(request)
     context = {
         "customer": customer,
-        "is_admin": _is_admin(request),
+        "is_admin": is_admin,
         "recent_points": customer.lich_su_diem.all()[:5],
+        # CN12: lịch sử mua hàng (hóa đơn CN14) chỉ hiển thị cho Admin.
+        "recent_invoices": customer.hoa_don.select_related("nguoi_lap")[:10] if is_admin else [],
     }
     return render(request, "customers/customer_detail.html", context)
 

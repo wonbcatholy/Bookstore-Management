@@ -227,3 +227,12 @@
         width: 100%;
     }
 }
+
+/* Hóa đơn (CN-14) */
+.invoice-code {
+    white-space: nowrap;
+}
+
+.invoice-totals {
+    margin-top: var(--space-4, 1rem);
+}

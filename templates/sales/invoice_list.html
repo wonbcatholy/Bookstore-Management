@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% load static sales_tags %}
+
+{% block title %}Hóa đơn | Quản lý Nhà sách{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/modules.css' %}">{% endblock %}
+
+{% block page_title %}Hóa đơn{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">{% if is_admin %}Tra cứu toàn bộ hóa đơn bán hàng (CN-14).{% else %}Tra cứu hóa đơn do bạn lập (CN-14).{% endif %}</p>
+{% endblock %}
+
+{% block page_actions %}
+    {% if is_admin %}
+        {% include "components/button.html" with label="Xuất danh sách (CSV)" href="?"|add:export_query variant="secondary" only %}
+    {% endif %}
+{% endblock %}
+
+{% block content %}
+    <section class="card list-filter-card" aria-labelledby="invoice-search-title">
+        <h2 id="invoice-search-title" class="sr-only">Tra cứu hóa đơn</h2>
+        <form method="get" class="ui-form" role="search" novalidate>
+            {% include "components/error_summary.html" with form=search_form only %}
+            <div class="list-filter-bar">
+                {% include "components/form_field.html" with field=search_form.q extra_class="list-filter-bar__keyword" only %}
+                {% include "components/form_field.html" with field=search_form.trang_thai extra_class="list-filter-bar__status" only %}
+                {% include "components/form_field.html" with field=search_form.tu_ngay extra_class="list-filter-bar__status" only %}
+                {% include "components/form_field.html" with field=search_form.den_ngay extra_class="list-filter-bar__status" only %}
+                <div class="list-filter-bar__actions">
+                    {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
+                    {% if is_filtered %}
+                        {% url 'sales:invoice_list' as list_url %}
+                        {% include "components/button.html" with label="Xóa bộ lọc" href=list_url variant="secondary" only %}
+                    {% endif %}
+                </div>
+            </div>
+        </form>
+    </section>
+
+    <section class="card list-results-card" aria-label="Danh sách hóa đơn">
+        {% if page_obj.paginator.count > 0 %}
+            <p class="list-results-card__summary">
+                {% if is_filtered %}
+                    Tìm thấy <strong>{{ page_obj.paginator.count }}</strong> hóa đơn phù hợp (hiển thị {{ page_obj.start_index }}–{{ page_obj.end_index }}).
+                {% else %}
+                    Hiển thị <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> trong tổng số <strong>{{ page_obj.paginator.count }}</strong> hóa đơn.
+                {% endif %}
+            </p>
+        {% endif %}
+
+        <div class="table-responsive list-table-wrap" tabindex="0">
+            <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th scope="col" role="columnheader">Hóa đơn</th>
+                        <th scope="col" role="columnheader">Nhân viên lập</th>
+                        <th scope="col" role="columnheader">Khách hàng</th>
+                        <th scope="col" role="columnheader" class="list-table__num">Tổng tiền</th>
+                        <th scope="col" role="columnheader">Trạng thái</th>
+                    </tr>
+                </thead>
+                <tbody role="rowgroup">
+                    {% for hoa_don in invoices %}
+                        <tr role="row">
+                            <td role="cell" class="list-table__primary">
+                                <a class="list-table__title invoice-code" href="{% url 'sales:invoice_detail' hoa_don.ma_hoa_don %}">{{ hoa_don.ma_hoa_don }}</a>
+                                <span class="list-table__meta">{{ hoa_don.ngay_lap|date:"d/m/Y H:i" }}</span>
+                            </td>
+                            <td role="cell" class="list-table__wrap" data-label="Nhân viên">{{ hoa_don.nguoi_lap.get_full_name|default:hoa_don.nguoi_lap.username }}</td>
+                            <td role="cell" class="list-table__wrap" data-label="Khách hàng">
+                                {% if hoa_don.khach_hang %}{{ hoa_don.khach_hang.ho_ten }} <span class="list-table__code">{{ hoa_don.khach_hang.ma_khach_hang }}</span>{% else %}Khách lẻ{% endif %}
+                            </td>
+                            <td role="cell" class="list-table__num list-table__nowrap" data-label="Tổng tiền">{{ hoa_don.tong_thanh_toan|vnd }}</td>
+                            <td role="cell" class="list-table__status">{% include "sales/_payment_badge.html" with hoa_don=hoa_don only %}</td>
+                        </tr>
+                    {% empty %}
+                        <tr role="row" class="list-table__empty-row">
+                            <td role="cell" colspan="5" class="data-table__empty">
+                                {% if is_filtered %}Không có hóa đơn phù hợp. Vui lòng thay đổi điều kiện tra cứu.{% else %}Chưa có hóa đơn nào.{% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        {% include "components/pagination.html" with page_obj=page_obj query_string=query_string label="Phân trang danh sách hóa đơn" only %}
+    </section>
+{% endblock %}

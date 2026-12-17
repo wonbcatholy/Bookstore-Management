@@ -1,0 +1,63 @@
+{% load sales_tags %}<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hóa đơn {{ hoa_don.ma_hoa_don }}</title>
+    <style>
+        body { font-family: "Segoe UI", Arial, sans-serif; color: #111; margin: 0; padding: 24px; }
+        .sheet { max-width: 720px; margin: 0 auto; }
+        h1 { font-size: 22px; text-align: center; margin: 8px 0 4px; letter-spacing: .5px; }
+        .store { text-align: center; white-space: pre-line; font-size: 14px; color: #333; }
+        .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 24px; font-size: 14px; margin: 16px 0; }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th, td { border-bottom: 1px solid #ccc; padding: 6px 4px; text-align: left; }
+        th.num, td.num { text-align: right; white-space: nowrap; }
+        .totals { margin-top: 12px; margin-left: auto; width: 320px; font-size: 14px; }
+        .totals div { display: flex; justify-content: space-between; padding: 2px 0; }
+        .totals .grand { font-weight: 700; font-size: 16px; border-top: 1px solid #111; margin-top: 4px; padding-top: 6px; }
+        .stamp { display: inline-block; border: 2px solid currentColor; padding: 2px 10px; font-weight: 700; text-transform: uppercase; }
+        .paid { color: #146c2e; } .unpaid { color: #9a5b00; }
+        .actions { text-align: center; margin: 16px 0; }
+        .actions button, .actions a { font: inherit; padding: 8px 16px; margin: 0 4px; }
+        @media print { .actions { display: none; } body { padding: 0; } }
+    </style>
+</head>
+<body>
+<div class="sheet">
+    <div class="actions">
+        <button type="button" onclick="window.print()">In hóa đơn</button>
+        <a href="{% url 'sales:invoice_detail' hoa_don.ma_hoa_don %}">Quay lại</a>
+    </div>
+    {% if store_info %}<div class="store">{{ store_info }}</div>{% endif %}
+    <h1>HÓA ĐƠN BÁN HÀNG</h1>
+    <div class="meta">
+        <div>Mã hóa đơn: <strong>{{ hoa_don.ma_hoa_don }}</strong></div>
+        <div>Thời gian: {{ hoa_don.ngay_lap|date:"d/m/Y H:i" }}</div>
+        <div>Nhân viên: {{ nguoi_lap }}</div>
+        <div>Khách hàng: {% if hoa_don.khach_hang %}{{ hoa_don.khach_hang.ho_ten }} ({{ hoa_don.khach_hang.so_dien_thoai }}){% else %}Khách lẻ{% endif %}</div>
+        <div>Trạng thái:
+            {% if hoa_don.trang_thai_thanh_toan == "PAID" %}<span class="stamp paid">Đã thanh toán</span>{% else %}<span class="stamp unpaid">Chưa thanh toán</span>{% endif %}
+        </div>
+        {% if thanh_toan %}<div>Phương thức: {{ thanh_toan.get_phuong_thuc_display }}</div>{% endif %}
+    </div>
+    <table>
+        <thead><tr><th>#</th><th>Tên sách</th><th class="num">SL</th><th class="num">Đơn giá</th><th class="num">Thành tiền</th></tr></thead>
+        <tbody>
+        {% for line in lines %}
+            <tr><td>{{ forloop.counter }}</td><td>{{ line.ten_sach_da_ghi_nhan }}</td><td class="num">{{ line.so_luong }}</td><td class="num">{{ line.don_gia_da_ghi_nhan|vnd }}</td><td class="num">{{ line.thanh_tien|vnd }}</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    <div class="totals">
+        <div><span>Tổng tiền hàng</span><span>{{ hoa_don.tong_tien_hang|vnd }}</span></div>
+        <div><span>Giảm giá</span><span>{{ hoa_don.tong_giam_gia|vnd }}</span></div>
+        <div class="grand"><span>Tổng thanh toán</span><span>{{ hoa_don.tong_thanh_toan|vnd }}</span></div>
+        {% if thanh_toan %}
+            <div><span>Khách trả</span><span>{{ thanh_toan.so_tien_khach_tra|vnd }}</span></div>
+            <div><span>Tiền trả lại</span><span>{{ thanh_toan.tien_tra_lai|vnd }}</span></div>
+        {% endif %}
+    </div>
+</div>
+</body>
+</html>
