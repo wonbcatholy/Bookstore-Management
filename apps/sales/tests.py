@@ -1,12 +1,17 @@
 """Tests hóa đơn (CN14, S8-T02) và thanh toán tích hợp tồn kho/điểm (CN16, S8-T04)."""
 
+import csv
+import io
+from datetime import datetime
 from unittest import mock
 
+from django.contrib import admin
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.db import DatabaseError, IntegrityError, transaction
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.accounts.roles import ADMIN, INVENTORY, SALES
 from apps.books.models import NhaXuatBan, Sach, TrangThaiKinhDoanh
@@ -402,3 +407,266 @@ class SeedInvoicesTests(TestCase):
         self.assertEqual(HoaDon.objects.count(), 5)
         self.assertEqual(ThanhToan.objects.count(), 3)
         self.assertEqual(TonKho.objects.get(sach_id="S00").so_luong_ton, 18)
+
+
+class CsvFormulaInjectionTests(SalesTestBase):
+    def _parse_csv(self, response):
+        body = response.content.decode("utf-8-sig")
+        return list(csv.reader(io.StringIO(body, newline="")))
+
+    def test_csv_exports_neutralise_formula_prefixes_and_keep_numbers_unchanged(self):
+        nxb = NhaXuatBan.objects.get(pk="NXB01")
+        for idx, (code, title, staff_name, cust_code, cust_name) in enumerate([
+            ("=S10", "=SUM(A1:A2)", "=cmd|'/C calc'!A0", "=KH1", "Khách A"),
+            ("+S11", "+1+1", " +staff", "+KH2", "Khách B"),
+            ("-S12", "  -cmd()", "-staff", " -KH3", "Khách C"),
+            ("@S13", "@SUM(1,2)", "  @staff", "@KH4", "Khách D"),
+            ("S14", "\t=1+1", "\tstaff_tab", "\tKH5", "Khách E"),
+            ("S15", " \r=1+1", "\rstaff_cr", " \rKH6", "Khách F"),
+        ], start=1):
+            book = Sach.objects.create(
+                ma_sach=code, isbn=f"97800000010{idx:02d}", ten_sach=title,
+                nam_xuat_ban=2024, gia_ban_hien_hanh=40000, nha_xuat_ban=nxb,
+            )
+            TonKho.objects.filter(sach=book).update(so_luong_ton=10)
+            staff = User.objects.create_user(
+                username=staff_name if staff_name[0] in ("\t", "\r") else f"staff_{idx}",
+                password=PASSWORD,
+                first_name="" if staff_name[0] in ("\t", "\r") else staff_name,
+            )
+            staff.groups.add(Group.objects.get(name=SALES))
+            cust = KhachHang.objects.create(
+                ma_khach_hang=cust_code,
+                ho_ten=cust_name,
+                so_dien_thoai=f"09100000{idx:02d}",
+            )
+            hd = self.lap(
+                ma_gio_hang=f"GH_INJ_{idx}",
+                nguoi_lap=staff,
+                dong=[DongHoaDon(book.pk, 2, 40000)],
+                ma_khach_hang=cust.pk,
+            )
+            if idx == 5:
+                tab_book = Sach.objects.create(
+                    ma_sach="\tS14", isbn="9780000001991", ten_sach=title,
+                    nam_xuat_ban=2024, gia_ban_hien_hanh=40000, nha_xuat_ban=nxb,
+                )
+                hd.chi_tiet.update(sach=tab_book)
+                code = tab_book.pk
+            elif idx == 6:
+                cr_book = Sach.objects.create(
+                    ma_sach=" \rS15", isbn="9780000001992", ten_sach=title,
+                    nam_xuat_ban=2024, gia_ban_hien_hanh=40000, nha_xuat_ban=nxb,
+                )
+                hd.chi_tiet.update(sach=cr_book)
+                code = cr_book.pk
+
+            # Single invoice CSV export (tested as creator sales user).
+            self.client.force_login(staff)
+            single_res = self.client.get(reverse("sales:invoice_export", args=[hd.pk]))
+            self.assertEqual(single_res.status_code, 200)
+            single_rows = self._parse_csv(single_res)
+            by_label = {row[0]: row[1] for row in single_rows if len(row) == 2}
+            expected_staff = staff_name.strip() if staff.first_name else staff_name
+            self.assertEqual(by_label["Nhân viên lập"], f"'{expected_staff}")
+            self.assertEqual(by_label["Khách hàng"], f"'{cust_code} - {cust_name}")
+            self.assertEqual(by_label["Tổng tiền hàng"], "80000")
+            self.assertEqual(by_label["Giảm giá"], "0")
+            self.assertEqual(by_label["Tổng thanh toán"], "80000")
+            line_row = single_rows[7]
+            self.assertEqual(line_row[0], "1")
+            self.assertEqual(line_row[1], f"'{code}")
+            self.assertEqual(line_row[2], f"'{title}")
+            self.assertEqual(line_row[3:], ["2", "40000", "80000"])
+
+        # Invoice list CSV export (as Admin) plus ordinary row unchanged.
+        hd_normal = self.lap("GH_OK", ma_khach_hang=self.khach.pk)
+        self.client.force_login(self.admin)
+        list_res = self.client.get(reverse("sales:invoice_list") + "?export=csv")
+        self.assertEqual(list_res.status_code, 200)
+        list_rows = self._parse_csv(list_res)
+        rows_by_code = {row[0]: row for row in list_rows[1:]}
+        normal_row = rows_by_code[hd_normal.pk]
+        self.assertEqual(normal_row[2], self.sales.get_username())
+        self.assertEqual(normal_row[3], f"{self.khach.ma_khach_hang} - {self.khach.ho_ten}")
+        self.assertEqual(normal_row[4], "255000")
+        self.assertEqual(normal_row[5], "Chưa thanh toán")
+
+        for idx in range(1, 7):
+            inj_row = rows_by_code[HoaDon.objects.get(ma_gio_hang=f"GH_INJ_{idx}").pk]
+            self.assertTrue(inj_row[2].startswith("'"), inj_row[2])
+            self.assertTrue(inj_row[3].startswith("'"), inj_row[3])
+            self.assertEqual(inj_row[4], "80000")
+
+
+class ExtremeDateFilterTests(SalesTestBase):
+    def setUp(self):
+        super().setUp()
+        self.hd_today = self.lap("GH_TODAY")
+        self.hd_max = self.lap("GH_MAX", dong=[DongHoaDon("S02", 1, 55000)])
+        tz = timezone.get_current_timezone()
+        max_dt = timezone.make_aware(datetime(9999, 12, 31, 23, 59, 59), tz)
+        HoaDon.objects.filter(pk=self.hd_max.pk).update(ngay_lap=max_dt)
+
+    def test_extreme_den_ngay_and_tu_ngay_do_not_overflow(self):
+        self.client.force_login(self.admin)
+        url = reverse("sales:invoice_list")
+
+        res_max = self.client.get(url, {"den_ngay": "9999-12-31"})
+        self.assertEqual(res_max.status_code, 200)
+        self.assertContains(res_max, self.hd_today.pk)
+        self.assertContains(res_max, self.hd_max.pk)
+
+        csv_max = self.client.get(url, {"den_ngay": "9999-12-31", "export": "csv"})
+        self.assertEqual(csv_max.status_code, 200)
+        csv_body = csv_max.content.decode("utf-8-sig")
+        self.assertIn(self.hd_today.pk, csv_body)
+        self.assertIn(self.hd_max.pk, csv_body)
+
+        res_min = self.client.get(url, {"tu_ngay": "0001-01-01"})
+        self.assertEqual(res_min.status_code, 200)
+        self.assertContains(res_min, self.hd_today.pk)
+        self.assertContains(res_min, self.hd_max.pk)
+
+        csv_min = self.client.get(url, {"tu_ngay": "0001-01-01", "export": "csv"})
+        self.assertEqual(csv_min.status_code, 200)
+        csv_min_body = csv_min.content.decode("utf-8-sig")
+        self.assertIn(self.hd_today.pk, csv_min_body)
+        self.assertIn(self.hd_max.pk, csv_min_body)
+
+        res_both = self.client.get(url, {"tu_ngay": "0001-01-01", "den_ngay": "9999-12-31"})
+        self.assertEqual(res_both.status_code, 200)
+        self.assertContains(res_both, self.hd_today.pk)
+        self.assertContains(res_both, self.hd_max.pk)
+
+        res_only_max = self.client.get(url, {"tu_ngay": "9999-12-31", "den_ngay": "9999-12-31"})
+        self.assertEqual(res_only_max.status_code, 200)
+        self.assertNotContains(res_only_max, self.hd_today.pk)
+        self.assertContains(res_only_max, self.hd_max.pk)
+
+        res_only_min = self.client.get(url, {"tu_ngay": "0001-01-01", "den_ngay": "0001-01-01"})
+        self.assertEqual(res_only_min.status_code, 200)
+        self.assertNotContains(res_only_min, self.hd_today.pk)
+
+
+class SalesAdminScopeTests(SalesTestBase):
+    def setUp(self):
+        super().setUp()
+        self.hd_own = self.lap("GH_ADM_1", ma_khach_hang=self.khach.pk)
+        self.hd_other = self.lap("GH_ADM_2", nguoi_lap=self.sales2, dong=[DongHoaDon("S02", 1, 55000)])
+        self.tt_own = self.tra(self.hd_own, nguoi=self.sales).thanh_toan
+        self.tt_other = self.tra(self.hd_other, nguoi=self.sales2).thanh_toan
+
+        self.superuser = User.objects.create_superuser("su_sales", "su@example.com", PASSWORD)
+        self.admin_staff = User.objects.create_user("admin_staff", password=PASSWORD, is_staff=True)
+        self.admin_staff.groups.add(Group.objects.get(name=ADMIN))
+
+        view_perms = Permission.objects.filter(
+            content_type__app_label="sales",
+            codename__in=["view_hoadon", "view_thanhtoan", "view_chitiethoadon"],
+        )
+        self.sales.is_staff = True
+        self.sales.save(update_fields=["is_staff"])
+        self.sales.user_permissions.add(*view_perms)
+
+        self.sales_no_perm = User.objects.create_user("sales_no_perm", password=PASSWORD, is_staff=True)
+        self.sales_no_perm.groups.add(Group.objects.get(name=SALES))
+
+        self.inv_staff = self.users[INVENTORY]
+        self.inv_staff.is_staff = True
+        self.inv_staff.save(update_fields=["is_staff"])
+        self.inv_staff.user_permissions.add(*view_perms)
+
+        self.no_role_staff = User.objects.create_user("no_role_staff", password=PASSWORD, is_staff=True)
+        self.no_role_staff.user_permissions.add(*view_perms)
+
+    def test_superuser_and_admin_role_see_all_read_only(self):
+        for user in (self.superuser, self.admin_staff):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                hd_list = self.client.get(reverse("admin:sales_hoadon_changelist"))
+                self.assertEqual(hd_list.status_code, 200)
+                self.assertContains(hd_list, self.hd_own.pk)
+                self.assertContains(hd_list, self.hd_other.pk)
+                self.assertEqual(self.client.get(reverse("admin:sales_hoadon_change", args=[self.hd_other.pk])).status_code, 200)
+
+                tt_list = self.client.get(reverse("admin:sales_thanhtoan_changelist"))
+                self.assertEqual(tt_list.status_code, 200)
+                self.assertContains(tt_list, self.tt_own.pk)
+                self.assertContains(tt_list, self.tt_other.pk)
+                self.assertEqual(self.client.get(reverse("admin:sales_thanhtoan_change", args=[self.tt_other.pk])).status_code, 200)
+
+                self.assertEqual(self.client.get(reverse("admin:sales_hoadon_add")).status_code, 403)
+                self.assertEqual(self.client.get(reverse("admin:sales_hoadon_delete", args=[self.hd_own.pk])).status_code, 403)
+                self.assertEqual(self.client.post(reverse("admin:sales_hoadon_change", args=[self.hd_own.pk]), {}).status_code, 403)
+                self.assertEqual(self.client.get(reverse("admin:sales_thanhtoan_add")).status_code, 403)
+                self.assertEqual(self.client.get(reverse("admin:sales_thanhtoan_delete", args=[self.tt_own.pk])).status_code, 403)
+                self.assertEqual(self.client.post(reverse("admin:sales_thanhtoan_change", args=[self.tt_own.pk]), {}).status_code, 403)
+
+    def test_sales_staff_with_view_perm_sees_only_own_invoices_and_payments(self):
+        self.client.force_login(self.sales)
+
+        hd_list = self.client.get(reverse("admin:sales_hoadon_changelist"))
+        self.assertEqual(hd_list.status_code, 200)
+        self.assertContains(hd_list, self.hd_own.pk)
+        self.assertNotContains(hd_list, self.hd_other.pk)
+
+        own_detail = self.client.get(reverse("admin:sales_hoadon_change", args=[self.hd_own.pk]))
+        self.assertEqual(own_detail.status_code, 200)
+        self.assertContains(own_detail, "Lập trình Python")
+        other_detail = self.client.get(reverse("admin:sales_hoadon_change", args=[self.hd_other.pk]), follow=True)
+        self.assertRedirects(other_detail, reverse("admin:index"))
+        self.assertContains(other_detail, "không tồn tại")
+        self.assertNotContains(other_detail, "Cấu trúc dữ liệu")
+        self.assertNotContains(other_detail, self.sales2.username)
+
+        tt_list = self.client.get(reverse("admin:sales_thanhtoan_changelist"))
+        self.assertEqual(tt_list.status_code, 200)
+        self.assertContains(tt_list, self.tt_own.pk)
+        self.assertNotContains(tt_list, self.tt_other.pk)
+
+        self.assertEqual(self.client.get(reverse("admin:sales_thanhtoan_change", args=[self.tt_own.pk])).status_code, 200)
+        other_tt = self.client.get(reverse("admin:sales_thanhtoan_change", args=[self.tt_other.pk]), follow=True)
+        self.assertRedirects(other_tt, reverse("admin:index"))
+        self.assertContains(other_tt, "không tồn tại")
+        self.assertNotContains(other_tt, "55000")
+
+        # Read-only stays enforced and model-admin permission/queryset checks match scope.
+        self.assertEqual(self.client.post(reverse("admin:sales_hoadon_change", args=[self.hd_own.pk]), {}).status_code, 403)
+        req = RequestFactory().get("/admin/")
+        req.user = self.sales
+        hd_admin = admin.site._registry[HoaDon]
+        tt_admin = admin.site._registry[ThanhToan]
+        self.assertFalse(hd_admin.has_view_permission(req, self.hd_other))
+        self.assertEqual(list(hd_admin.get_queryset(req)), [self.hd_own])
+        self.assertFalse(tt_admin.has_view_permission(req, self.tt_other))
+        self.assertEqual(list(tt_admin.get_queryset(req)), [self.tt_own])
+
+        # Sales staff without Django view permission is still denied.
+        self.client.force_login(self.sales_no_perm)
+        self.assertEqual(self.client.get(reverse("admin:sales_hoadon_changelist")).status_code, 403)
+
+    def test_other_roles_even_with_view_perm_see_none(self):
+        hd_admin = admin.site._registry[HoaDon]
+        tt_admin = admin.site._registry[ThanhToan]
+        for user in (self.inv_staff, self.no_role_staff):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                for url in (
+                    reverse("admin:sales_hoadon_changelist"),
+                    reverse("admin:sales_hoadon_change", args=[self.hd_own.pk]),
+                    reverse("admin:sales_hoadon_history", args=[self.hd_own.pk]),
+                    reverse("admin:sales_thanhtoan_changelist"),
+                    reverse("admin:sales_thanhtoan_change", args=[self.tt_own.pk]),
+                    reverse("admin:sales_thanhtoan_history", args=[self.tt_own.pk]),
+                ):
+                    self.assertEqual(self.client.get(url).status_code, 403, url)
+                self.assertEqual(self.client.get(reverse("admin:app_list", kwargs={"app_label": "sales"})).status_code, 404)
+                req = RequestFactory().get("/admin/")
+                req.user = user
+                self.assertFalse(hd_admin.has_view_permission(req))
+                self.assertFalse(hd_admin.has_view_permission(req, self.hd_own))
+                self.assertEqual(list(hd_admin.get_queryset(req)), [])
+                self.assertFalse(tt_admin.has_view_permission(req))
+                self.assertFalse(tt_admin.has_view_permission(req, self.tt_own))
+                self.assertEqual(list(tt_admin.get_queryset(req)), [])

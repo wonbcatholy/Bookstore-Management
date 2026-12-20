@@ -8,8 +8,9 @@ hóa đơn mới được ghi nhận thanh toán cho hóa đơn đó (CN16).
 
 import csv
 import logging
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
@@ -22,34 +23,25 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
 from apps.accounts.roles import ADMIN, SALES
-from apps.common.context_processors import get_request_user_roles
 from apps.customers.services import DiemError
 from apps.inventory.services import KhongDuTonError, TonKhoError
 
 from . import services
 from .forms import HoaDonSearchForm, ThanhToanForm
+from .helpers import INVOICE_ROLES, get_active_invoice_roles, invoice_scope_queryset, write_csv_row
 from .models import HoaDon, PhuongThucThanhToan
 
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 20
-INVOICE_ROLES = frozenset({ADMIN, SALES})
 
 
 def _roles(request) -> set[str]:
-    if not request.user.is_active:
-        return set()
-    return get_request_user_roles(request)
+    return get_active_invoice_roles(request)
 
 
 def _invoice_scope(request):
     """Queryset hóa đơn trong phạm vi được phép của người dùng hiện tại."""
-    roles = _roles(request)
-    if not roles & INVOICE_ROLES:
-        raise PermissionDenied("Bạn không có quyền truy cập chức năng hóa đơn.")
-    base = HoaDon.objects.select_related("khach_hang", "nguoi_lap")
-    if ADMIN in roles:
-        return base
-    return base.filter(nguoi_lap=request.user)
+    return invoice_scope_queryset(request)
 
 
 def _get_invoice(request, ma_hoa_don) -> HoaDon:
@@ -66,6 +58,19 @@ def _can_pay(request, hoa_don: HoaDon) -> bool:
 
 def _ten_nguoi(user) -> str:
     return (user.get_full_name() or "").strip() or user.get_username()
+
+
+def _local_datetime_safe(target_date: date, target_time: time) -> datetime | None:
+    """Trả về datetime local hoặc None nếu chuyển sang UTC bị tràn miền."""
+    naive = datetime.combine(target_date, target_time)
+    if not settings.USE_TZ:
+        return naive
+    aware = timezone.make_aware(naive, timezone.get_current_timezone())
+    try:
+        aware.astimezone(dt_timezone.utc)
+    except OverflowError:
+        return None
+    return aware
 
 
 def _filter_invoices(request, queryset):
@@ -85,13 +90,20 @@ def _filter_invoices(request, queryset):
         if data["trang_thai"]:
             queryset = queryset.filter(trang_thai_thanh_toan=data["trang_thai"])
             is_filtered = True
-        tz = timezone.get_current_timezone()
         if data["tu_ngay"]:
-            queryset = queryset.filter(ngay_lap__gte=datetime.combine(data["tu_ngay"], time.min, tzinfo=tz))
+            tu_dt = _local_datetime_safe(data["tu_ngay"], time.min)
+            if tu_dt is not None:
+                queryset = queryset.filter(ngay_lap__gte=tu_dt)
             is_filtered = True
         if data["den_ngay"]:
-            ngay_sau = datetime.combine(data["den_ngay"] + timedelta(days=1), time.min, tzinfo=tz)
-            queryset = queryset.filter(ngay_lap__lt=ngay_sau)
+            if data["den_ngay"] < date.max:
+                ngay_sau = _local_datetime_safe(data["den_ngay"] + timedelta(days=1), time.min)
+                if ngay_sau is not None:
+                    queryset = queryset.filter(ngay_lap__lt=ngay_sau)
+            else:
+                den_dt = _local_datetime_safe(date.max, time.max)
+                if den_dt is not None:
+                    queryset = queryset.filter(ngay_lap__lte=den_dt)
             is_filtered = True
     elif form.is_bound:
         queryset = queryset.none()
@@ -118,9 +130,9 @@ def invoice_list(request):
             raise PermissionDenied("Chỉ Admin được xuất danh sách hóa đơn.")
         response = _csv_response(f"danh_sach_hoa_don_{timezone.localdate():%Y%m%d}.csv")
         writer = csv.writer(response)
-        writer.writerow(["Mã hóa đơn", "Thời gian lập", "Nhân viên lập", "Khách hàng", "Tổng thanh toán", "Thanh toán"])
+        write_csv_row(writer, ["Mã hóa đơn", "Thời gian lập", "Nhân viên lập", "Khách hàng", "Tổng thanh toán", "Thanh toán"])
         for hd in invoices.iterator():
-            writer.writerow([
+            write_csv_row(writer, [
                 hd.ma_hoa_don,
                 timezone.localtime(hd.ngay_lap).strftime("%d/%m/%Y %H:%M"),
                 _ten_nguoi(hd.nguoi_lap),
@@ -181,20 +193,20 @@ def invoice_export(request, ma_hoa_don):
     hoa_don = _get_invoice(request, ma_hoa_don)
     response = _csv_response(f"{hoa_don.ma_hoa_don}.csv")
     writer = csv.writer(response)
-    writer.writerow(["Mã hóa đơn", hoa_don.ma_hoa_don])
-    writer.writerow(["Thời gian lập", timezone.localtime(hoa_don.ngay_lap).strftime("%d/%m/%Y %H:%M")])
-    writer.writerow(["Nhân viên lập", _ten_nguoi(hoa_don.nguoi_lap)])
+    write_csv_row(writer, ["Mã hóa đơn", hoa_don.ma_hoa_don])
+    write_csv_row(writer, ["Thời gian lập", timezone.localtime(hoa_don.ngay_lap).strftime("%d/%m/%Y %H:%M")])
+    write_csv_row(writer, ["Nhân viên lập", _ten_nguoi(hoa_don.nguoi_lap)])
     khach = hoa_don.khach_hang
-    writer.writerow(["Khách hàng", f"{khach.ma_khach_hang} - {khach.ho_ten}" if khach else "Khách lẻ"])
-    writer.writerow(["Thanh toán", hoa_don.get_trang_thai_thanh_toan_display()])
+    write_csv_row(writer, ["Khách hàng", f"{khach.ma_khach_hang} - {khach.ho_ten}" if khach else "Khách lẻ"])
+    write_csv_row(writer, ["Thanh toán", hoa_don.get_trang_thai_thanh_toan_display()])
     writer.writerow([])
-    writer.writerow(["STT", "Mã sách", "Tên sách", "Số lượng", "Đơn giá", "Thành tiền"])
+    write_csv_row(writer, ["STT", "Mã sách", "Tên sách", "Số lượng", "Đơn giá", "Thành tiền"])
     for stt, dong in enumerate(hoa_don.chi_tiet.all(), start=1):
-        writer.writerow([stt, dong.sach_id, dong.ten_sach_da_ghi_nhan, dong.so_luong, dong.don_gia_da_ghi_nhan, dong.thanh_tien])
+        write_csv_row(writer, [stt, dong.sach_id, dong.ten_sach_da_ghi_nhan, dong.so_luong, dong.don_gia_da_ghi_nhan, dong.thanh_tien])
     writer.writerow([])
-    writer.writerow(["Tổng tiền hàng", hoa_don.tong_tien_hang])
-    writer.writerow(["Giảm giá", hoa_don.tong_giam_gia])
-    writer.writerow(["Tổng thanh toán", hoa_don.tong_thanh_toan])
+    write_csv_row(writer, ["Tổng tiền hàng", hoa_don.tong_tien_hang])
+    write_csv_row(writer, ["Giảm giá", hoa_don.tong_giam_gia])
+    write_csv_row(writer, ["Tổng thanh toán", hoa_don.tong_thanh_toan])
     return response
 
 
