@@ -10,6 +10,7 @@ from .helpers import (
     has_scoped_invoice_view_permission,
     invoice_scope_queryset,
     payment_scope_queryset,
+    scope_related_to_invoice,
 )
 from .models import ChiTietHoaDon, HoaDon, ThanhToan
 
@@ -79,16 +80,18 @@ class ChiTietHoaDonInline(admin.TabularInline):
         return False
 
     def has_view_permission(self, request, obj=None):
-        has_perm = (
-            request.user.has_perm("sales.view_hoadon")
-            or request.user.has_perm("sales.change_hoadon")
-            or super().has_view_permission(request, obj)
-        )
         return has_scoped_invoice_view_permission(
             request,
-            has_model_perm=has_perm,
+            has_model_perm=super().has_view_permission(request, obj),
             hoa_don_pk=obj.pk if obj is not None else None,
         )
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        try:
+            return scope_related_to_invoice(request, qs)
+        except PermissionDenied:
+            return qs.none()
 
 
 @admin.register(HoaDon)

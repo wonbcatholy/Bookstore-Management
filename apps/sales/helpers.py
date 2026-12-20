@@ -10,7 +10,7 @@ from apps.common.context_processors import get_request_user_roles
 from .models import HoaDon, ThanhToan
 
 INVOICE_ROLES = frozenset({ADMIN, SALES})
-_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\uff1d", "\uff0b", "\uff0d", "\uff20")
 
 
 def get_active_invoice_roles(request) -> set[str]:
@@ -32,13 +32,18 @@ def invoice_scope_queryset(request, *, queryset=None):
     return base.filter(nguoi_lap=request.user)
 
 
+def scope_related_to_invoice(request, queryset):
+    """Filter a queryset with an ``hoa_don`` FK to invoices in ``request.user``'s scope."""
+    allowed_invoices = invoice_scope_queryset(request, queryset=HoaDon.objects.all())
+    if ADMIN in get_active_invoice_roles(request):
+        return queryset
+    return queryset.filter(hoa_don__in=allowed_invoices)
+
+
 def payment_scope_queryset(request, *, queryset=None):
     """Return ``ThanhToan`` queryset restricted to invoices in ``request.user``'s scope."""
-    allowed_invoices = invoice_scope_queryset(request, queryset=HoaDon.objects.all())
     base = queryset if queryset is not None else ThanhToan.objects.select_related("hoa_don", "hoa_don__nguoi_lap")
-    if ADMIN in get_active_invoice_roles(request):
-        return base
-    return base.filter(hoa_don__in=allowed_invoices)
+    return scope_related_to_invoice(request, base)
 
 
 def has_scoped_invoice_view_permission(request, *, has_model_perm: bool, hoa_don_pk=None) -> bool:

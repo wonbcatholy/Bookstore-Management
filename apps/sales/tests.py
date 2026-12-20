@@ -498,6 +498,64 @@ class CsvFormulaInjectionTests(SalesTestBase):
             self.assertTrue(inj_row[3].startswith("'"), inj_row[3])
             self.assertEqual(inj_row[4], "80000")
 
+    def test_csv_exports_neutralise_fullwidth_formula_prefixes(self):
+        nxb = NhaXuatBan.objects.get(pk="NXB01")
+        cases = [
+            ("\uff1dFW1", "\uff1dSUM(A1:A2)", "\uff1dstaff", "\uff1dKH1"),
+            ("\uff0bFW2", " \uff0b1+1", " \uff0bstaff", " \uff0bKH2"),
+            ("\uff0dFW3", "\u3000\uff0dcmd()", "\uff0dstaff", "\t\uff0dKH3"),
+            ("\uff20FW4", "\t\uff20SUM(1,2)", "  \uff20staff", " \r\uff20KH4"),
+        ]
+        created = []
+        for idx, (code, title, staff_name, cust_code) in enumerate(cases, start=1):
+            book = Sach.objects.create(
+                ma_sach=code, isbn=f"97800000020{idx:02d}", ten_sach=title,
+                nam_xuat_ban=2024, gia_ban_hien_hanh=45000, nha_xuat_ban=nxb,
+            )
+            TonKho.objects.filter(sach=book).update(so_luong_ton=10)
+            staff = User.objects.create_user(
+                username=f"fw_staff_{idx}", password=PASSWORD, first_name=staff_name,
+            )
+            staff.groups.add(Group.objects.get(name=SALES))
+            cust = KhachHang.objects.create(
+                ma_khach_hang=cust_code, ho_ten=f"Khách FW {idx}", so_dien_thoai=f"09200000{idx:02d}",
+            )
+            hd = self.lap(
+                ma_gio_hang=f"GH_FW_{idx}",
+                nguoi_lap=staff,
+                dong=[DongHoaDon(book.pk, 2, 45000)],
+                ma_khach_hang=cust.pk,
+            )
+            created.append((hd, staff, code, title, staff_name, cust))
+
+            self.client.force_login(staff)
+            single_res = self.client.get(reverse("sales:invoice_export", args=[hd.pk]))
+            self.assertEqual(single_res.status_code, 200)
+            single_rows = self._parse_csv(single_res)
+            by_label = {row[0]: row[1] for row in single_rows if len(row) == 2}
+            self.assertEqual(by_label["Nhân viên lập"], f"'{staff_name.strip()}")
+            self.assertEqual(by_label["Khách hàng"], f"'{cust_code} - Khách FW {idx}")
+            self.assertEqual(by_label["Tổng thanh toán"], "90000")
+            line_row = single_rows[7]
+            self.assertEqual(line_row[1], f"'{code}")
+            self.assertEqual(line_row[2], f"'{title}")
+            self.assertEqual(line_row[3:], ["2", "45000", "90000"])
+
+        hd_normal = self.lap("GH_FW_OK", ma_khach_hang=self.khach.pk)
+        self.client.force_login(self.admin)
+        list_res = self.client.get(reverse("sales:invoice_list") + "?export=csv")
+        self.assertEqual(list_res.status_code, 200)
+        rows_by_code = {row[0]: row for row in self._parse_csv(list_res)[1:]}
+        normal_row = rows_by_code[hd_normal.pk]
+        self.assertEqual(normal_row[2], self.sales.get_username())
+        self.assertEqual(normal_row[3], f"{self.khach.ma_khach_hang} - {self.khach.ho_ten}")
+        self.assertEqual(normal_row[4], "255000")
+        for hd, _staff, _code, _title, staff_name, cust in created:
+            row = rows_by_code[hd.pk]
+            self.assertEqual(row[2], f"'{staff_name.strip()}")
+            self.assertEqual(row[3], f"'{cust.ma_khach_hang} - {cust.ho_ten}")
+            self.assertEqual(row[4], "90000")
+
 
 class ExtremeDateFilterTests(SalesTestBase):
     def setUp(self):
@@ -670,3 +728,34 @@ class SalesAdminScopeTests(SalesTestBase):
                 self.assertFalse(tt_admin.has_view_permission(req))
                 self.assertFalse(tt_admin.has_view_permission(req, self.tt_own))
                 self.assertEqual(list(tt_admin.get_queryset(req)), [])
+
+    def test_sales_with_only_view_hoadon_cannot_see_inline_items(self):
+        sales_only_hd = User.objects.create_user("sales_only_hd", password=PASSWORD, is_staff=True)
+        sales_only_hd.groups.add(Group.objects.get(name=SALES))
+        sales_only_hd.user_permissions.add(
+            Permission.objects.get(content_type__app_label="sales", codename="view_hoadon")
+        )
+        hd_self = self.lap("GH_ONLY_HD", nguoi_lap=sales_only_hd)
+
+        self.client.force_login(sales_only_hd)
+        own_res = self.client.get(reverse("admin:sales_hoadon_change", args=[hd_self.pk]))
+        self.assertEqual(own_res.status_code, 200)
+        self.assertContains(own_res, hd_self.pk)
+        self.assertNotContains(own_res, "Lập trình Python")
+        self.assertNotContains(own_res, "100000")
+
+        # Parent scope and read-only enforcement still hold.
+        other_res = self.client.get(reverse("admin:sales_hoadon_change", args=[self.hd_other.pk]), follow=True)
+        self.assertRedirects(other_res, reverse("admin:index"))
+        self.assertNotContains(other_res, "Cấu trúc dữ liệu")
+        self.assertEqual(self.client.post(reverse("admin:sales_hoadon_change", args=[hd_self.pk]), {}).status_code, 403)
+
+        from .admin import ChiTietHoaDonInline
+
+        req = RequestFactory().get("/admin/")
+        req.user = sales_only_hd
+        self.assertEqual(admin.site._registry[HoaDon].get_inline_instances(req, hd_self), [])
+        inline = ChiTietHoaDonInline(HoaDon, admin.site)
+        self.assertFalse(inline.has_view_permission(req))
+        self.assertFalse(inline.has_view_permission(req, hd_self))
+        self.assertEqual(list(inline.get_queryset(req)), [])
