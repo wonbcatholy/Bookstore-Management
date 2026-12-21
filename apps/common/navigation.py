@@ -257,13 +257,9 @@ def _extract_query_param(query_params, key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _resolve_active_slug(
-    allowed_slugs: set[str],
-    current_path: str,
-    query_params=None,
-) -> str | None:
+def _match_best_menu_item(current_path: str) -> tuple[str | None, str]:
     if not isinstance(current_path, str) or not current_path:
-        return None
+        return None, ""
 
     best_slug: str | None = None
     best_match_len = 0
@@ -280,6 +276,24 @@ def _resolve_active_slug(
                     best_match_len = len(active_url)
                     best_matched_url = active_url
 
+    return best_slug, best_matched_url
+
+
+def path_uses_navigation_query(current_path: str) -> bool:
+    """Return True only when ``current_path`` inspects query params for menu state."""
+    best_slug, best_matched_url = _match_best_menu_item(current_path)
+    return (
+        best_slug == "book-search"
+        and current_path not in (best_matched_url, best_matched_url.rstrip("/"))
+    )
+
+
+def _resolve_active_slug(
+    allowed_slugs: set[str],
+    current_path: str,
+    query_params=None,
+) -> str | None:
+    best_slug, best_matched_url = _match_best_menu_item(current_path)
     if best_slug is None:
         return None
 

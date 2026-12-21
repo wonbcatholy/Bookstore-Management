@@ -208,6 +208,8 @@ class RadioSelectFormFieldTests(TestCase):
             encoding="utf-8"
         )
         self.assertIn('.form-check input[type="radio"]', css)
+        self.assertIn('.form-group--error .form-check input[type="radio"]', css)
+        self.assertNotIn('.form-group--error .form-check input[type="checkbox"]', css)
         self.assertIn(".radio-group {", css)
         self.assertIn(".radio-group__list {", css)
 
@@ -677,3 +679,35 @@ class Contextual404PageTests(TestCase):
                 res = self.client.get(path)
                 self.assertEqual(res.status_code, 404)
                 self.assertTemplateUsed(res, "404.html")
+
+    @override_settings(DATA_UPLOAD_MAX_NUMBER_FIELDS=5)
+    def test_404_never_raises_when_query_exceeds_max_number_fields(self):
+        oversized_query = "&".join(f"f{i}={i}" for i in range(10))
+        self.client.force_login(self.admin_user)
+
+        for missing_path, expected_href in (
+            ("/customers/KH9999/", reverse("customers:list")),
+            ("/sales/invoices/HD9999/", reverse("sales:invoice_list")),
+            ("/employees/99999/", reverse("staff:employee_list")),
+            ("/accounts/99999/edit/", reverse("accounts:user_list")),
+            ("/duong-dan-khong-ton-tai/", reverse("dashboard")),
+        ):
+            with self.subTest(path=missing_path):
+                res = self.client.get(f"{missing_path}?{oversized_query}")
+                self.assertEqual(res.status_code, 404)
+                self.assertTemplateUsed(res, "404.html")
+                self.assertContains(res, f'href="{expected_href}"', status_code=404)
+                self.assertContains(
+                    res, f'href="{reverse("dashboard")}"', status_code=404
+                )
+
+        # Even on a book-detail path (which inspects ?source=manage), an oversized
+        # query string in page_not_found is caught and still returns 404.
+        book_404_request = RequestFactory().get(f"/books/BK-404/?{oversized_query}")
+        book_404_request.user = self.admin_user
+        response = page_not_found(book_404_request, Http404("Not found"))
+        self.assertEqual(response.status_code, 404)
+        html = response.content.decode("utf-8")
+        self.assertIn("Không tìm thấy trang", html)
+        self.assertIn(f'href="{reverse("books:search")}"', html)
+        self.assertIn(f'href="{reverse("dashboard")}"', html)

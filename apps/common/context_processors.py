@@ -1,10 +1,29 @@
 """Template context processors and per-request navigation cache helpers."""
 
+from django.core.exceptions import SuspiciousOperation
+
 from apps.accounts.roles import get_role_labels, get_user_roles
 from apps.common.navigation import (
     build_navigation_menu,
+    path_uses_navigation_query,
     resolve_not_found_back_link,
 )
+
+
+def _get_navigation_query_params(request, path: str) -> tuple[object, str]:
+    """Read query params only when ``path`` needs them, ignoring oversized queries."""
+    if not path_uses_navigation_query(path):
+        return None, ""
+    try:
+        query_params = getattr(request, "GET", None)
+    except SuspiciousOperation:
+        return None, ""
+    source_param = ""
+    if query_params is not None and hasattr(query_params, "get"):
+        raw_source = query_params.get("source")
+        if isinstance(raw_source, str):
+            source_param = raw_source
+    return query_params, source_param
 
 
 def get_request_user_roles(request) -> set[str]:
@@ -35,12 +54,7 @@ def get_request_navigation_context(request) -> dict:
     path = getattr(request, "path", "")
     if not isinstance(path, str):
         path = ""
-    query_params = getattr(request, "GET", None)
-    source_param = ""
-    if query_params is not None and hasattr(query_params, "get"):
-        raw_source = query_params.get("source")
-        if isinstance(raw_source, str):
-            source_param = raw_source
+    query_params, source_param = _get_navigation_query_params(request, path)
 
     cache_key = (user.pk, path, source_param)
     if getattr(request, "_cached_nav_context_key", None) != cache_key:

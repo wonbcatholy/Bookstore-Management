@@ -913,7 +913,6 @@ code {
     cursor: pointer;
 }
 
-.form-group--error .form-check input[type="checkbox"],
 .form-group--error .form-check input[type="radio"] {
     accent-color: var(--color-danger);
 }
