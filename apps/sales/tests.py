@@ -33,6 +33,15 @@ from .services import DongHoaDon
 
 User = get_user_model()
 PASSWORD = "Password@123"
+# Giờ cố định (sát nửa đêm) để mọi lần lập hóa đơn trong test cùng một ngày dù test chạy lúc nào.
+THOI_DIEM_CO_DINH = datetime(2026, 3, 15, 23, 59, 59)
+TIEN_TO_CO_DINH = f"HD{THOI_DIEM_CO_DINH:%Y%m%d}"
+
+
+def _ghim_dong_ho(thoi_diem=THOI_DIEM_CO_DINH):
+    """Ghim đồng hồ qua ``django.utils.timezone.now`` (``localdate()`` cũng đọc hàm này)."""
+    moc = timezone.make_aware(thoi_diem) if timezone.is_naive(thoi_diem) else thoi_diem
+    return mock.patch("django.utils.timezone.now", return_value=moc)
 
 
 class SalesTestBase(TestCase):
@@ -99,9 +108,10 @@ class LapHoaDonTests(SalesTestBase):
         self.assertTrue(NhatKyThaoTac.objects.filter(ma_doi_tuong=hd.pk, hanh_dong="LAP_HOA_DON").exists())
 
     def test_sequential_codes_and_retail_customer(self):
-        a = self.lap("GH1")
-        b = self.lap("GH2", dong=[DongHoaDon("S01", 1, 100000)])
-        self.assertEqual(int(b.pk[-4:]), int(a.pk[-4:]) + 1)
+        with _ghim_dong_ho():
+            a = self.lap("GH1")
+            b = self.lap("GH2", dong=[DongHoaDon("S01", 1, 100000)])
+        self.assertEqual((a.pk, b.pk), (f"{TIEN_TO_CO_DINH}0001", f"{TIEN_TO_CO_DINH}0002"))
         self.assertIsNone(b.khach_hang)
         self.assertIsNone(b.tham_so_diem_da_chot)
 
@@ -837,11 +847,12 @@ class LapHoaDonThuLaiTests(_DuLieuLapHoaDonMixin, TransactionTestCase):
         return mock.patch("apps.sales.services.ChiTietHoaDon.objects.bulk_create", side_effect=side_effect)
 
     def test_code_collision_integrity_error_is_retried(self):
-        dau = self.lap("GH1")
-        with mock.patch.object(HoaDon, "sinh_ma_hoa_don", side_effect=_sinh_ma_that_sau(dau.pk)) as sinh_ma:
-            hd = self.lap("GH2")
+        with _ghim_dong_ho():
+            dau = self.lap("GH1")
+            with mock.patch.object(HoaDon, "sinh_ma_hoa_don", side_effect=_sinh_ma_that_sau(dau.pk)) as sinh_ma:
+                hd = self.lap("GH2")
         self.assertEqual(sinh_ma.call_count, 2)
-        self.assertEqual(int(hd.pk[-4:]), int(dau.pk[-4:]) + 1)
+        self.assertEqual((dau.pk, hd.pk), (f"{TIEN_TO_CO_DINH}0001", f"{TIEN_TO_CO_DINH}0002"))
         self.assertEqual(HoaDon.objects.count(), 2)
         self.assertEqual(hd.chi_tiet.count(), 2)
 
@@ -1019,14 +1030,14 @@ class LapHoaDonDongThoiSQLiteTests(_DuLieuLapHoaDonMixin, TransactionTestCase):
 
     SO_LUONG = 6
     # Giờ cố định (sát nửa đêm) để mọi lần lập trong test cùng một ngày dù test chạy lúc nào.
-    THOI_DIEM = datetime(2026, 3, 15, 23, 59, 59)
-    TIEN_TO = "HD20260315"
+    THOI_DIEM = THOI_DIEM_CO_DINH
+    TIEN_TO = TIEN_TO_CO_DINH
 
     def setUp(self):
         # Ghim đồng hồ: ``timezone.localdate()`` (sinh mã) và ``timezone.now()`` (ngày lập,
         # nhật ký) đều đọc ``django.utils.timezone.now`` – patch ở mức module nên áp dụng cho mọi luồng.
         self.thoi_diem = timezone.make_aware(self.THOI_DIEM)
-        patcher = mock.patch("django.utils.timezone.now", return_value=self.thoi_diem)
+        patcher = _ghim_dong_ho(self.thoi_diem)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.tao_du_lieu()
