@@ -230,6 +230,8 @@ def _giu_khoa_ghi_sqlite() -> None:
     Nhờ đó các lần lập hóa đơn được tuần tự hóa: việc đọc mã lớn nhất trong ngày,
     kiểm tra ``ma_gio_hang`` và INSERT đều diễn ra khi đã giữ khóa ghi, nên không
     có hai giao dịch cùng sinh một mã. CSDL khác không cần (và bỏ qua) bước này.
+    Cách này chỉ hiệu quả khi đây là câu lệnh đầu tiên của transaction: nếu bên gọi
+    đã đọc CSDL trong transaction của mình thì SQLite không cho chờ nâng khóa.
     """
     if connection.vendor != "sqlite":
         return
@@ -285,8 +287,24 @@ def lap_hoa_don(
     ``ma_gio_hang``: mã giao dịch nguồn, mỗi giao dịch tối đa một hóa đơn (AF-06).
     ``tham_so_diem``: số tiền cho 1 điểm chốt tại lúc tạo giỏ (CN19); ``None`` = không tích điểm.
     Hóa đơn được lưu ở trạng thái Đã xác nhận / Chưa thanh toán; tồn kho chưa giảm.
-    Gọi song song an toàn trên SQLite (xem ``_giu_khoa_ghi_sqlite``); nếu CSDL vẫn bị
-    khóa sau ``SO_LAN_THU_LAP_HOA_DON`` lần thử thì raise ``HeThongDangBanError``.
+
+    Đồng thời trên SQLite (xem ``_giu_khoa_ghi_sqlite``): trước khi transaction lập hóa
+    đơn giữ khóa ghi, hàm không đọc CSDL (chỉ kiểm tra tham số); trùng ``ma_gio_hang``
+    được kiểm tra bên trong transaction đó.
+
+    - Gọi ngoài transaction (trường hợp thông thường): các lần gọi song song chờ nhau
+      lấy khóa ghi; lỗi khóa tạm thời được chạy lại cả transaction tối đa
+      ``SO_LAN_THU_LAP_HOA_DON`` lần, hết lượt thì raise ``HeThongDangBanError``.
+    - Gọi trong ``transaction.atomic()`` của bên gọi: chỉ thử MỘT lần (không thể
+      rollback/nhả khóa transaction của bên gọi). Nếu đây là thao tác CSDL đầu tiên
+      trong transaction đó thì câu đầu tiên vẫn là câu lấy khóa ghi, nên các lần gọi
+      song song chờ nhau (tối đa busy timeout của SQLite, mặc định 5 giây) và thành
+      công; chờ quá thời gian đó thì raise ``HeThongDangBanError``. Khóa ghi được giữ
+      tới khi transaction của bên gọi kết thúc.
+    - Nếu bên gọi ĐÃ đọc CSDL trong transaction của mình trước khi gọi hàm này thì
+      transaction đã giữ khóa đọc; SQLite không cho chờ nâng khóa nên hàm này không
+      thể tránh xung đột: bị tranh chấp sẽ raise ``HeThongDangBanError`` ngay. Bên gọi
+      cần lập hóa đơn trước mọi câu đọc, hoặc gọi ngoài transaction.
     """
     ma_gio_hang = str(ma_gio_hang or "").strip()
     if not ma_gio_hang:
@@ -294,10 +312,8 @@ def lap_hoa_don(
     if tham_so_diem is not None and (not _la_so_nguyen(tham_so_diem) or tham_so_diem <= 0):
         raise GiaoDichKhongHopLeError("Tham số tích điểm phải là số nguyên lớn hơn 0.")
 
-    da_co = HoaDon.objects.filter(ma_gio_hang=ma_gio_hang).first()
-    if da_co:
-        raise HoaDonDaTonTaiError(da_co)
-
+    # Không truy vấn CSDL ở đây: mọi câu đọc (kể cả kiểm tra trùng giỏ) nằm trong
+    # transaction bên dưới, sau khi đã giữ khóa ghi và trong phạm vi thử lại.
     gop = _gop_dong(dong_hang)
     tham_so = dict(
         nguoi_lap=nguoi_lap,
@@ -331,8 +347,8 @@ def _lap_hoa_don_trong_transaction(
     """Một lần lập hóa đơn: đầu hóa đơn, các dòng và nhật ký trong cùng một transaction."""
     with transaction.atomic():
         _giu_khoa_ghi_sqlite()
-        # Kiểm tra lại khi đã giữ khóa ghi: giao dịch song song cùng giỏ có thể
-        # vừa lập xong hóa đơn sau lần kiểm tra ngoài transaction.
+        # Kiểm tra trùng giỏ khi đã giữ khóa ghi: không giao dịch nào khác có thể
+        # lập hóa đơn cho giỏ này giữa lúc kiểm tra và lúc INSERT.
         da_co = HoaDon.objects.filter(ma_gio_hang=ma_gio_hang).first()
         if da_co:
             raise HoaDonDaTonTaiError(da_co)

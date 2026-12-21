@@ -16,6 +16,7 @@ from django.contrib.auth.models import Group, Permission
 from django.db import DatabaseError, IntegrityError, OperationalError, connection, connections, transaction
 from django.db.utils import DatabaseErrorWrapper
 from django.test import RequestFactory, TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -904,6 +905,68 @@ class LapHoaDonThuLaiTests(_DuLieuLapHoaDonMixin, TransactionTestCase):
         self.cho.assert_not_called()
         self.assertFalse(HoaDon.objects.exists())
 
+    def cau_lenh_dau_tien(self, ham):
+        """Chạy ``ham`` và trả về câu SQL đầu tiên (bỏ qua BEGIN/SAVEPOINT) cùng kết quả/lỗi."""
+        with CaptureQueriesContext(connection) as ctx:
+            try:
+                ket_qua = ham()
+            except services.HoaDonError as error:
+                ket_qua = error
+        cau_lenh = [
+            q["sql"] for q in ctx.captured_queries
+            if q["sql"] != "BEGIN" and not q["sql"].startswith(("SAVEPOINT", "RELEASE SAVEPOINT"))
+        ]
+        return cau_lenh[0], ket_qua
+
+    def assertLaCauKhoaGhi(self, sql):
+        bang = connection.ops.quote_name(HoaDon._meta.db_table)
+        self.assertTrue(sql.startswith(f"UPDATE {bang} ") and sql.endswith("WHERE 0 = 1"), sql)
+
+    @skipUnless(connection.vendor == "sqlite", "Khóa ghi chỉ áp dụng cho SQLite")
+    def test_write_lock_is_first_database_statement(self):
+        sql, hd = self.cau_lenh_dau_tien(lambda: self.lap("GH1"))
+        self.assertLaCauKhoaGhi(sql)
+        self.assertIsInstance(hd, HoaDon)
+        # Giỏ đã có hóa đơn: vẫn không đọc gì trước khi lấy khóa, lỗi vẫn là HoaDonDaTonTaiError.
+        sql, loi = self.cau_lenh_dau_tien(lambda: self.lap("GH1"))
+        self.assertLaCauKhoaGhi(sql)
+        self.assertIsInstance(loi, services.HoaDonDaTonTaiError)
+        self.assertEqual(loi.hoa_don, hd)
+
+        def trong_transaction_ben_goi():
+            with transaction.atomic():
+                return self.lap("GH2")
+
+        sql, hd2 = self.cau_lenh_dau_tien(trong_transaction_ben_goi)
+        self.assertLaCauKhoaGhi(sql)
+        self.assertIsInstance(hd2, HoaDon)
+
+    def test_lock_error_on_first_statement_is_retried(self):
+        that = services._giu_khoa_ghi_sqlite
+
+        def khoa_loi_mot_lan():
+            hang_doi = [OperationalError("database is locked")]
+
+            def side_effect():
+                if hang_doi:
+                    raise hang_doi.pop(0)
+                return that()
+
+            return mock.patch("apps.sales.services._giu_khoa_ghi_sqlite", side_effect=side_effect)
+
+        with khoa_loi_mot_lan() as khoa:
+            hd = self.lap("GH1")
+        self.assertEqual(khoa.call_count, 2)
+        self.assertRegex(hd.pk, r"^HD\d{8}0001$")
+        # Kiểm tra trùng giỏ cũng nằm trong phạm vi thử lại: lỗi khóa không lọt ra ngoài.
+        with khoa_loi_mot_lan() as khoa:
+            with self.assertRaises(services.HoaDonDaTonTaiError) as ctx:
+                self.lap("GH1")
+        self.assertEqual(khoa.call_count, 2)
+        self.assertEqual(ctx.exception.hoa_don, hd)
+        self.assertEqual(self.cho.call_count, 2)
+        self.assertEqual(HoaDon.objects.count(), 1)
+
     def test_business_errors_are_not_retried(self):
         with self.assertRaises(services.GiaoDichKhongHopLeError):
             services.lap_hoa_don(nguoi_lap=self.sales, ma_gio_hang="GH1", dong_hang=[DongHoaDon("S01", 101, 100000)])
@@ -955,8 +1018,17 @@ class LapHoaDonDongThoiSQLiteTests(_DuLieuLapHoaDonMixin, TransactionTestCase):
     """
 
     SO_LUONG = 6
+    # Giờ cố định (sát nửa đêm) để mọi lần lập trong test cùng một ngày dù test chạy lúc nào.
+    THOI_DIEM = datetime(2026, 3, 15, 23, 59, 59)
+    TIEN_TO = "HD20260315"
 
     def setUp(self):
+        # Ghim đồng hồ: ``timezone.localdate()`` (sinh mã) và ``timezone.now()`` (ngày lập,
+        # nhật ký) đều đọc ``django.utils.timezone.now`` – patch ở mức module nên áp dụng cho mọi luồng.
+        self.thoi_diem = timezone.make_aware(self.THOI_DIEM)
+        patcher = mock.patch("django.utils.timezone.now", return_value=self.thoi_diem)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.tao_du_lieu()
         thu_muc = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, thu_muc, ignore_errors=True)
@@ -998,15 +1070,12 @@ class LapHoaDonDongThoiSQLiteTests(_DuLieuLapHoaDonMixin, TransactionTestCase):
     def tren_file(self, ham):
         return self.chay_song_song([ham])[0]
 
-    def test_concurrent_invoices_for_different_carts_all_succeed(self):
-        ket_qua = self.chay_song_song([lambda i=i: self.lap(f"GH{i}") for i in range(self.SO_LUONG)])
+    def kiem_tra_lap_thanh_cong_het(self, ket_qua):
         loi = [r for r in ket_qua if isinstance(r, Exception)]
         self.assertEqual(loi, [])
         ma = sorted(hd.pk for hd in ket_qua)
-        self.assertEqual(len(set(ma)), self.SO_LUONG)
-        tien_to = ma[0][:-4]
-        self.assertRegex(tien_to, r"^HD\d{8}$")
-        self.assertEqual(ma, [f"{tien_to}{n:04d}" for n in range(1, self.SO_LUONG + 1)])
+        self.assertEqual(ma, [f"{self.TIEN_TO}{n:04d}" for n in range(1, self.SO_LUONG + 1)])
+        self.assertTrue(all(hd.ngay_lap == self.thoi_diem for hd in ket_qua))
 
         def kiem_tra():
             return (
@@ -1017,6 +1086,27 @@ class LapHoaDonDongThoiSQLiteTests(_DuLieuLapHoaDonMixin, TransactionTestCase):
             )
 
         self.assertEqual(self.tren_file(kiem_tra), (self.SO_LUONG, 2 * self.SO_LUONG, self.SO_LUONG, ma))
+
+    def test_concurrent_invoices_for_different_carts_all_succeed(self):
+        ket_qua = self.chay_song_song([lambda i=i: self.lap(f"GH{i}") for i in range(self.SO_LUONG)])
+        self.kiem_tra_lap_thanh_cong_het(ket_qua)
+
+    def test_concurrent_invoices_inside_caller_transactions_all_succeed(self):
+        """Bên gọi tự mở ``transaction.atomic()`` và lập hóa đơn là thao tác CSDL đầu tiên.
+
+        Đảm bảo (xem docstring ``lap_hoa_don``): chỉ một lần thử, nhưng câu đầu tiên
+        vẫn là câu lấy khóa ghi nên các lần gọi chờ nhau theo busy timeout và đều
+        thành công (không có lỗi nâng khóa, không ``HeThongDangBanError``).
+        """
+
+        def lap_trong_transaction_ben_goi(ma_gio_hang):
+            with transaction.atomic():
+                return self.lap(ma_gio_hang)
+
+        ket_qua = self.chay_song_song(
+            [lambda i=i: lap_trong_transaction_ben_goi(f"GH{i}") for i in range(self.SO_LUONG)]
+        )
+        self.kiem_tra_lap_thanh_cong_het(ket_qua)
 
     def test_concurrent_invoices_for_same_cart_create_exactly_one(self):
         ket_qua = self.chay_song_song([lambda: self.lap("GH-CHUNG") for _ in range(self.SO_LUONG)])
