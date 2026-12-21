@@ -394,7 +394,7 @@ class RoleBasedNavigationTests(TestCase):
         # Same 3 queries: session, user, and one cached group-membership query.
         with self.assertNumQueries(3) as ctx:
             response = self.client.get(
-                reverse("module_placeholder", kwargs={"slug": "invoices"})
+                reverse("module_placeholder", kwargs={"slug": "pos"})
             )
 
         self.assertEqual(response.status_code, 200)
@@ -424,11 +424,11 @@ class ModulePlaceholderTests(TestCase):
             (self.sales_user, "store-settings"),
             (self.sales_user, "reports"),
             (self.admin_user, "pos"),
-            (self.inv_user, "invoices"),
+            (self.inv_user, "store-settings"),
             (self.inv_user, "returns"),
             (self.no_role_user, "reports"),
             (self.inv_user, "pos"),
-            (self.no_role_user, "invoices"),
+            (self.no_role_user, "returns"),
         ]
         for user, slug in cases:
             with self.subTest(user=user.username, slug=slug):

@@ -128,9 +128,9 @@ class NguonPhatSinhDiem(models.TextChoices):
 class LichSuDiem(models.Model):
     """Phát sinh điểm có nguồn (CN13) theo ERD v0.2 mục 7.4 – bảng lich_su_diem.
 
-    Chỉ tạo qua ``apps.customers.services.ghi_nhan_diem``. FK ``ma_hoa_don`` và
-    ``ma_yeu_cau`` trong ERD sẽ bổ sung khi có bảng ``hoa_don`` /
-    ``yeu_cau_huy_hoan_tra`` (S8); hiện nguồn được lưu qua
+    Chỉ tạo qua ``apps.customers.services.ghi_nhan_diem``. FK ``ma_hoa_don`` được
+    gán khi thanh toán (S8-T04); FK ``ma_yeu_cau`` bổ sung khi có bảng
+    ``yeu_cau_huy_hoan_tra`` (CN17). Nguồn luôn được lưu qua
     ``nguon_phat_sinh`` + ``ma_nguon_phat_sinh`` (tham chiếu logic, ERD 6.3).
     """
 
@@ -168,6 +168,15 @@ class LichSuDiem(models.Model):
         db_column="ma_tai_khoan",
         related_name="lich_su_diem_da_ghi",
         verbose_name="Người thực hiện",
+    )
+    hoa_don = models.ForeignKey(
+        "sales.HoaDon",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        db_column="ma_hoa_don",
+        related_name="lich_su_diem",
+        verbose_name="Hóa đơn",
     )
 
     class Meta:
