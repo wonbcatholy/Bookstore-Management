@@ -118,7 +118,12 @@ class HoaDon(models.Model):
 
     @classmethod
     def sinh_ma_hoa_don(cls, ngay=None) -> str:
-        """Mã dạng HD<yyyymmdd><4 số> tăng dần theo ngày lập, ví dụ HD202612170001."""
+        """Mã dạng HD<yyyymmdd><4 số> tăng dần theo ngày lập, ví dụ HD202612170001.
+
+        Chỉ đọc mã lớn nhất hiện có, không giữ chỗ: bên gọi phải sinh mã và INSERT
+        trong cùng transaction đang giữ khóa ghi (xem ``services._giu_khoa_ghi_sqlite``)
+        và xử lý trùng khóa chính, nếu không hai giao dịch song song có thể nhận cùng mã.
+        """
         ngay = ngay or timezone.localdate()
         prefix = f"{MA_HOA_DON_PREFIX}{ngay:%Y%m%d}"
         pattern = re.compile(rf"^{prefix}(\d+)$")

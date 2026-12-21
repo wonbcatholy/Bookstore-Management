@@ -1,7 +1,8 @@
 """Nghiệp vụ hóa đơn (CN14) và thanh toán (CN16) tích hợp tồn kho (CN11), điểm (CN13).
 
 - ``lap_hoa_don``: kiểm tra lại sách, số lượng, tồn, khách hàng; lưu hóa đơn và
-  toàn bộ dòng trong một transaction; chống lập trùng theo ``ma_gio_hang``.
+  toàn bộ dòng trong một transaction; chống lập trùng theo ``ma_gio_hang``;
+  an toàn khi nhiều thu ngân lập hóa đơn đồng thời trên SQLite.
   Chưa giảm tồn (CN14 BF-01).
 - ``ghi_nhan_thanh_toan``: khóa hóa đơn, kiểm tra số tiền, tạo ``ThanhToan``,
   chuyển PAID, trừ tồn và cộng điểm **trong cùng một transaction**; bất kỳ bước
@@ -12,11 +13,12 @@ Mọi lỗi nghiệp vụ kế thừa ``HoaDonError`` và có ``.message`` tiế
 Hướng dẫn tích hợp: ``docs/S8_Huong_dan_hoa_don_thanh_toan.md``.
 """
 
+import time
 from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
 from django.utils import timezone
 
 from apps.books.models import Sach, TrangThaiKinhDoanh
@@ -35,7 +37,16 @@ from .models import (
     TrangThaiThanhToan,
 )
 
+#: Số lần thử sinh mã trong cùng một transaction khi mã vừa sinh bị trùng (IntegrityError).
 SO_LAN_THU_SINH_MA = 5
+#: Số lần chạy lại toàn bộ transaction lập hóa đơn khi CSDL tạm thời bị khóa.
+SO_LAN_THU_LAP_HOA_DON = 5
+#: Thời gian chờ (giây) trước lần thử lại thứ ``n`` là ``n * THOI_GIAN_CHO_THU_LAI``.
+THOI_GIAN_CHO_THU_LAI = 0.05
+
+# Mã lỗi SQLite (byte thấp của extended error code) cho CSDL/bảng đang bị khóa.
+_SQLITE_BUSY = 5
+_SQLITE_LOCKED = 6
 
 
 class HoaDonError(Exception):
@@ -64,6 +75,16 @@ class HoaDonDaTonTaiError(HoaDonError):
 
 class HoaDonKhongTonTaiError(HoaDonError):
     """CN14 AF-07 / CN16 AF-02."""
+
+
+class HeThongDangBanError(HoaDonError):
+    """Không lập được hóa đơn sau số lần thử giới hạn vì CSDL bận/khóa hoặc mã liên tục trùng.
+
+    Không có dữ liệu nào được lưu; người dùng có thể thử lại. ``__cause__`` là lỗi CSDL gốc.
+    """
+
+    def __init__(self, message: str = "Hệ thống đang bận nên chưa lập được hóa đơn. Vui lòng thử lại."):
+        super().__init__(message)
 
 
 class HoaDonDaThanhToanError(HoaDonError):
@@ -186,21 +207,70 @@ def _kiem_tra_sach(gop: "OrderedDict[str, DongHoaDon]") -> dict[str, Sach]:
     return sach_map
 
 
+def _la_loi_khoa_tam_thoi(error: OperationalError) -> bool:
+    """True nếu ``error`` là lỗi SQLite “database is locked”/“database table is locked” (tạm thời)."""
+    goc = error.__cause__ if error.__cause__ is not None else error
+    ma_loi = getattr(goc, "sqlite_errorcode", None)
+    if ma_loi is not None:
+        return ma_loi & 0xFF in (_SQLITE_BUSY, _SQLITE_LOCKED)
+    thong_bao = str(error).lower()
+    return "database is locked" in thong_bao or "database table is locked" in thong_bao
+
+
+def _giu_khoa_ghi_sqlite() -> None:
+    """Lấy khóa ghi SQLite ngay đầu transaction, trước mọi câu đọc.
+
+    Django mở transaction SQLite bằng ``BEGIN`` (DEFERRED): câu đọc đầu tiên giữ
+    khóa SHARED, câu ghi đầu tiên mới xin nâng lên RESERVED. Nếu hai thu ngân cùng
+    đọc (kiểm tra tồn, sinh mã) rồi cùng ghi, SQLite không thể chờ việc nâng khóa
+    (sẽ deadlock) nên trả ngay SQLITE_BUSY → ``OperationalError: database is
+    locked``. Một câu UPDATE không đổi dòng nào làm câu lệnh đầu tiên khiến
+    transaction xin khóa ghi khi chưa giữ khóa đọc nào – lúc này SQLite chờ theo
+    busy timeout (mặc định 5 giây) thay vì báo lỗi, giống ``BEGIN IMMEDIATE``.
+    Nhờ đó các lần lập hóa đơn được tuần tự hóa: việc đọc mã lớn nhất trong ngày,
+    kiểm tra ``ma_gio_hang`` và INSERT đều diễn ra khi đã giữ khóa ghi, nên không
+    có hai giao dịch cùng sinh một mã. CSDL khác không cần (và bỏ qua) bước này.
+    Cách này chỉ hiệu quả khi đây là câu lệnh đầu tiên của transaction: nếu bên gọi
+    đã đọc CSDL trong transaction của mình thì SQLite không cho chờ nâng khóa.
+    """
+    if connection.vendor != "sqlite":
+        return
+    bang = connection.ops.quote_name(HoaDon._meta.db_table)
+    cot = connection.ops.quote_name(HoaDon._meta.pk.column)
+    with connection.cursor() as cursor:
+        cursor.execute(f"UPDATE {bang} SET {cot} = {cot} WHERE 0 = 1")
+
+
 def _tao_hoa_don_voi_ma_moi(**fields) -> HoaDon:
-    """Sinh mã kế tiếp; thử lại khi hai giao dịch song song cùng lấy một mã."""
-    for lan in range(SO_LAN_THU_SINH_MA):
+    """Sinh mã kế tiếp và INSERT; thử lại (trong savepoint) khi mã vừa sinh đã bị dùng.
+
+    Chỉ ``IntegrityError`` được thử lại ở đây. ``OperationalError`` (CSDL bị khóa)
+    phải thoát ra để hủy cả transaction và nhả khóa – thử lại trong cùng
+    transaction vẫn giữ khóa đọc nên không bao giờ thành công; ``lap_hoa_don``
+    chạy lại toàn bộ transaction cho trường hợp đó.
+    """
+    loi_cuoi = None
+    for _ in range(SO_LAN_THU_SINH_MA):
         hoa_don = HoaDon(ma_hoa_don=HoaDon.sinh_ma_hoa_don(), **fields)
         try:
             with transaction.atomic():
                 hoa_don.save(force_insert=True)
             return hoa_don
-        except IntegrityError:
+        except IntegrityError as error:
             da_co = HoaDon.objects.filter(ma_gio_hang=fields["ma_gio_hang"]).first()
             if da_co:
                 raise HoaDonDaTonTaiError(da_co) from None
-            if lan == SO_LAN_THU_SINH_MA - 1:
-                raise
-    raise AssertionError("unreachable")
+            if not HoaDon.objects.filter(pk=hoa_don.ma_hoa_don).exists():
+                raise  # Vi phạm ràng buộc khác, không phải trùng mã: không thử lại.
+            loi_cuoi = error
+    raise HeThongDangBanError(
+        "Không sinh được mã hóa đơn mới sau nhiều lần thử. Vui lòng thử lại."
+    ) from loi_cuoi
+
+
+def _cho_truoc_khi_thu_lai(lan: int) -> None:
+    """Chờ ngắn, tăng dần trước lần thử lại (tránh vòng lặp bận)."""
+    time.sleep(THOI_GIAN_CHO_THU_LAI * (lan + 1))
 
 
 def lap_hoa_don(
@@ -217,6 +287,24 @@ def lap_hoa_don(
     ``ma_gio_hang``: mã giao dịch nguồn, mỗi giao dịch tối đa một hóa đơn (AF-06).
     ``tham_so_diem``: số tiền cho 1 điểm chốt tại lúc tạo giỏ (CN19); ``None`` = không tích điểm.
     Hóa đơn được lưu ở trạng thái Đã xác nhận / Chưa thanh toán; tồn kho chưa giảm.
+
+    Đồng thời trên SQLite (xem ``_giu_khoa_ghi_sqlite``): trước khi transaction lập hóa
+    đơn giữ khóa ghi, hàm không đọc CSDL (chỉ kiểm tra tham số); trùng ``ma_gio_hang``
+    được kiểm tra bên trong transaction đó.
+
+    - Gọi ngoài transaction (trường hợp thông thường): các lần gọi song song chờ nhau
+      lấy khóa ghi; lỗi khóa tạm thời được chạy lại cả transaction tối đa
+      ``SO_LAN_THU_LAP_HOA_DON`` lần, hết lượt thì raise ``HeThongDangBanError``.
+    - Gọi trong ``transaction.atomic()`` của bên gọi: chỉ thử MỘT lần (không thể
+      rollback/nhả khóa transaction của bên gọi). Nếu đây là thao tác CSDL đầu tiên
+      trong transaction đó thì câu đầu tiên vẫn là câu lấy khóa ghi, nên các lần gọi
+      song song chờ nhau (tối đa busy timeout của SQLite, mặc định 5 giây) và thành
+      công; chờ quá thời gian đó thì raise ``HeThongDangBanError``. Khóa ghi được giữ
+      tới khi transaction của bên gọi kết thúc.
+    - Nếu bên gọi ĐÃ đọc CSDL trong transaction của mình trước khi gọi hàm này thì
+      transaction đã giữ khóa đọc; SQLite không cho chờ nâng khóa nên hàm này không
+      thể tránh xung đột: bị tranh chấp sẽ raise ``HeThongDangBanError`` ngay. Bên gọi
+      cần lập hóa đơn trước mọi câu đọc, hoặc gọi ngoài transaction.
     """
     ma_gio_hang = str(ma_gio_hang or "").strip()
     if not ma_gio_hang:
@@ -224,12 +312,46 @@ def lap_hoa_don(
     if tham_so_diem is not None and (not _la_so_nguyen(tham_so_diem) or tham_so_diem <= 0):
         raise GiaoDichKhongHopLeError("Tham số tích điểm phải là số nguyên lớn hơn 0.")
 
-    da_co = HoaDon.objects.filter(ma_gio_hang=ma_gio_hang).first()
-    if da_co:
-        raise HoaDonDaTonTaiError(da_co)
-
+    # Không truy vấn CSDL ở đây: mọi câu đọc (kể cả kiểm tra trùng giỏ) nằm trong
+    # transaction bên dưới, sau khi đã giữ khóa ghi và trong phạm vi thử lại.
     gop = _gop_dong(dong_hang)
+    tham_so = dict(
+        nguoi_lap=nguoi_lap,
+        ma_gio_hang=ma_gio_hang,
+        gop=gop,
+        ma_khach_hang=ma_khach_hang,
+        tham_so_diem=tham_so_diem,
+        thong_tin_mau_in=thong_tin_mau_in,
+    )
+    # Chạy lại cả transaction (giới hạn số lần, có chờ tăng dần) khi CSDL tạm thời
+    # bị khóa: transaction lỗi đã rollback và nhả khóa nên lần sau có thể thành
+    # công. Nếu đang nằm trong transaction của bên gọi thì không thể nhả khóa ở
+    # đây, nên chỉ thử một lần. Lỗi CSDL khác được ném ra nguyên trạng.
+    so_lan = 1 if connection.in_atomic_block else SO_LAN_THU_LAP_HOA_DON
+    loi_cuoi = None
+    for lan in range(so_lan):
+        if lan:
+            _cho_truoc_khi_thu_lai(lan - 1)
+        try:
+            return _lap_hoa_don_trong_transaction(**tham_so)
+        except OperationalError as error:
+            if not _la_loi_khoa_tam_thoi(error):
+                raise
+            loi_cuoi = error
+    raise HeThongDangBanError() from loi_cuoi
+
+
+def _lap_hoa_don_trong_transaction(
+    *, nguoi_lap, ma_gio_hang: str, gop, ma_khach_hang, tham_so_diem, thong_tin_mau_in
+) -> HoaDon:
+    """Một lần lập hóa đơn: đầu hóa đơn, các dòng và nhật ký trong cùng một transaction."""
     with transaction.atomic():
+        _giu_khoa_ghi_sqlite()
+        # Kiểm tra trùng giỏ khi đã giữ khóa ghi: không giao dịch nào khác có thể
+        # lập hóa đơn cho giỏ này giữa lúc kiểm tra và lúc INSERT.
+        da_co = HoaDon.objects.filter(ma_gio_hang=ma_gio_hang).first()
+        if da_co:
+            raise HoaDonDaTonTaiError(da_co)
         khach = _kiem_tra_khach_hang(ma_khach_hang)
         sach_map = _kiem_tra_sach(gop)
         try:
