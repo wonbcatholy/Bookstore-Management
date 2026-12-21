@@ -9,7 +9,7 @@ import re
 
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
-from django.db import DatabaseError, IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError
 from django.db.models import Prefetch
 from django.utils import timezone
 
@@ -29,6 +29,7 @@ from apps.books.services import (
     SAVE_ERROR_MESSAGE,
     tokens_match,
 )
+from apps.common.db import giao_dich_ghi
 from apps.common.models import record_audit_log
 from apps.inventory import services as inventory_services
 from apps.inventory.models import (
@@ -786,10 +787,11 @@ def create_import_receipt(
     clean_note = normalize_optional_text(ghi_chu)
     normalized_lines, grand_total = _validate_line_inputs(lines)
 
+    code = ""
     for attempt in range(MAX_CODE_GENERATION_ATTEMPTS):
-        code = generate_next_import_code()
         try:
-            with transaction.atomic():
+            with giao_dich_ghi(PhieuNhap):
+                code = generate_next_import_code()
                 supplier = _resolve_supplier_for_draft(ma_nha_cung_cap)
                 books_by_id = _resolve_books(normalized_lines)
                 receipt = PhieuNhap(
@@ -849,7 +851,7 @@ def update_import_receipt(
     clean_note = normalize_optional_text(ghi_chu)
     normalized_lines, grand_total = _validate_line_inputs(lines)
 
-    with transaction.atomic():
+    with giao_dich_ghi(PhieuNhap):
         current = PhieuNhap.objects.select_for_update().filter(pk=code).first()
         if current is None:
             raise PhieuNhap.DoesNotExist(f"{RECEIPT_NOT_FOUND_MESSAGE}: {code}.")
@@ -917,7 +919,7 @@ def update_import_receipt(
 def confirm_import_receipt(code: str, *, user, expected_token: str) -> PhieuNhap:
     """Confirm a draft receipt matching ``expected_token`` and apply stock once."""
     try:
-        with transaction.atomic():
+        with giao_dich_ghi(PhieuNhap):
             current = PhieuNhap.objects.select_for_update().filter(pk=code).first()
             if current is None:
                 raise PhieuNhap.DoesNotExist(f"{RECEIPT_NOT_FOUND_MESSAGE}: {code}.")
@@ -1077,7 +1079,7 @@ def cancel_import_receipt(code: str, *, reason: str, user) -> PhieuNhap:
     if not clean_reason or len(clean_reason) > MAX_CANCEL_REASON_LENGTH:
         raise ValueError("Lý do hủy phiếu không hợp lệ.")
 
-    with transaction.atomic():
+    with giao_dich_ghi(PhieuNhap):
         current = PhieuNhap.objects.select_for_update().filter(pk=code).first()
         if current is None:
             raise PhieuNhap.DoesNotExist(f"{RECEIPT_NOT_FOUND_MESSAGE}: {code}.")

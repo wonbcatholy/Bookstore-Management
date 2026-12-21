@@ -23,6 +23,7 @@ from django.utils import timezone
 
 from apps.books.models import Sach, TrangThaiKinhDoanh
 from apps.books.search import format_vnd
+from apps.common.db import giao_dich_ghi, giu_khoa_ghi_sqlite
 from apps.common.models import record_audit_log
 from apps.customers import services as diem_services
 from apps.customers.models import KhachHang, LichSuDiem
@@ -218,27 +219,13 @@ def _la_loi_khoa_tam_thoi(error: OperationalError) -> bool:
 
 
 def _giu_khoa_ghi_sqlite() -> None:
-    """Lấy khóa ghi SQLite ngay đầu transaction, trước mọi câu đọc.
+    """Giữ khóa ghi trước mọi câu đọc (xem ``apps.common.db.giu_khoa_ghi_sqlite``).
 
-    Django mở transaction SQLite bằng ``BEGIN`` (DEFERRED): câu đọc đầu tiên giữ
-    khóa SHARED, câu ghi đầu tiên mới xin nâng lên RESERVED. Nếu hai thu ngân cùng
-    đọc (kiểm tra tồn, sinh mã) rồi cùng ghi, SQLite không thể chờ việc nâng khóa
-    (sẽ deadlock) nên trả ngay SQLITE_BUSY → ``OperationalError: database is
-    locked``. Một câu UPDATE không đổi dòng nào làm câu lệnh đầu tiên khiến
-    transaction xin khóa ghi khi chưa giữ khóa đọc nào – lúc này SQLite chờ theo
-    busy timeout (mặc định 5 giây) thay vì báo lỗi, giống ``BEGIN IMMEDIATE``.
     Nhờ đó các lần lập hóa đơn được tuần tự hóa: việc đọc mã lớn nhất trong ngày,
     kiểm tra ``ma_gio_hang`` và INSERT đều diễn ra khi đã giữ khóa ghi, nên không
-    có hai giao dịch cùng sinh một mã. CSDL khác không cần (và bỏ qua) bước này.
-    Cách này chỉ hiệu quả khi đây là câu lệnh đầu tiên của transaction: nếu bên gọi
-    đã đọc CSDL trong transaction của mình thì SQLite không cho chờ nâng khóa.
+    có hai giao dịch cùng sinh một mã.
     """
-    if connection.vendor != "sqlite":
-        return
-    bang = connection.ops.quote_name(HoaDon._meta.db_table)
-    cot = connection.ops.quote_name(HoaDon._meta.pk.column)
-    with connection.cursor() as cursor:
-        cursor.execute(f"UPDATE {bang} SET {cot} = {cot} WHERE 0 = 1")
+    giu_khoa_ghi_sqlite(HoaDon)
 
 
 def _tao_hoa_don_voi_ma_moi(**fields) -> HoaDon:
@@ -457,7 +444,7 @@ def _cong_diem(hoa_don: HoaDon, nguoi_thuc_hien):
     return ket_qua, f"Cộng {ket_qua.lich_su.so_diem_thay_doi} điểm cho khách hàng {khach.ma_khach_hang}."
 
 
-@transaction.atomic
+@giao_dich_ghi(HoaDon)
 def ghi_nhan_thanh_toan(
     *,
     ma_hoa_don: str,
@@ -473,6 +460,8 @@ def ghi_nhan_thanh_toan(
     cộng điểm → nhật ký. Lỗi ở bất kỳ bước nào: raise ``HoaDonError`` /
     ``TonKhoError`` / ``DiemError`` và không giữ thay đổi nào.
     Kiểm tra quyền/phạm vi hóa đơn do view thực hiện trước khi gọi.
+    Các yêu cầu đồng thời được tuần tự hóa (NFR-REL-02): yêu cầu đến sau đọc
+    trạng thái hóa đơn và tồn kho mới nhất rồi mới quyết định.
     """
     hoa_don = (
         HoaDon.objects.select_for_update(of=("self",))
