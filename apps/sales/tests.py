@@ -2,14 +2,20 @@
 
 import csv
 import io
+import os
+import shutil
+import sqlite3
+import tempfile
+import threading
 from datetime import datetime
-from unittest import mock
+from unittest import mock, skipUnless
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
-from django.db import DatabaseError, IntegrityError, transaction
-from django.test import RequestFactory, TestCase
+from django.db import DatabaseError, IntegrityError, OperationalError, connection, connections, transaction
+from django.db.utils import DatabaseErrorWrapper
+from django.test import RequestFactory, TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -21,7 +27,7 @@ from apps.inventory.models import TonKho
 from apps.inventory.services import KhongDuTonError
 
 from . import services
-from .models import HoaDon, PhuongThucThanhToan, ThanhToan, TrangThaiChungTu, TrangThaiThanhToan
+from .models import ChiTietHoaDon, HoaDon, PhuongThucThanhToan, ThanhToan, TrangThaiChungTu, TrangThaiThanhToan
 from .services import DongHoaDon
 
 User = get_user_model()
@@ -759,3 +765,266 @@ class SalesAdminScopeTests(SalesTestBase):
         self.assertFalse(inline.has_view_permission(req))
         self.assertFalse(inline.has_view_permission(req, hd_self))
         self.assertEqual(list(inline.get_queryset(req)), [])
+
+
+class _DuLieuLapHoaDonMixin:
+    """Dữ liệu tối thiểu để lập hóa đơn trong ``TransactionTestCase`` (tự dọn sau mỗi test)."""
+
+    # Khôi phục dữ liệu từ data migration (nhóm quyền, ...) sau khi flush.
+    serialized_rollback = True
+
+    def tao_du_lieu(self):
+        nxb = NhaXuatBan.objects.create(ma_nha_xuat_ban="NXB01", ten_nha_xuat_ban="NXB Test")
+        Sach.objects.create(
+            ma_sach="S01", isbn="9780306406157", ten_sach="Lập trình Python",
+            nam_xuat_ban=2024, gia_ban_hien_hanh=100000, nha_xuat_ban=nxb,
+        )
+        Sach.objects.create(
+            ma_sach="S02", isbn="9780131103627", ten_sach="Cấu trúc dữ liệu",
+            nam_xuat_ban=2023, gia_ban_hien_hanh=55000, nha_xuat_ban=nxb,
+        )
+        TonKho.objects.update(so_luong_ton=100)
+        self.sales = User.objects.create_user(username="thu_ngan", password=PASSWORD)
+
+    def lap(self, ma_gio_hang="GH1"):
+        return services.lap_hoa_don(
+            nguoi_lap=self.sales,
+            ma_gio_hang=ma_gio_hang,
+            dong_hang=[DongHoaDon("S01", 2, 100000), DongHoaDon("S02", 1, 55000)],
+        )
+
+
+def _sinh_ma_that_sau(*truoc):
+    """side_effect cho ``HoaDon.sinh_ma_hoa_don``: lần lượt trả/raise ``truoc`` rồi dùng hàm thật."""
+    that = HoaDon.sinh_ma_hoa_don
+    hang_doi = list(truoc)
+
+    def side_effect(*args, **kwargs):
+        if hang_doi:
+            gia_tri = hang_doi.pop(0)
+            if isinstance(gia_tri, BaseException):
+                raise gia_tri
+            return gia_tri
+        return that(*args, **kwargs)
+
+    return side_effect
+
+
+class LapHoaDonThuLaiTests(_DuLieuLapHoaDonMixin, TransactionTestCase):
+    """Đường thử lại khi sinh mã/lưu hóa đơn gặp IntegrityError hoặc CSDL bị khóa (mock, tất định).
+
+    Dùng ``TransactionTestCase`` vì ``lap_hoa_don`` chỉ chạy lại transaction khi nó là
+    transaction ngoài cùng (``TestCase`` bọc mỗi test trong một transaction).
+    """
+
+    def setUp(self):
+        self.tao_du_lieu()
+        patcher = mock.patch("apps.sales.services._cho_truoc_khi_thu_lai")
+        self.cho = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def bulk_create_loi(self, *loi):
+        """Patch ``bulk_create`` các dòng hóa đơn (chạy SAU khi đã INSERT đầu hóa đơn)."""
+        that = ChiTietHoaDon.objects.bulk_create
+        hang_doi = list(loi)
+
+        def side_effect(*args, **kwargs):
+            if hang_doi:
+                raise hang_doi.pop(0)
+            return that(*args, **kwargs)
+
+        return mock.patch("apps.sales.services.ChiTietHoaDon.objects.bulk_create", side_effect=side_effect)
+
+    def test_code_collision_integrity_error_is_retried(self):
+        dau = self.lap("GH1")
+        with mock.patch.object(HoaDon, "sinh_ma_hoa_don", side_effect=_sinh_ma_that_sau(dau.pk)) as sinh_ma:
+            hd = self.lap("GH2")
+        self.assertEqual(sinh_ma.call_count, 2)
+        self.assertEqual(int(hd.pk[-4:]), int(dau.pk[-4:]) + 1)
+        self.assertEqual(HoaDon.objects.count(), 2)
+        self.assertEqual(hd.chi_tiet.count(), 2)
+
+    def test_code_collision_retries_exhausted_raises_clear_error(self):
+        dau = self.lap("GH1")
+        with mock.patch.object(HoaDon, "sinh_ma_hoa_don", return_value=dau.pk) as sinh_ma:
+            with self.assertRaises(services.HeThongDangBanError) as ctx:
+                self.lap("GH2")
+        self.assertEqual(sinh_ma.call_count, services.SO_LAN_THU_SINH_MA)
+        self.assertIsInstance(ctx.exception.__cause__, IntegrityError)
+        self.assertTrue(ctx.exception.message)
+        self.assertEqual(list(HoaDon.objects.values_list("ma_gio_hang", flat=True)), ["GH1"])
+        self.assertEqual(NhatKyThaoTac.objects.filter(hanh_dong="LAP_HOA_DON").count(), 1)
+
+    def test_lock_error_in_generator_is_retried(self):
+        loi = OperationalError("database is locked")
+        with mock.patch.object(HoaDon, "sinh_ma_hoa_don", side_effect=_sinh_ma_that_sau(loi)) as sinh_ma:
+            hd = self.lap("GH1")
+        self.assertEqual(sinh_ma.call_count, 2)
+        self.assertRegex(hd.pk, r"^HD\d{8}0001$")
+        self.cho.assert_called_once_with(0)
+
+    def test_lock_error_after_header_insert_retries_whole_transaction(self):
+        loi = [OperationalError("database is locked"), OperationalError("database is locked")]
+        with self.bulk_create_loi(*loi) as bulk_create:
+            hd = self.lap("GH1")
+        self.assertEqual(bulk_create.call_count, 3)
+        self.assertEqual([c.args for c in self.cho.call_args_list], [(0,), (1,)])
+        # Lần lỗi đã rollback cả đầu hóa đơn: chỉ còn đúng một hóa đơn, đủ dòng, một nhật ký.
+        self.assertEqual(list(HoaDon.objects.values_list("pk", flat=True)), [hd.pk])
+        self.assertRegex(hd.pk, r"^HD\d{8}0001$")
+        self.assertEqual(hd.chi_tiet.count(), 2)
+        self.assertEqual(NhatKyThaoTac.objects.filter(hanh_dong="LAP_HOA_DON").count(), 1)
+
+    def test_lock_retries_exhausted_raises_clear_error_and_keeps_nothing(self):
+        loi = [OperationalError("database is locked") for _ in range(services.SO_LAN_THU_LAP_HOA_DON)]
+        with self.bulk_create_loi(*loi) as bulk_create:
+            with self.assertRaises(services.HeThongDangBanError) as ctx:
+                self.lap("GH1")
+        self.assertEqual(bulk_create.call_count, services.SO_LAN_THU_LAP_HOA_DON)
+        self.assertEqual(self.cho.call_count, services.SO_LAN_THU_LAP_HOA_DON - 1)
+        self.assertIsInstance(ctx.exception.__cause__, OperationalError)
+        self.assertIsInstance(ctx.exception, services.HoaDonError)
+        self.assertFalse(HoaDon.objects.exists())
+        self.assertFalse(ChiTietHoaDon.objects.exists())
+        self.assertFalse(NhatKyThaoTac.objects.filter(hanh_dong="LAP_HOA_DON").exists())
+
+    def test_unrelated_operational_error_is_not_retried(self):
+        with self.bulk_create_loi(OperationalError("no such table: x")) as bulk_create:
+            with self.assertRaisesMessage(OperationalError, "no such table"):
+                self.lap("GH1")
+        self.assertEqual(bulk_create.call_count, 1)
+        self.cho.assert_not_called()
+        self.assertFalse(HoaDon.objects.exists())
+
+    def test_no_retry_inside_caller_transaction(self):
+        with self.bulk_create_loi(OperationalError("database is locked")) as bulk_create:
+            with self.assertRaises(services.HeThongDangBanError), transaction.atomic():
+                self.lap("GH1")
+        self.assertEqual(bulk_create.call_count, 1)
+        self.cho.assert_not_called()
+        self.assertFalse(HoaDon.objects.exists())
+
+    def test_business_errors_are_not_retried(self):
+        with self.assertRaises(services.GiaoDichKhongHopLeError):
+            services.lap_hoa_don(nguoi_lap=self.sales, ma_gio_hang="GH1", dong_hang=[DongHoaDon("S01", 101, 100000)])
+        self.lap("GH1")
+        with self.assertRaises(services.HoaDonDaTonTaiError):
+            self.lap("GH1")
+        self.cho.assert_not_called()
+        self.assertEqual(HoaDon.objects.count(), 1)
+
+    def test_recognises_real_sqlite_lock_errors_only(self):
+        thu_muc = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, thu_muc, ignore_errors=True)
+        duong_dan = os.path.join(thu_muc, "khoa.sqlite3")
+        a = sqlite3.connect(duong_dan, isolation_level=None, timeout=0)
+        b = sqlite3.connect(duong_dan, isolation_level=None, timeout=0)
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        a.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        # Tái hiện lỗi gốc: cả hai cùng đọc rồi cùng ghi -> không nâng được khóa.
+        a.execute("BEGIN")
+        b.execute("BEGIN")
+        a.execute("SELECT count(*) FROM t").fetchall()
+        b.execute("SELECT count(*) FROM t").fetchall()
+        a.execute("INSERT INTO t VALUES (1)")
+
+        def loi_django(sql):
+            try:
+                with DatabaseErrorWrapper(connection):
+                    b.execute(sql)
+            except OperationalError as error:
+                return error
+            self.fail(f"{sql!r} không gây OperationalError")
+
+        loi_khoa = loi_django("INSERT INTO t VALUES (2)")
+        self.assertIn("database is locked", str(loi_khoa))
+        self.assertTrue(services._la_loi_khoa_tam_thoi(loi_khoa))
+        self.assertFalse(services._la_loi_khoa_tam_thoi(loi_django("SELECT * FROM khong_ton_tai")))
+        a.execute("ROLLBACK")
+        b.execute("ROLLBACK")
+
+
+@skipUnless(connection.vendor == "sqlite", "Kiểm thử khóa đặc thù SQLite")
+class LapHoaDonDongThoiSQLiteTests(_DuLieuLapHoaDonMixin, TransactionTestCase):
+    """Nhiều thu ngân lập hóa đơn cùng lúc trên một CSDL SQLite dạng file (luồng thật).
+
+    CSDL test mặc định là SQLite in-memory dùng chung cache – cơ chế khóa khác file
+    thật – nên dữ liệu được sao (backup API) sang một file tạm; mỗi luồng mở kết nối
+    riêng tới file đó, đóng bằng ``connections.close_all()`` khi xong; file bị xóa sau test.
+    """
+
+    SO_LUONG = 6
+
+    def setUp(self):
+        self.tao_du_lieu()
+        thu_muc = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, thu_muc, ignore_errors=True)
+        self.duong_dan = os.path.join(thu_muc, "dong_thoi.sqlite3")
+        connection.ensure_connection()
+        dich = sqlite3.connect(self.duong_dan)
+        try:
+            connection.connection.backup(dich)
+        finally:
+            dich.close()
+        self.lop_ket_noi = type(connections["default"])
+        self.cau_hinh = {**connections["default"].settings_dict, "NAME": self.duong_dan}
+
+    def chay_song_song(self, cong_viec):
+        """Chạy các hàm trong ``cong_viec`` đồng thời, mỗi hàm một luồng/kết nối tới file tạm."""
+        rao = threading.Barrier(len(cong_viec))
+        ket_qua = [None] * len(cong_viec)
+
+        def chay(i, ham):
+            connections["default"] = self.lop_ket_noi(dict(self.cau_hinh), "default")
+            try:
+                connections["default"].ensure_connection()
+                rao.wait(timeout=30)
+                ket_qua[i] = ham()
+            except Exception as error:  # noqa: BLE001 – ghi lại để kiểm tra ở luồng chính
+                ket_qua[i] = error
+            finally:
+                connections.close_all()
+                del connections["default"]
+
+        luong = [threading.Thread(target=chay, args=(i, ham)) for i, ham in enumerate(cong_viec)]
+        for t in luong:
+            t.start()
+        for t in luong:
+            t.join(timeout=60)
+        self.assertFalse(any(t.is_alive() for t in luong), "Luồng lập hóa đơn bị treo")
+        return ket_qua
+
+    def tren_file(self, ham):
+        return self.chay_song_song([ham])[0]
+
+    def test_concurrent_invoices_for_different_carts_all_succeed(self):
+        ket_qua = self.chay_song_song([lambda i=i: self.lap(f"GH{i}") for i in range(self.SO_LUONG)])
+        loi = [r for r in ket_qua if isinstance(r, Exception)]
+        self.assertEqual(loi, [])
+        ma = sorted(hd.pk for hd in ket_qua)
+        self.assertEqual(len(set(ma)), self.SO_LUONG)
+        tien_to = ma[0][:-4]
+        self.assertRegex(tien_to, r"^HD\d{8}$")
+        self.assertEqual(ma, [f"{tien_to}{n:04d}" for n in range(1, self.SO_LUONG + 1)])
+
+        def kiem_tra():
+            return (
+                HoaDon.objects.count(),
+                ChiTietHoaDon.objects.count(),
+                NhatKyThaoTac.objects.filter(hanh_dong="LAP_HOA_DON").count(),
+                sorted(HoaDon.objects.values_list("pk", flat=True)),
+            )
+
+        self.assertEqual(self.tren_file(kiem_tra), (self.SO_LUONG, 2 * self.SO_LUONG, self.SO_LUONG, ma))
+
+    def test_concurrent_invoices_for_same_cart_create_exactly_one(self):
+        ket_qua = self.chay_song_song([lambda: self.lap("GH-CHUNG") for _ in range(self.SO_LUONG)])
+        thanh_cong = [r for r in ket_qua if isinstance(r, HoaDon)]
+        trung = [r for r in ket_qua if isinstance(r, services.HoaDonDaTonTaiError)]
+        self.assertEqual(len(thanh_cong), 1, ket_qua)
+        self.assertEqual(len(trung), self.SO_LUONG - 1, ket_qua)
+        self.assertTrue(all(e.hoa_don.pk == thanh_cong[0].pk for e in trung))
+        self.assertEqual(
+            self.tren_file(lambda: (HoaDon.objects.count(), ChiTietHoaDon.objects.count())), (1, 2)
+        )
