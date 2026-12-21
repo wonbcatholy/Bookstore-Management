@@ -18,11 +18,24 @@ class MenuItem:
     srs: str | None = None
     roles: frozenset[str] | None = None  # None means any authenticated user.
     url_name: str | None = None  # None routes to /modules/<slug>/.
+    extra_active_url_names: tuple[str, ...] = ()
+    back_label: str | None = None
 
     def get_url(self) -> str:
         if self.url_name:
             return reverse(self.url_name)
         return reverse("module_placeholder", kwargs={"slug": self.slug})
+
+    def get_active_urls(self) -> tuple[str, ...]:
+        urls = [self.get_url()]
+        for url_name in self.extra_active_url_names:
+            urls.append(reverse(url_name))
+        return tuple(urls)
+
+    def get_back_label(self) -> str:
+        if self.back_label:
+            return self.back_label
+        return f"Quay lại {self.label.lower()}"
 
     def is_allowed(self, user_roles: set[str]) -> bool:
         if self.roles is None:
@@ -64,6 +77,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-14",
                 roles=frozenset({ADMIN, SALES}),
                 url_name="sales:invoice_list",
+                back_label="Quay lại danh sách hóa đơn",
             ),
             MenuItem(
                 slug="returns",
@@ -82,6 +96,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-12",
                 roles=frozenset({ADMIN, SALES}),
                 url_name="customers:list",
+                back_label="Quay lại danh sách khách hàng",
             ),
             MenuItem(
                 slug="loyalty",
@@ -89,6 +104,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-13",
                 roles=frozenset({ADMIN, SALES}),
                 url_name="customers:loyalty",
+                back_label="Quay lại khách hàng thân thiết",
             ),
         ),
     ),
@@ -101,6 +117,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-06",
                 roles=frozenset({ADMIN, SALES, INVENTORY}),
                 url_name="books:search",
+                back_label="Quay lại tra cứu sách",
             ),
             MenuItem(
                 slug="books",
@@ -108,6 +125,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-07",
                 roles=frozenset({ADMIN, INVENTORY}),
                 url_name="books:manage_list",
+                back_label="Quay lại quản lý sách",
             ),
             MenuItem(
                 slug="catalog",
@@ -115,6 +133,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-08",
                 roles=frozenset({ADMIN, INVENTORY}),
                 url_name="books:catalog_index",
+                back_label="Quay lại danh mục sách",
             ),
             MenuItem(
                 slug="suppliers",
@@ -122,6 +141,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-09",
                 roles=frozenset({ADMIN, INVENTORY}),
                 url_name="inventory:supplier_list",
+                back_label="Quay lại danh sách nhà cung cấp",
             ),
             MenuItem(
                 slug="imports",
@@ -129,6 +149,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-10",
                 roles=frozenset({ADMIN, INVENTORY}),
                 url_name="inventory:import_list",
+                back_label="Quay lại danh sách phiếu nhập sách",
             ),
             MenuItem(
                 slug="stock",
@@ -136,6 +157,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-11",
                 roles=frozenset({ADMIN, SALES, INVENTORY}),
                 url_name="inventory:stock",
+                back_label="Quay lại tồn kho",
             ),
         ),
     ),
@@ -148,6 +170,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-05",
                 roles=frozenset({SALES, INVENTORY}),
                 url_name="staff:attendance_me",
+                back_label="Quay lại chấm công cá nhân",
             ),
             MenuItem(
                 slug="attendance",
@@ -155,6 +178,8 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-05",
                 roles=frozenset({ADMIN}),
                 url_name="staff:attendance_manage",
+                extra_active_url_names=("staff:attendance_adjust",),
+                back_label="Quay lại quản lý chấm công",
             ),
             MenuItem(
                 slug="employees",
@@ -162,6 +187,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-04",
                 roles=frozenset({ADMIN}),
                 url_name="staff:employee_list",
+                back_label="Quay lại danh sách nhân viên",
             ),
         ),
     ),
@@ -174,6 +200,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-02",
                 roles=frozenset({ADMIN}),
                 url_name="accounts:user_list",
+                back_label="Quay lại danh sách tài khoản",
             ),
             MenuItem(
                 slug="roles",
@@ -181,6 +208,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 srs="CN-03",
                 roles=frozenset({ADMIN}),
                 url_name="accounts:role_list",
+                back_label="Quay lại vai trò và phân quyền",
             ),
             MenuItem(
                 slug="reports",
@@ -212,36 +240,100 @@ def get_placeholder_item(slug: str) -> tuple[MenuSection, MenuItem] | None:
 
 
 def _is_path_active(item_url: str, current_path: str) -> bool:
+    if not current_path or not item_url:
+        return False
     if current_path == item_url:
         return True
-    if item_url != "/" and item_url.endswith("/") and current_path.startswith(item_url):
-        return True
+    if item_url != "/" and item_url.endswith("/"):
+        if current_path.startswith(item_url) or current_path == item_url.rstrip("/"):
+            return True
     return False
 
 
-def build_navigation_menu(user_roles: set[str], current_path: str = "") -> list[dict]:
+def _extract_query_param(query_params, key: str) -> str:
+    if query_params is None or not hasattr(query_params, "get"):
+        return ""
+    value = query_params.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def _resolve_active_slug(
+    allowed_slugs: set[str],
+    current_path: str,
+    query_params=None,
+) -> str | None:
+    if not isinstance(current_path, str) or not current_path:
+        return None
+
+    best_slug: str | None = None
+    best_match_len = 0
+    best_matched_url = ""
+
+    for section in MENU_SECTIONS:
+        for item in section.items:
+            for active_url in item.get_active_urls():
+                if (
+                    _is_path_active(active_url, current_path)
+                    and len(active_url) > best_match_len
+                ):
+                    best_slug = item.slug
+                    best_match_len = len(active_url)
+                    best_matched_url = active_url
+
+    if best_slug is None:
+        return None
+
+    # Book detail (/books/<ma_sach>/) opened from the management list passes
+    # ?source=manage. Only trust it when the user's menu contains "Quản lý sách".
+    if (
+        best_slug == "book-search"
+        and "books" in allowed_slugs
+        and current_path not in (best_matched_url, best_matched_url.rstrip("/"))
+        and _extract_query_param(query_params, "source") == "manage"
+    ):
+        return "books"
+
+    if best_slug in allowed_slugs:
+        return best_slug
+    return None
+
+
+def build_navigation_menu(
+    user_roles: set[str],
+    current_path: str = "",
+    query_params=None,
+) -> list[dict]:
     """Build filtered navigation sections for ``user_roles`` with active flags.
 
-    Sections containing no visible items are omitted.
+    Sections containing no visible items are omitted. At most one item is
+    marked active.
     """
+    allowed_slugs = {
+        item.slug
+        for section in MENU_SECTIONS
+        for item in section.items
+        if item.is_allowed(user_roles)
+    }
+    active_slug = _resolve_active_slug(
+        allowed_slugs,
+        current_path,
+        query_params=query_params,
+    )
+
     visible_sections: list[dict] = []
-    max_active_len = 0
     for section in MENU_SECTIONS:
         visible_items = []
         for item in section.items:
-            if not item.is_allowed(user_roles):
+            if item.slug not in allowed_slugs:
                 continue
-            url = item.get_url()
-            matches = _is_path_active(url, current_path)
-            if matches and len(url) > max_active_len:
-                max_active_len = len(url)
             visible_items.append(
                 {
                     "slug": item.slug,
                     "label": item.label,
                     "srs": item.srs,
-                    "url": url,
-                    "is_active": matches,
+                    "url": item.get_url(),
+                    "back_label": item.get_back_label(),
+                    "is_active": item.slug == active_slug,
                     "is_placeholder": item.url_name is None,
                 }
             )
@@ -252,10 +344,35 @@ def build_navigation_menu(user_roles: set[str], current_path: str = "") -> list[
                     "items": visible_items,
                 }
             )
-    if max_active_len:
-        for section in visible_sections:
-            for item in section["items"]:
-                item["is_active"] = (
-                    item["is_active"] and len(item["url"]) == max_active_len
-                )
     return visible_sections
+
+
+def resolve_not_found_back_link(
+    nav_sections: list[dict],
+    current_path: str = "",
+) -> dict[str, str] | None:
+    """Return a module-list back link for the 404 page, or ``None``.
+
+    Only returns a link when ``current_path`` maps to a real (non-placeholder,
+    non-dashboard) module already allowed in ``nav_sections``.
+    """
+    if not nav_sections or not isinstance(current_path, str) or not current_path:
+        return None
+    for section in nav_sections:
+        for item in section.get("items", ()):
+            if not item.get("is_active"):
+                continue
+            if item.get("slug") == "dashboard" or item.get("is_placeholder"):
+                return None
+            url = item.get("url")
+            if not url or current_path == url:
+                return None
+            label = item.get("back_label") or f"Quay lại {item.get('label', '').lower()}"
+            if not label.strip():
+                return None
+            return {
+                "slug": item["slug"],
+                "url": url,
+                "label": label,
+            }
+    return None

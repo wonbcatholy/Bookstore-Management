@@ -28,6 +28,35 @@ Parameters:
             </ul>
         {% endif %}
     </div>
+{% elif field.field.widget.input_type == "radio" %}
+    <fieldset
+        class="form-group form-group--radio radio-group{% if field.errors %} form-group--error{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
+        {% if field.aria_describedby %}aria-describedby="{{ field.aria_describedby }}"{% endif %}
+    >
+        {% if field.label %}
+            <legend class="form-label{% if hide_label %} sr-only{% endif %}">
+                {{ field.label }}{% if field.field.required %}<span class="form-required" aria-hidden="true"> *</span>{% endif %}
+            </legend>
+        {% endif %}
+        <div class="radio-group__list"{% if field.auto_id %} id="{{ field.auto_id }}"{% endif %}>
+            {% for option in field %}
+                <label class="form-check"{% if option.id_for_label %} for="{{ option.id_for_label }}"{% endif %}>
+                    {{ option.tag }}
+                    <span class="form-check__label">{{ option.choice_label }}</span>
+                </label>
+            {% endfor %}
+        </div>
+        {% if field.help_text %}
+            <p class="form-help"{% if field.auto_id %} id="{{ field.auto_id }}_helptext"{% endif %}>{{ field.help_text }}</p>
+        {% endif %}
+        {% if field.errors %}
+            <ul class="form-errors"{% if field.auto_id %} id="{{ field.auto_id }}_error"{% endif %}>
+                {% for error in field.errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+    </fieldset>
 {% else %}
     <div class="form-group{% if field.errors %} form-group--error{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}">
         {% if field.label %}
