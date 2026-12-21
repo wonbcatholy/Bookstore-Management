@@ -35,6 +35,14 @@ Kiểm thử đồng thời dùng luồng thật trên SQLite dạng file (`apps
 | TT-06 | 6 hóa đơn cùng khách, đủ tồn | Tất cả thành công, điểm cộng đủ | `test_all_payments_succeed_when_stock_is_enough` |
 | TT-07 | Nhập và bán cùng một đầu sách cùng lúc | Tồn cuối = tồn đầu + nhập − bán | `test_import_confirmation_and_payments_at_the_same_time` |
 
+### Hồ sơ khách hàng – `apps/customers/test_transactions.py`
+
+| Mã | Kịch bản | Kết quả mong đợi | Test tự động |
+| --- | --- | --- | --- |
+| KH-01 | 8 người cùng thêm khách hàng (3 đợt) | Tất cả thành công, mã liên tiếp không trùng | `test_concurrent_creation_gets_distinct_codes` |
+| KH-02 | Số điện thoại bị người khác lưu trước khi thêm mới | Báo trùng ở trường số điện thoại, không tạo hồ sơ thứ hai | `test_create_reports_duplicate_phone` |
+| KH-03 | Số điện thoại bị người khác lưu trước khi cập nhật | Báo trùng, hồ sơ cũ giữ nguyên | `test_update_reports_duplicate_phone` |
+
 Các luồng thất bại đơn lẻ (thiếu tiền, sai số tiền, thiếu tồn, hóa đơn đã hủy) đã có trong `apps/sales/tests.py` và `apps/inventory/tests.py`.
 
 ## 3. Lỗi phát hiện và đã sửa
@@ -45,7 +53,11 @@ Nguyên nhân: transaction đọc trước rồi mới ghi, SQLite không cho ha
 
 Cách sửa: lấy khóa ghi ngay đầu transaction bằng `apps.common.db.giao_dich_ghi` (cùng cơ chế đã dùng khi lập hóa đơn).
 
+**Thêm khách hàng đồng thời cũng bị `database is locked`** (7/8 yêu cầu), cùng nguyên nhân và cùng cách sửa trong `KhachHang.save`. Ngoài ra, hai yêu cầu lưu cùng số điện thoại có thể cùng qua bước kiểm tra của biểu mẫu, khiến yêu cầu sau gặp `IntegrityError`; nay báo lỗi ở trường số điện thoại.
+
 ## 4. Giới hạn và phần chưa xác minh
+
+- Thêm khách hàng qua Django Admin vẫn có thể gặp `database is locked` khi trùng thời điểm, vì Admin đọc CSDL trong transaction trước khi lưu.
 
 - Chỉ kiểm thử trên SQLite. Nếu triển khai bằng PostgreSQL/MySQL thì cần chạy lại TT-04 đến TT-07 trên CSDL đó.
 - Yêu cầu chờ quá 5 giây (busy timeout mặc định) vẫn được báo “chưa hoàn tất” và người dùng thử lại; chưa đo tải theo NFR-PER-02.

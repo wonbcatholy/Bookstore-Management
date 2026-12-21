@@ -5,8 +5,10 @@ import uuid
 
 from django.conf import settings
 from django.core.validators import RegexValidator
-from django.db import models, transaction
+from django.db import models
 from django.utils import timezone
+
+from apps.common.db import giao_dich_ghi
 
 MA_KHACH_HANG_PREFIX = "KH"
 MA_KHACH_HANG_DO_DAI_SO = 4
@@ -104,7 +106,9 @@ class KhachHang(models.Model):
             return super().save(*args, **kwargs)
         kwargs["force_insert"] = True
         try:
-            with transaction.atomic():
+            # Giữ khóa ghi trước khi đọc mã lớn nhất, để nhiều người thêm khách
+            # cùng lúc được xếp hàng thay vì lỗi "database is locked".
+            with giao_dich_ghi(KhachHang):
                 self.ma_khach_hang = self.sinh_ma_khach_hang()
                 return super().save(*args, **kwargs)
         except Exception:

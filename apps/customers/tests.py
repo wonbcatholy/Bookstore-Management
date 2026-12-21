@@ -163,6 +163,19 @@ class KhachHangViewTests(TestCase):
                 response = self.client.get(reverse("customers:list"), {"q": keyword})
                 self.assertEqual(self._codes(response), expected)
 
+    def test_search_name_ignores_case_and_vietnamese_marks(self):
+        self.client.force_login(self.sales)
+        cases = {
+            "nguyễn thị": [self.lan.pk],
+            "TRẦN": [self.minh.pk],
+            "võ quốc bảo": [self.bao.pk],
+            "vo quoc": [self.bao.pk],
+        }
+        for keyword, expected in cases.items():
+            with self.subTest(keyword=keyword):
+                response = self.client.get(reverse("customers:list"), {"q": keyword})
+                self.assertEqual(self._codes(response), expected)
+
     def test_filter_by_status_combined_with_keyword(self):
         self.client.force_login(self.sales)
         response = self.client.get(
