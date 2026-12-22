@@ -3,6 +3,7 @@
 from datetime import time, timedelta
 from io import StringIO
 import re
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
@@ -298,6 +299,179 @@ class SeedStaffCommandTests(TestCase):
         self.assertEqual(existing_by_cccd.phone, "0988777666")
         self.assertEqual(existing_by_user.full_name, "Quản trị viên sẵn có")
         self.assertEqual(existing_by_user.phone, "0977666555")
+
+        # Colliding employees matched only by phone/citizen_id receive NO seeded attendance or history
+        self.assertEqual(Attendance.objects.filter(employee=existing_by_phone).count(), 0)
+        self.assertEqual(
+            AttendanceHistory.objects.filter(attendance__employee=existing_by_phone).count(),
+            0,
+        )
+        self.assertEqual(Attendance.objects.filter(employee=existing_by_cccd).count(), 0)
+        self.assertEqual(
+            AttendanceHistory.objects.filter(attendance__employee=existing_by_cccd).count(),
+            0,
+        )
+        self.assertFalse(Employee.objects.filter(user=users["sales_demo"]).exists())
+        self.assertFalse(Employee.objects.filter(user=users["inventory_demo"]).exists())
+
+    def test_colliding_unlinked_employee_for_unlinked_spec_receives_no_attendance(self):
+        users = self._seed_demo_users()
+        today = timezone.localdate()
+        working_1_spec = next(s for s in DEMO_EMPLOYEES if s.key == "working_1")
+
+        # Even if an unlinked employee pre-exists with working_1's exact phone (or attributes),
+        # it was not created by this seed and must not receive attendance or adjustment history.
+        colliding_unlinked = services.create_employee(
+            users["admin_demo"],
+            {
+                "full_name": "Nhân viên ngoài seed",
+                "phone": working_1_spec.phone,
+                "hire_date": today - timedelta(days=60),
+            },
+        )
+        other_user = User.objects.create_user(username="other_real_user", password="Demo@12345")
+        sales_spec = next(s for s in DEMO_EMPLOYEES if s.key == "sales")
+        colliding_other_user = services.create_employee(
+            users["admin_demo"],
+            {
+                "full_name": "Nhân viên tài khoản khác",
+                "phone": sales_spec.phone,
+                "hire_date": today - timedelta(days=60),
+            },
+        )
+        colliding_other_user.user = other_user
+        colliding_other_user.save(update_fields=["user"])
+
+        call_command("seed_staff", stdout=StringIO())
+
+        colliding_unlinked.refresh_from_db()
+        colliding_other_user.refresh_from_db()
+        self.assertEqual(colliding_unlinked.full_name, "Nhân viên ngoài seed")
+        self.assertEqual(colliding_other_user.user_id, other_user.pk)
+        self.assertEqual(Attendance.objects.filter(employee=colliding_unlinked).count(), 0)
+        self.assertEqual(
+            AttendanceHistory.objects.filter(attendance__employee=colliding_unlinked).count(),
+            0,
+        )
+        self.assertEqual(Attendance.objects.filter(employee=colliding_other_user).count(), 0)
+        self.assertEqual(
+            AttendanceHistory.objects.filter(attendance__employee=colliding_other_user).count(),
+            0,
+        )
+
+    def test_existing_employee_for_same_linked_user_gets_seeded_only_if_no_attendance_yet(self):
+        users = self._seed_demo_users()
+        today = timezone.localdate()
+
+        sales_emp = services.create_employee(
+            users["admin_demo"],
+            {
+                "full_name": "NV Bán Hàng Có Sẵn",
+                "phone": "0988111222",
+                "hire_date": today - timedelta(days=90),
+            },
+        )
+        sales_emp.user = users["sales_demo"]
+        sales_emp.save(update_fields=["user"])
+
+        inv_emp = services.create_employee(
+            users["admin_demo"],
+            {
+                "full_name": "NV Kho Đã Chấm Công",
+                "phone": "0988111333",
+                "hire_date": today - timedelta(days=90),
+            },
+        )
+        inv_emp.user = users["inventory_demo"]
+        inv_emp.save(update_fields=["user"])
+        services.check_in(users["inventory_demo"])
+
+        call_command("seed_staff", stdout=StringIO())
+
+        sales_emp.refresh_from_db()
+        inv_emp.refresh_from_db()
+        self.assertEqual(sales_emp.full_name, "NV Bán Hàng Có Sẵn")
+        self.assertEqual(sales_emp.phone, "0988111222")
+        # Linked demo account without prior attendance gets its 9 seeded attendance rows & 1 adjustment
+        self.assertEqual(Attendance.objects.filter(employee=sales_emp).count(), 9)
+        self.assertEqual(
+            AttendanceHistory.objects.filter(attendance__employee=sales_emp).count(),
+            1,
+        )
+        # Linked demo account that already had an attendance record is untouched
+        self.assertEqual(Attendance.objects.filter(employee=inv_emp).count(), 1)
+        self.assertEqual(
+            AttendanceHistory.objects.filter(attendance__employee=inv_emp).count(),
+            0,
+        )
+
+    def test_rerun_on_mocked_later_date_creates_nothing_and_preserves_absence(self):
+        users = self._seed_demo_users()
+        base_today = timezone.localdate()
+
+        call_command("seed_staff", stdout=StringIO())
+
+        sales_emp = Employee.objects.get(user=users["sales_demo"])
+        self.assertEqual(Attendance.objects.filter(employee=sales_emp).count(), 9)
+
+        emp_snapshot = list(
+            Employee.objects.order_by("pk").values(
+                "pk", "code", "full_name", "phone", "citizen_id", "status", "user_id"
+            )
+        )
+        att_snapshot = list(
+            Attendance.objects.order_by("pk").values(
+                "pk", "employee_id", "work_date", "check_in", "check_out"
+            )
+        )
+        hist_snapshot = list(
+            AttendanceHistory.objects.order_by("pk").values(
+                "pk", "attendance_id", "old_check_in", "old_check_out",
+                "new_check_in", "new_check_out", "edited_by_id", "reason"
+            )
+        )
+        audit_count = AuditLog.objects.count()
+
+        for days_later in (1, 5, 14, 30):
+            later_date = base_today + timedelta(days=days_later)
+            with self.subTest(days_later=days_later):
+                out = StringIO()
+                with mock.patch(
+                    "apps.staff.management.commands.seed_staff.timezone.localdate",
+                    return_value=later_date,
+                ):
+                    call_command("seed_staff", stdout=out)
+
+                output = out.getvalue()
+                self.assertIn("nhân viên (tạo mới 0, bỏ qua 6)", output)
+                self.assertIn("chấm công (tạo mới 0, bỏ qua 39)", output)
+                self.assertIn("điều chỉnh (tạo mới 0, bỏ qua 3)", output)
+                self.assertEqual(
+                    list(
+                        Employee.objects.order_by("pk").values(
+                            "pk", "code", "full_name", "phone", "citizen_id", "status", "user_id"
+                        )
+                    ),
+                    emp_snapshot,
+                )
+                self.assertEqual(
+                    list(
+                        Attendance.objects.order_by("pk").values(
+                            "pk", "employee_id", "work_date", "check_in", "check_out"
+                        )
+                    ),
+                    att_snapshot,
+                )
+                self.assertEqual(
+                    list(
+                        AttendanceHistory.objects.order_by("pk").values(
+                            "pk", "attendance_id", "old_check_in", "old_check_out",
+                            "new_check_in", "new_check_out", "edited_by_id", "reason"
+                        )
+                    ),
+                    hist_snapshot,
+                )
+                self.assertEqual(AuditLog.objects.count(), audit_count)
 
     def test_seeded_data_works_with_cn04_and_cn05_screens(self):
         from django.urls import reverse

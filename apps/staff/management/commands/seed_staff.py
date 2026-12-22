@@ -153,31 +153,65 @@ def _normal_times(emp_idx: int, day_idx: int, work_date: date) -> tuple[time, ti
     return check_in_dt.time(), check_out_dt.time()
 
 
-def _find_existing_employee(spec: EmployeeSpec, linked_user) -> Employee | None:
+def _find_existing_matches(
+    spec: EmployeeSpec, linked_user
+) -> tuple[Employee | None, Employee | None]:
     query = Q(phone=spec.phone)
     if spec.citizen_id:
         query |= Q(citizen_id=spec.citizen_id)
-    existing = Employee.objects.filter(query).first()
-    if existing is None and linked_user is not None:
-        existing = Employee.objects.filter(user=linked_user).first()
-    return existing
+    existing_by_key = Employee.objects.filter(query).first()
+    existing_by_user = (
+        Employee.objects.filter(user=linked_user).first()
+        if linked_user is not None
+        else None
+    )
+    return existing_by_key, existing_by_user
+
+
+def _matches_unlinked_demo_spec(emp: Employee, spec: EmployeeSpec) -> bool:
+    return (
+        emp.user_id is None
+        and emp.full_name == spec.full_name
+        and emp.phone == spec.phone
+        and (emp.citizen_id or "") == spec.citizen_id
+        and emp.email == spec.email
+        and emp.address == spec.address
+    )
 
 
 def _seed_employees(
     users_by_name: dict[str, object],
     admin_demo,
     today: date,
-) -> tuple[dict[str, Employee], int, int]:
-    employees_by_key: dict[str, Employee] = {}
+) -> tuple[dict[str, tuple[Employee, bool]], int, int]:
+    """Return attendance-eligible demo employees keyed by ``spec.key``.
+
+    Existing employees matched only by phone/CCCD (not linked to the demo
+    account and not created by this seed) are never modified and excluded from
+    seeded attendance.
+    """
+    attendance_targets: dict[str, tuple[Employee, bool]] = {}
     created_count = 0
     skipped_count = 0
 
     for spec in DEMO_EMPLOYEES:
         linked_user = users_by_name[spec.username] if spec.username else None
-        existing = _find_existing_employee(spec, linked_user)
-        if existing is not None:
-            employees_by_key[spec.key] = existing
+        existing_by_key, existing_by_user = _find_existing_matches(spec, linked_user)
+
+        if existing_by_key is not None or existing_by_user is not None:
             skipped_count += 1
+            if spec.key in ATTENDANCE_EMPLOYEE_KEYS:
+                if existing_by_user is not None:
+                    # Exact demo employee linked to this demo account.
+                    attendance_targets[spec.key] = (existing_by_user, False)
+                elif (
+                    linked_user is None
+                    and existing_by_key is not None
+                    and _matches_unlinked_demo_spec(existing_by_key, spec)
+                    and Attendance.objects.filter(employee=existing_by_key).exists()
+                ):
+                    # Previously seeded unlinked demo employee (used for skipped counts).
+                    attendance_targets[spec.key] = (existing_by_key, True)
             continue
 
         emp = services.create_employee(
@@ -203,14 +237,23 @@ def _seed_employees(
                 today - timedelta(days=spec.stop_days_ago),
             )
 
-        employees_by_key[spec.key] = emp
+        if spec.key in ATTENDANCE_EMPLOYEE_KEYS:
+            attendance_targets[spec.key] = (emp, False)
         created_count += 1
 
-    return employees_by_key, created_count, skipped_count
+    return attendance_targets, created_count, skipped_count
+
+
+def _planned_attendance_count(emp_key: str) -> int:
+    return sum(1 for day_idx in range(10) if (emp_key, day_idx) != ABSENT_SLOT)
+
+
+def _planned_adjustment_count(emp_key: str) -> int:
+    return sum(1 for day_idx in range(10) if (emp_key, day_idx) in ADJUSTMENT_SPECS)
 
 
 def _seed_attendance(
-    employees_by_key: dict[str, Employee],
+    attendance_targets: dict[str, tuple[Employee, bool]],
     admin_demo,
     today: date,
 ) -> tuple[int, int, int, int]:
@@ -223,8 +266,21 @@ def _seed_attendance(
     adj_skipped = 0
 
     for emp_idx, emp_key in enumerate(ATTENDANCE_EMPLOYEE_KEYS):
-        emp = employees_by_key.get(emp_key)
-        if emp is None or emp.status != Employee.WORKING:
+        target = attendance_targets.get(emp_key)
+        if target is None:
+            continue
+        emp, skip_only = target
+        if emp.status != Employee.WORKING:
+            continue
+
+        # Once a demo employee has any attendance record, never create, fill,
+        # or adjust attendance for that employee again, on any date.
+        if Attendance.objects.filter(employee=emp).exists():
+            att_skipped += _planned_attendance_count(emp_key)
+            adj_skipped += _planned_adjustment_count(emp_key)
+            continue
+
+        if skip_only:
             continue
 
         for day_idx, work_date in enumerate(weekdays):
@@ -235,12 +291,6 @@ def _seed_attendance(
 
             slot = (emp_key, day_idx)
             if slot == ABSENT_SLOT:
-                continue
-
-            if Attendance.objects.filter(employee=emp, work_date=work_date).exists():
-                att_skipped += 1
-                if slot in ADJUSTMENT_SPECS:
-                    adj_skipped += 1
                 continue
 
             if slot == FORGOT_CHECKOUT_SLOT:
@@ -310,11 +360,11 @@ class Command(BaseCommand):
         admin_demo = users_by_name["admin_demo"]
         today = timezone.localdate()
 
-        employees_by_key, emp_created, emp_skipped = _seed_employees(
+        attendance_targets, emp_created, emp_skipped = _seed_employees(
             users_by_name, admin_demo, today
         )
         att_created, att_skipped, adj_created, adj_skipped = _seed_attendance(
-            employees_by_key, admin_demo, today
+            attendance_targets, admin_demo, today
         )
 
         self.stdout.write(

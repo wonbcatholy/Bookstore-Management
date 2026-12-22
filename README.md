@@ -157,7 +157,7 @@ python manage.py seed_data        # dữ liệu mẫu: 202 sách, tác giả, th
 python manage.py seed_demo_users  # tài khoản demo (admin_demo, sales_demo, inventory_demo), xem mục 12
 python manage.py seed_staff       # dữ liệu mẫu: 6 nhân viên và chấm công 14 ngày gần nhất (yêu cầu seed_demo_users)
 python manage.py seed_suppliers   # dữ liệu mẫu: 5 nhà cung cấp
-python manage.py seed_imports     # dữ liệu mẫu: 20 phiếu nhập (cộng tồn kho cho các phiếu đã xác nhận)
+python manage.py seed_imports     # dữ liệu mẫu: 20 phiếu nhập (cộng tồn kho cho các phiếu đã xác nhận; yêu cầu seed_data, seed_demo_users, seed_suppliers)
 python manage.py seed_customers   # dữ liệu mẫu: 5 khách hàng
 python manage.py seed_invoices    # dữ liệu mẫu: 5 hóa đơn của sales_demo (3 đã thanh toán)
 python manage.py runserver
@@ -173,7 +173,7 @@ python manage.py seed_data        # bổ sung dữ liệu sách và danh mục m
 python manage.py seed_demo_users  # đảm bảo tài khoản demo đã tồn tại
 python manage.py seed_staff       # bổ sung nhân viên và chấm công mẫu còn thiếu (yêu cầu seed_demo_users)
 python manage.py seed_suppliers   # bổ sung nhà cung cấp mẫu còn thiếu
-python manage.py seed_imports     # tạo 20 phiếu nhập mẫu nếu chưa có (yêu cầu 3 lệnh seed trên)
+python manage.py seed_imports     # tạo 20 phiếu nhập mẫu nếu chưa có (yêu cầu seed_data, seed_demo_users, seed_suppliers)
 python manage.py seed_customers   # bổ sung khách hàng mẫu còn thiếu
 python manage.py seed_invoices    # tạo hóa đơn mẫu nếu chưa có (yêu cầu các lệnh seed trên)
 ```
