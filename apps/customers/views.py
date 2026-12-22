@@ -6,12 +6,14 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from apps.accounts.roles import ADMIN, SALES
 from apps.common.context_processors import get_request_user_roles
+from apps.common.search import khoa_khop_tu_khoa
 
 from . import services
 from .forms import KhachHangForm, KhachHangSearchForm, NgungHoatDongForm
@@ -61,7 +63,7 @@ def _search_customers(request, base_queryset):
         trang_thai = search_form.cleaned_data["trang_thai"]
         if keyword:
             customers = customers.filter(
-                Q(ho_ten__icontains=keyword)
+                Q(pk__in=khoa_khop_tu_khoa(base_queryset, keyword, "ho_ten"))
                 | Q(so_dien_thoai__icontains=keyword.replace(" ", ""))
                 | Q(email__icontains=keyword)
                 | Q(ma_khach_hang__iexact=keyword)
@@ -111,11 +113,27 @@ def customer_detail(request, ma_khach_hang):
     return render(request, "customers/customer_detail.html", context)
 
 
+def _luu_ho_so(form):
+    """Lưu hồ sơ; trả ``None`` nếu người khác vừa lưu cùng số điện thoại.
+
+    Biểu mẫu kiểm tra trùng trước khi lưu, nên giữa hai bước đó yêu cầu khác vẫn
+    có thể chiếm mất số; ràng buộc UNIQUE chặn lại và lỗi được gắn vào trường.
+    """
+    try:
+        with transaction.atomic():
+            return form.save()
+    except IntegrityError:
+        trung = KhachHang.objects.filter(so_dien_thoai=form.cleaned_data["so_dien_thoai"])
+        if not trung.exclude(pk=form.instance.pk).exists():
+            raise
+        form.add_error("so_dien_thoai", "Số điện thoại đã thuộc về một hồ sơ khách hàng khác.")
+        return None
+
+
 @customer_role_required
 def customer_create(request):
     form = KhachHangForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        customer = form.save()
+    if request.method == "POST" and form.is_valid() and (customer := _luu_ho_so(form)):
         messages.success(
             request,
             f"Đã thêm khách hàng {customer.ma_khach_hang} - {customer.ho_ten}.",
@@ -133,8 +151,7 @@ def customer_create(request):
 def customer_update(request, ma_khach_hang):
     customer = get_object_or_404(KhachHang, pk=ma_khach_hang)
     form = KhachHangForm(request.POST or None, instance=customer)
-    if request.method == "POST" and form.is_valid():
-        form.save()
+    if request.method == "POST" and form.is_valid() and _luu_ho_so(form):
         messages.success(request, f"Đã cập nhật thông tin khách hàng {customer.ma_khach_hang}.")
         return redirect("customers:detail", ma_khach_hang=customer.ma_khach_hang)
 

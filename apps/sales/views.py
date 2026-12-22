@@ -23,6 +23,8 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
 from apps.accounts.roles import ADMIN, SALES
+from apps.common.search import khoa_khop_tu_khoa
+from apps.customers.models import KhachHang
 from apps.customers.services import DiemError
 from apps.inventory.services import KhongDuTonError, TonKhoError
 
@@ -82,7 +84,7 @@ def _filter_invoices(request, queryset):
             keyword = data["q"]
             queryset = queryset.filter(
                 Q(ma_hoa_don__icontains=keyword)
-                | Q(khach_hang__ho_ten__icontains=keyword)
+                | Q(khach_hang_id__in=khoa_khop_tu_khoa(KhachHang.objects.all(), keyword, "ho_ten"))
                 | Q(khach_hang__so_dien_thoai__icontains=keyword.replace(" ", ""))
                 | Q(khach_hang__ma_khach_hang__iexact=keyword)
             )

@@ -339,6 +339,15 @@ class HoaDonViewTests(SalesTestBase):
         response = self.client.get(url, {"tu_ngay": "2026-12-20", "den_ngay": "2026-12-01"})
         self.assertContains(response, "Đến ngày phải sau")
 
+    def test_search_customer_name_ignores_case_and_vietnamese_marks(self):
+        self.login(self.admin)
+        url = reverse("sales:invoice_list")
+        for keyword in ("nguyễn văn", "NGUYỄN", "nguyen van a"):
+            with self.subTest(keyword=keyword):
+                response = self.client.get(url, {"q": keyword})
+                self.assertContains(response, self.hd_own.pk)
+                self.assertNotContains(response, self.hd_other.pk)
+
     def test_detail_print_and_export_use_saved_data(self):
         Sach.objects.filter(pk="S01").update(ten_sach="Tên mới", gia_ban_hien_hanh=999000)
         self.login(self.sales)

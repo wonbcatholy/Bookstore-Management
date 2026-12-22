@@ -193,6 +193,14 @@ class StockListViewTests(InventoryDataMixin, TestCase):
             ["S03"],
         )
 
+    def test_search_title_ignores_case_and_vietnamese_marks(self):
+        self.client.force_login(self.users[SALES])
+        url = reverse("inventory:stock")
+        cases = {"lập trình": ["S01"], "CƠ SỞ": ["S02"], "co so du lieu": ["S02"]}
+        for keyword, expected in cases.items():
+            with self.subTest(keyword=keyword):
+                self.assertEqual(self._codes(self.client.get(url, {"q": keyword})), expected)
+
     def test_page_is_read_only(self):
         self.client.force_login(self.users[ADMIN])
         response = self.client.get(reverse("inventory:stock"))

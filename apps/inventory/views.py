@@ -9,6 +9,7 @@ from django.shortcuts import render
 from apps.accounts.roles import ADMIN, INVENTORY, SALES
 from apps.books.models import Sach, TrangThaiKinhDoanh
 from apps.common.context_processors import get_request_user_roles
+from apps.common.search import khoa_khop_tu_khoa
 
 from .forms import TonKhoSearchForm
 
@@ -31,7 +32,7 @@ def stock_list(request):
         if data["q"]:
             books = books.filter(
                 Q(ma_sach__icontains=data["q"])
-                | Q(ten_sach__icontains=data["q"])
+                | Q(pk__in=khoa_khop_tu_khoa(Sach.objects.all(), data["q"], "ten_sach"))
                 | Q(isbn__icontains=data["q"].replace("-", ""))
             )
             is_filtered = True
