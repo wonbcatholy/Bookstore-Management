@@ -105,7 +105,7 @@
                                     <td role="cell" class="list-table__primary"><a class="list-table__title invoice-code" href="{% url 'sales:invoice_detail' hoa_don.ma_hoa_don %}">{{ hoa_don.ma_hoa_don }}</a></td>
                                     <td role="cell" class="list-table__nowrap" data-label="Thời gian">{{ hoa_don.ngay_lap|date:"d/m/Y H:i" }}</td>
                                     <td role="cell" class="list-table__num list-table__nowrap" data-label="Tổng tiền">{{ hoa_don.tong_thanh_toan|vnd }}</td>
-                                    <td role="cell" class="list-table__status">{% include "sales/_payment_badge.html" with hoa_don=hoa_don only %}</td>
+                                    <td role="cell" class="list-table__status">{% include "sales/_status_badges.html" with hoa_don=hoa_don only %}</td>
                                 </tr>
                             {% endfor %}
                         </tbody>

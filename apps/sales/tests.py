@@ -414,6 +414,241 @@ class HoaDonViewTests(SalesTestBase):
         self.login(self.sales)
         self.assertContains(self.client.get(reverse("sales:invoice_list")), f'href="{reverse("sales:invoice_list")}"')
 
+    def test_document_and_payment_statuses_are_shown_separately_everywhere(self):
+        import re
+        from django.template.loader import render_to_string
+        from .forms import ThanhToanForm
+
+        # 1. Cancelled + PAID invoice
+        hd_cancel_paid = self.lap("GH_CANCEL_PAID", ma_khach_hang=self.khach.pk)
+        self.tra(hd_cancel_paid)
+        HoaDon.objects.filter(pk=hd_cancel_paid.pk).update(
+            trang_thai_chung_tu=TrangThaiChungTu.DA_HUY
+        )
+
+        # 2. Cancelled + UNPAID invoice
+        hd_cancel_unpaid = self.lap("GH_CANCEL_UNPAID", ma_khach_hang=self.khach.pk)
+        HoaDon.objects.filter(pk=hd_cancel_unpaid.pk).update(
+            trang_thai_chung_tu=TrangThaiChungTu.DA_HUY
+        )
+
+        # 3. Draft (NHAP) + UNPAID invoice
+        hd_draft = self.lap("GH_DRAFT", ma_khach_hang=self.khach.pk)
+        HoaDon.objects.filter(pk=hd_draft.pk).update(
+            trang_thai_chung_tu=TrangThaiChungTu.NHAP
+        )
+
+        # 4. Confirmed (DA_XAC_NHAN) + PAID invoice
+        hd_confirmed_paid = self.lap("GH_CONF_PAID", ma_khach_hang=self.khach.pk)
+        self.tra(hd_confirmed_paid)
+
+        badge_paid = '<span class="badge badge--dot badge--success">Đã thanh toán</span>'
+        badge_unpaid = '<span class="badge badge--dot badge--warning">Chưa thanh toán</span>'
+        badge_cancelled = '<span class="badge badge--dot badge--neutral">Đã hủy</span>'
+        badge_draft = '<span class="badge badge--dot badge--warning">Nháp</span>'
+        badge_confirmed = '<span class="badge badge--dot badge--success">Đã xác nhận</span>'
+
+        def row_html(page_html: str, invoice_code: str) -> str:
+            match = re.search(
+                rf"<tr\b[^>]*>[\s\S]*?{re.escape(invoice_code)}[\s\S]*?</tr>",
+                page_html,
+            )
+            self.assertIsNotNone(match, f"Row for {invoice_code} not found")
+            return match.group(0)
+
+        self.login(self.admin)
+
+        # Invoice list: DA_XAC_NHAN shows payment only; DA_HUY & NHAP show both badges.
+        list_html = self.client.get(reverse("sales:invoice_list")).content.decode("utf-8")
+        r_cancel_paid = row_html(list_html, hd_cancel_paid.pk)
+        self.assertIn(badge_cancelled, r_cancel_paid)
+        self.assertIn(badge_paid, r_cancel_paid)
+
+        r_cancel_unpaid = row_html(list_html, hd_cancel_unpaid.pk)
+        self.assertIn(badge_cancelled, r_cancel_unpaid)
+        self.assertIn(badge_unpaid, r_cancel_unpaid)
+
+        r_draft = row_html(list_html, hd_draft.pk)
+        self.assertIn(badge_draft, r_draft)
+        self.assertIn(badge_unpaid, r_draft)
+
+        r_conf_paid = row_html(list_html, hd_confirmed_paid.pk)
+        self.assertIn(badge_paid, r_conf_paid)
+        self.assertNotIn(badge_confirmed, r_conf_paid)
+        self.assertNotIn(badge_cancelled, r_conf_paid)
+
+        # Customer detail recent-invoices table: same rule.
+        cust_html = self.client.get(
+            reverse("customers:detail", args=[self.khach.pk])
+        ).content.decode("utf-8")
+        c_cancel_paid = row_html(cust_html, hd_cancel_paid.pk)
+        self.assertIn(badge_cancelled, c_cancel_paid)
+        self.assertIn(badge_paid, c_cancel_paid)
+        c_cancel_unpaid = row_html(cust_html, hd_cancel_unpaid.pk)
+        self.assertIn(badge_cancelled, c_cancel_unpaid)
+        self.assertIn(badge_unpaid, c_cancel_unpaid)
+        c_draft = row_html(cust_html, hd_draft.pk)
+        self.assertIn(badge_draft, c_draft)
+        self.assertIn(badge_unpaid, c_draft)
+        c_conf_paid = row_html(cust_html, hd_confirmed_paid.pk)
+        self.assertIn(badge_paid, c_conf_paid)
+        self.assertNotIn(badge_confirmed, c_conf_paid)
+
+        # Invoice detail: "Chứng từ" row has document badge, "Thanh toán" row has payment badge only.
+        detail_cp = self.client.get(
+            reverse("sales:invoice_detail", args=[hd_cancel_paid.pk])
+        ).content.decode("utf-8")
+        self.assertRegex(
+            detail_cp,
+            rf"<dt>Chứng từ</dt>\s*<dd>\s*{re.escape(badge_cancelled)}\s*</dd>",
+        )
+        self.assertRegex(
+            detail_cp,
+            rf"<dt>Thanh toán</dt>\s*<dd>\s*{re.escape(badge_paid)}\s*</dd>",
+        )
+
+        detail_cu = self.client.get(
+            reverse("sales:invoice_detail", args=[hd_cancel_unpaid.pk])
+        ).content.decode("utf-8")
+        self.assertRegex(
+            detail_cu,
+            rf"<dt>Chứng từ</dt>\s*<dd>\s*{re.escape(badge_cancelled)}\s*</dd>",
+        )
+        self.assertRegex(
+            detail_cu,
+            rf"<dt>Thanh toán</dt>\s*<dd>\s*{re.escape(badge_unpaid)}\s*</dd>",
+        )
+        self.assertIn("Hóa đơn đã hủy và chưa được thanh toán.", detail_cu)
+        self.assertNotIn("Tồn kho chỉ giảm khi thanh toán thành công", detail_cu)
+
+        detail_draft = self.client.get(
+            reverse("sales:invoice_detail", args=[hd_draft.pk])
+        ).content.decode("utf-8")
+        self.assertRegex(
+            detail_draft,
+            rf"<dt>Chứng từ</dt>\s*<dd>\s*{re.escape(badge_draft)}\s*</dd>",
+        )
+        self.assertRegex(
+            detail_draft,
+            rf"<dt>Thanh toán</dt>\s*<dd>\s*{re.escape(badge_unpaid)}\s*</dd>",
+        )
+        self.assertIn("Hóa đơn đang ở trạng thái nháp và chưa được thanh toán.", detail_draft)
+        self.assertNotIn("Tồn kho chỉ giảm khi thanh toán thành công", detail_draft)
+
+        detail_own = self.client.get(
+            reverse("sales:invoice_detail", args=[self.hd_own.pk])
+        ).content.decode("utf-8")
+        self.assertRegex(
+            detail_own,
+            rf"<dt>Chứng từ</dt>\s*<dd>\s*{re.escape(badge_confirmed)}\s*</dd>",
+        )
+        self.assertRegex(
+            detail_own,
+            rf"<dt>Thanh toán</dt>\s*<dd>\s*{re.escape(badge_unpaid)}\s*</dd>",
+        )
+        self.assertIn("Tồn kho chỉ giảm khi thanh toán thành công", detail_own)
+
+        # Print view: cancelled shows Đã hủy + payment, draft shows Nháp + payment, confirmed prints as today.
+        print_cp = self.client.get(reverse("sales:invoice_print", args=[hd_cancel_paid.pk]))
+        self.assertContains(print_cp, '<span class="stamp cancelled">Đã hủy</span>', html=True)
+        self.assertContains(print_cp, '<span class="stamp paid">Đã thanh toán</span>', html=True)
+
+        print_cu = self.client.get(reverse("sales:invoice_print", args=[hd_cancel_unpaid.pk]))
+        self.assertContains(print_cu, '<span class="stamp cancelled">Đã hủy</span>', html=True)
+        self.assertContains(print_cu, '<span class="stamp unpaid">Chưa thanh toán</span>', html=True)
+
+        print_draft = self.client.get(reverse("sales:invoice_print", args=[hd_draft.pk]))
+        self.assertContains(print_draft, '<span class="stamp draft">Nháp</span>', html=True)
+        self.assertContains(print_draft, '<span class="stamp unpaid">Chưa thanh toán</span>', html=True)
+
+        print_conf = self.client.get(reverse("sales:invoice_print", args=[hd_confirmed_paid.pk]))
+        self.assertContains(print_conf, '<span class="stamp paid">Đã thanh toán</span>', html=True)
+        self.assertNotContains(print_conf, "Đã xác nhận")
+        self.assertNotContains(print_conf, "Đã hủy")
+        self.assertNotContains(print_conf, "Nháp")
+
+        # Payment page template uses separate status badges too.
+        hd_cancel_paid.refresh_from_db()
+        pay_tpl = render_to_string(
+            "sales/invoice_payment.html",
+            {
+                "hoa_don": hd_cancel_paid,
+                "form": ThanhToanForm(),
+                "con_thieu": 0,
+                "tien_mat": PhuongThucThanhToan.TIEN_MAT,
+                "chuyen_khoan": PhuongThucThanhToan.CHUYEN_KHOAN,
+            },
+        )
+        self.assertIn(badge_cancelled, pay_tpl)
+        self.assertIn(badge_paid, pay_tpl)
+
+        # Invoice list CSV export appends "Chứng từ" as the last column.
+        csv_res = self.client.get(reverse("sales:invoice_list") + "?export=csv")
+        rows = list(csv.reader(io.StringIO(csv_res.content.decode("utf-8-sig"), newline="")))
+        self.assertEqual(
+            rows[0],
+            ["Mã hóa đơn", "Thời gian lập", "Nhân viên lập", "Khách hàng", "Tổng thanh toán", "Thanh toán", "Chứng từ"],
+        )
+        by_code = {row[0]: row for row in rows[1:]}
+        self.assertEqual(by_code[hd_cancel_paid.pk][5:], ["Đã thanh toán", "Đã hủy"])
+        self.assertEqual(by_code[hd_cancel_unpaid.pk][5:], ["Chưa thanh toán", "Đã hủy"])
+        self.assertEqual(by_code[hd_draft.pk][5:], ["Chưa thanh toán", "Nháp"])
+        self.assertEqual(by_code[hd_confirmed_paid.pk][5:], ["Đã thanh toán", "Đã xác nhận"])
+
+    def test_payment_form_button_order_and_submit_disable_js(self):
+        self.login(self.sales)
+        res = self.client.get(reverse("sales:invoice_payment", args=[self.hd_own.pk]))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+        submit_idx = html.index('id="payment-submit"')
+        back_idx = html.index(">Quay lại</a>")
+        self.assertLess(submit_idx, back_idx)
+        self.assertIn('getElementById("payment-submit")', html)
+        self.assertIn("button.disabled = true;", html)
+
+    def test_invoice_list_filter_has_no_error_summary_and_wraps_mobile_customer_value(self):
+        from django.template.loader import render_to_string
+        from .forms import HoaDonSearchForm
+
+        self.login(self.admin)
+        # Mobile card rule: customer name + code wrapped in one .list-table__value element.
+        res_ok = self.client.get(reverse("sales:invoice_list"))
+        self.assertContains(
+            res_ok,
+            f'<span class="list-table__value">{self.khach.ho_ten} <span class="list-table__code">{self.khach.ma_khach_hang}</span></span>',
+            html=True,
+        )
+
+        # GET filter errors appear at the field with no focus-stealing error summary.
+        res_err = self.client.get(
+            reverse("sales:invoice_list"),
+            {"tu_ngay": "2026-12-20", "den_ngay": "2026-12-01"},
+        )
+        self.assertEqual(res_err.status_code, 200)
+        self.assertNotContains(res_err, "data-error-summary")
+        self.assertNotContains(res_err, "data-error-summary-autofocus")
+        self.assertContains(res_err, 'id="id_den_ngay_error"')
+        self.assertContains(res_err, "Đến ngày phải sau hoặc bằng Từ ngày.")
+
+        # Non-field errors on the search form remain visible if ever produced.
+        nfe_form = HoaDonSearchForm(data={})
+        self.assertTrue(nfe_form.is_valid())
+        nfe_form.add_error(None, "Lỗi lọc tổng quát.")
+        rendered = render_to_string(
+            "sales/invoice_list.html",
+            {
+                "search_form": nfe_form,
+                "page_obj": res_err.context["page_obj"],
+                "invoices": [],
+                "is_filtered": True,
+                "is_admin": True,
+                "query_string": "",
+                "export_query": "export=csv",
+            },
+        )
+        self.assertIn("Lỗi lọc tổng quát.", rendered)
+        self.assertNotIn("data-error-summary", rendered)
+
 
 class SeedInvoicesTests(TestCase):
     def test_seed_is_idempotent_and_uses_services(self):

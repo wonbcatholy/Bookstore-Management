@@ -132,7 +132,10 @@ def invoice_list(request):
             raise PermissionDenied("Chỉ Admin được xuất danh sách hóa đơn.")
         response = _csv_response(f"danh_sach_hoa_don_{timezone.localdate():%Y%m%d}.csv")
         writer = csv.writer(response)
-        write_csv_row(writer, ["Mã hóa đơn", "Thời gian lập", "Nhân viên lập", "Khách hàng", "Tổng thanh toán", "Thanh toán"])
+        write_csv_row(
+            writer,
+            ["Mã hóa đơn", "Thời gian lập", "Nhân viên lập", "Khách hàng", "Tổng thanh toán", "Thanh toán", "Chứng từ"],
+        )
         for hd in invoices.iterator():
             write_csv_row(writer, [
                 hd.ma_hoa_don,
@@ -141,6 +144,7 @@ def invoice_list(request):
                 f"{hd.khach_hang.ma_khach_hang} - {hd.khach_hang.ho_ten}" if hd.khach_hang else "Khách lẻ",
                 hd.tong_thanh_toan,
                 hd.get_trang_thai_thanh_toan_display(),
+                hd.get_trang_thai_chung_tu_display(),
             ])
         return response
 

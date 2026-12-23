@@ -35,7 +35,7 @@
                 <dt>Khách hàng</dt>
                 <dd>{% if hoa_don.khach_hang %}{{ hoa_don.khach_hang.ho_ten }} ({{ hoa_don.khach_hang.ma_khach_hang }} · {{ hoa_don.khach_hang.so_dien_thoai }}){% else %}Khách lẻ{% endif %}</dd>
             </div>
-            <div class="customer-detail__row"><dt>Chứng từ</dt><dd>{{ hoa_don.get_trang_thai_chung_tu_display }}</dd></div>
+            <div class="customer-detail__row"><dt>Chứng từ</dt><dd>{% include "sales/_document_badge.html" with hoa_don=hoa_don only %}</dd></div>
             <div class="customer-detail__row"><dt>Thanh toán</dt><dd>{% include "sales/_payment_badge.html" with hoa_don=hoa_don only %}</dd></div>
         </dl>
     </section>
@@ -89,6 +89,10 @@
                     <div class="customer-detail__row"><dt>Điểm tích lũy</dt><dd>+{{ diem.so_diem_thay_doi }} điểm ({{ diem.diem_truoc }} → {{ diem.diem_sau }})</dd></div>
                 {% endif %}
             </dl>
+        {% elif hoa_don.trang_thai_chung_tu == "DA_HUY" %}
+            <p class="confirm-card__text">Hóa đơn đã hủy và chưa được thanh toán.</p>
+        {% elif hoa_don.trang_thai_chung_tu == "NHAP" %}
+            <p class="confirm-card__text">Hóa đơn đang ở trạng thái nháp và chưa được thanh toán.</p>
         {% else %}
             <p class="confirm-card__text">Hóa đơn chưa được thanh toán. Tồn kho chỉ giảm khi thanh toán thành công.</p>
         {% endif %}
