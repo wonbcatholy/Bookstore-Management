@@ -1668,7 +1668,19 @@ class CatalogCodeReuseStalenessAndHistoryTests(TestCase):
             reverse("books:catalog_discontinue", kwargs={"group": "the-loai", "code": active_code})
         ).content.decode("utf-8")
         self.assertIn('<span class="badge badge--dot badge--success">Đang sử dụng</span>', status_html)
-        self.assertIsNotNone(solid_danger_re.search(status_html))
+        # Discontinuing a catalog item is reversible: uses primary button and warning alert box.
+        self.assertIsNone(solid_danger_re.search(status_html))
+        self.assertIn("btn--primary", status_html)
+        self.assertIn('<div class="alert alert--warning" role="alert">', status_html)
+
+        # Reactivating a catalog item uses primary button and informational status box (role="status").
+        reactivate_html = self.client.get(
+            reverse("books:catalog_reactivate", kwargs={"group": "the-loai", "code": stopped_code})
+        ).content.decode("utf-8")
+        self.assertIsNone(solid_danger_re.search(reactivate_html))
+        self.assertIn("btn--primary", reactivate_html)
+        self.assertIn('<div class="alert alert--info" role="status">', reactivate_html)
+        self.assertNotIn('role="alert"', reactivate_html)
 
         # Inventory staff on nha-xuat-ban tab sees non-dot "Chỉ xem" and no management actions.
         inv_user = _make_user("ui_cat_inv", roles=(INVENTORY,))

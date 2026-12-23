@@ -19,7 +19,7 @@
         {% include "components/messages.html" with messages=load_error_messages dismissible=False only %}
     {% elif supplier and form %}
         <section class="card book-detail-card" aria-label="Xác nhận {{ action_label_lower }} nhà cung cấp">
-            <div class="alert {% if is_discontinue %}alert--warning{% else %}alert--info{% endif %}" role="alert">
+            <div class="alert {% if is_discontinue %}alert--warning{% else %}alert--info{% endif %}" role="{% if is_discontinue %}alert{% else %}status{% endif %}">
                 <div class="alert__body">
                     <p class="alert__text">
                         {% if is_discontinue %}

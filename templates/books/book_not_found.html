@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Không tìm thấy sách | Tra cứu sách | Quản lý Nhà sách{% endblock %}
+{% block title %}Không tìm thấy sách | {{ section_title|default:"Tra cứu sách" }} | Quản lý Nhà sách{% endblock %}
 
 {% block page_title %}Không tìm thấy sách{% endblock %}
 
@@ -10,7 +10,7 @@
         <h2 id="book-not-found-title" class="placeholder-card__title">Không tìm thấy sách</h2>
         <p class="placeholder-card__desc">
             Không có đầu sách nào khớp với mã <code>{{ ma_sach }}</code>.
-            Vui lòng kiểm tra lại mã sách hoặc quay lại danh sách tra cứu.
+            Vui lòng kiểm tra lại mã sách hoặc quay lại {{ back_list_label|default:"danh sách tra cứu" }}.
         </p>
         <div class="placeholder-card__actions">
             {% include "components/button.html" with label="Quay lại" href=back_url variant="primary" only %}

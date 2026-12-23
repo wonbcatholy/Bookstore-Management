@@ -1474,4 +1474,16 @@ class SupplierUiRedesignTests(SupplierViewTestMixin, TestCase):
             reverse("inventory:supplier_discontinue", kwargs={"code": self.active.pk})
         ).content.decode("utf-8")
         self.assertIn('<span class="badge badge--dot badge--success">Đang hợp tác</span>', status_html)
-        self.assertIsNotNone(solid_danger_re.search(status_html))
+        # Discontinuing a supplier is reversible: uses primary button and warning alert box.
+        self.assertIsNone(solid_danger_re.search(status_html))
+        self.assertIn("btn--primary", status_html)
+        self.assertIn('<div class="alert alert--warning" role="alert">', status_html)
+
+        # Reactivating a supplier uses primary button and informational status box (role="status").
+        reactivate_html = self.client.get(
+            reverse("inventory:supplier_reactivate", kwargs={"code": self.inactive.pk})
+        ).content.decode("utf-8")
+        self.assertIsNone(solid_danger_re.search(reactivate_html))
+        self.assertIn("btn--primary", reactivate_html)
+        self.assertIn('<div class="alert alert--info" role="status">', reactivate_html)
+        self.assertNotIn('role="alert"', reactivate_html)

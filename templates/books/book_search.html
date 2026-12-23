@@ -52,7 +52,7 @@
                                 <td role="cell" class="book-table__num book-table__price">{{ row.gia_ban_display }}</td>
                                 <td role="cell" class="book-table__num book-table__stock">
                                     {% if row.so_luong_ton == 0 %}
-                                        <span class="badge badge--dot badge--danger">Hết hàng</span>
+                                        {% include "components/status_badge.html" with label="Hết hàng" variant="danger" only %}
                                     {% else %}
                                         {{ row.ton_kho_display }}
                                     {% endif %}
