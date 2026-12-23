@@ -6099,15 +6099,39 @@ class BookUiRedesignTests(TestCase):
     def test_status_badges_dot_neutral_stock_zero_and_unknown_stock(self):
         self.client.force_login(self.admin_user)
 
+        from django.test.signals import template_rendered
+
         # Lists: dot badges, neutral grey discontinued (not red), red "Hết hàng" via shared component, no "Sắp hết".
         for url_name in ("books:search", "books:manage_list"):
-            res = self.client.get(reverse(url_name))
-            self.assertTemplateUsed(res, "components/status_badge.html")
+            badge_renders = []
+
+            def _record_badge(sender, template, context, **kwargs):
+                if template.name == "components/status_badge.html":
+                    badge_renders.append(
+                        (context.get("label"), context.get("variant"))
+                    )
+
+            template_rendered.connect(_record_badge)
+            try:
+                res = self.client.get(reverse(url_name))
+            finally:
+                template_rendered.disconnect(_record_badge)
+
+            # Out-of-stock books (UI-002 and UI-003) must render "Hết hàng" specifically via
+            # components/status_badge.html with variant="danger", not hand-written HTML.
+            self.assertEqual(
+                badge_renders.count(("Hết hàng", "danger")),
+                2,
+                f"{url_name} must render Hết hàng through components/status_badge.html (danger)",
+            )
             html = res.content.decode("utf-8")
             self.assertIn('<span class="badge badge--dot badge--success">Đang kinh doanh</span>', html)
             self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng kinh doanh</span>', html)
             self.assertNotIn("badge--danger\">Ngừng kinh doanh", html)
-            self.assertIn('<span class="badge badge--dot badge--danger">Hết hàng</span>', html)
+            self.assertEqual(
+                html.count('<span class="badge badge--dot badge--danger">Hết hàng</span>'),
+                2,
+            )
             self.assertNotIn("Sắp hết", html)
             # Explicit ARIA table roles for mobile card screen-reader compatibility.
             self.assertIn('role="table"', html)
