@@ -14,7 +14,6 @@
             <strong>Ngừng hoạt động</strong>: không được chọn cho giao dịch mới và không được cộng điểm mới.
             Thông tin, lịch sử mua hàng và {{ customer.diem_hien_tai }} điểm hiện có được giữ nguyên.
         </p>
-        {% url 'customers:detail' customer.ma_khach_hang as cancel_url %}
-        {% include "components/form.html" with form=form submit_label="Xác nhận ngừng hoạt động" submit_variant="danger" cancel_href=cancel_url cancel_label="Hủy" novalidate=True %}
+        {% include "components/form.html" with form=form submit_label="Xác nhận ngừng hoạt động" submit_variant="primary" cancel_href=cancel_url cancel_label="Hủy" novalidate=True %}
     </section>
 {% endblock %}

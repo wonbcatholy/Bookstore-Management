@@ -16,6 +16,7 @@ from apps.accounts.roles import ADMIN, INVENTORY, SALES
 from apps.books.catalog_services import DEFAULT_CATALOG_GROUP
 from apps.books.models import NhaXuatBan, Sach, TacGia, TheLoai
 from apps.common.navigation import build_navigation_menu, resolve_not_found_back_link
+from apps.customers.models import KhachHang
 from apps.sales.forms import ThanhToanForm
 from apps.sales.models import HoaDon
 
@@ -501,6 +502,48 @@ class SidebarActiveItemFlowTests(TestCase):
                     self.assertLessEqual(len(active), 1)
                     self.assertNotIn("my-attendance", active)
 
+    def test_customer_pages_opened_from_loyalty_highlight_loyalty_sidebar_item(self):
+        customer = KhachHang.objects.create(
+            ho_ten="Khách Sidebar", so_dien_thoai="0909887766"
+        )
+        subpaths = [
+            reverse("customers:detail", kwargs={"ma_khach_hang": customer.pk}),
+            reverse("customers:points", kwargs={"ma_khach_hang": customer.pk}),
+            reverse("customers:update", kwargs={"ma_khach_hang": customer.pk}),
+        ]
+        admin_only_subpaths = [
+            reverse("customers:deactivate", kwargs={"ma_khach_hang": customer.pk}),
+            reverse("customers:delete", kwargs={"ma_khach_hang": customer.pk}),
+        ]
+
+        for user in (self.admin_user, self.sales_user):
+            self.client.force_login(user)
+            paths = subpaths + (admin_only_subpaths if user == self.admin_user else [])
+            for path in paths:
+                with self.subTest(user=user.username, path=path, source="loyalty"):
+                    res = self.client.get(f"{path}?source=loyalty&q=Khach&list_page=2")
+                    self.assertEqual(res.status_code, 200)
+                    self._assert_single_active(res, "loyalty")
+                with self.subTest(user=user.username, path=path, source="none"):
+                    res = self.client.get(path)
+                    self.assertEqual(res.status_code, 200)
+                    self._assert_single_active(res, "customers")
+
+            # Customer list and create ignore ?source=loyalty.
+            for fixed_path in (reverse("customers:list"), reverse("customers:create")):
+                with self.subTest(user=user.username, fixed_path=fixed_path):
+                    res = self.client.get(f"{fixed_path}?source=loyalty")
+                    self.assertEqual(res.status_code, 200)
+                    self._assert_single_active(res, "customers")
+
+        # Roles without "loyalty" never get "loyalty" highlighted even with ?source=loyalty.
+        sections = build_navigation_menu(
+            {INVENTORY},
+            reverse("customers:detail", kwargs={"ma_khach_hang": customer.pk}),
+            query_params={"source": "loyalty"},
+        )
+        self.assertEqual(_active_nav_slugs(sections), [])
+
 
 @override_settings(DEBUG=False, ALLOWED_HOSTS=["testserver"])
 class Contextual404PageTests(TestCase):
@@ -534,6 +577,12 @@ class Contextual404PageTests(TestCase):
                 "/customers/KH9999/points/",
                 reverse("customers:list"),
                 "Quay lại danh sách khách hàng",
+            ),
+            (
+                self.sales_user,
+                "/customers/KH9999/?source=loyalty",
+                reverse("customers:loyalty"),
+                "Quay lại khách hàng thân thiết",
             ),
             (
                 self.admin_user,

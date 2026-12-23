@@ -282,10 +282,17 @@ def _match_best_menu_item(current_path: str) -> tuple[str | None, str]:
 def path_uses_navigation_query(current_path: str) -> bool:
     """Return True only when ``current_path`` inspects query params for menu state."""
     best_slug, best_matched_url = _match_best_menu_item(current_path)
-    return (
-        best_slug == "book-search"
-        and current_path not in (best_matched_url, best_matched_url.rstrip("/"))
-    )
+    if best_slug == "book-search":
+        return current_path not in (best_matched_url, best_matched_url.rstrip("/"))
+    if best_slug == "customers":
+        create_url = reverse("customers:create")
+        return current_path not in (
+            best_matched_url,
+            best_matched_url.rstrip("/"),
+            create_url,
+            create_url.rstrip("/"),
+        )
+    return False
 
 
 def _resolve_active_slug(
@@ -306,6 +313,17 @@ def _resolve_active_slug(
         and _extract_query_param(query_params, "source") == "manage"
     ):
         return "books"
+
+    # Customer subpages (/customers/<ma_khach_hang>/...) opened from the loyalty
+    # list pass ?source=loyalty. Only trust it when the user's menu contains
+    # "Khách hàng thân thiết".
+    if (
+        best_slug == "customers"
+        and "loyalty" in allowed_slugs
+        and path_uses_navigation_query(current_path)
+        and _extract_query_param(query_params, "source") == "loyalty"
+    ):
+        return "loyalty"
 
     if best_slug in allowed_slugs:
         return best_slug

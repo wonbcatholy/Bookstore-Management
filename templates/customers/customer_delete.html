@@ -17,7 +17,6 @@
         <form method="post" class="card-actions">
             {% csrf_token %}
             {% include "components/button.html" with label="Xác nhận xóa" type="submit" variant="danger" only %}
-            {% url 'customers:detail' customer.ma_khach_hang as cancel_url %}
             {% include "components/button.html" with label="Hủy" href=cancel_url variant="secondary" only %}
         </form>
     </section>

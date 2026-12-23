@@ -15,11 +15,6 @@
 
 {% block content %}
     <section class="card customer-form-card">
-        {% if is_create %}
-            {% url 'customers:list' as cancel_url %}
-        {% else %}
-            {% url 'customers:detail' customer.ma_khach_hang as cancel_url %}
-        {% endif %}
         {% include "components/form.html" with form=form submit_label="Lưu" cancel_href=cancel_url cancel_label="Hủy" novalidate=True %}
     </section>
 {% endblock %}

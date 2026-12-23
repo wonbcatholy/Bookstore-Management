@@ -55,7 +55,7 @@
                     {% for customer in customers %}
                         <tr role="row">
                             <td role="cell" class="list-table__primary">
-                                <a href="{% url 'customers:detail' customer.ma_khach_hang %}" class="list-table__link list-table__title">{{ customer.ho_ten }}</a>
+                                <a href="{{ customer.detail_url }}" class="list-table__link list-table__title">{{ customer.ho_ten }}</a>
                                 <span class="list-table__meta"><span class="list-table__code">{{ customer.ma_khach_hang }}</span></span>
                             </td>
                             <td role="cell" class="list-table__nowrap" data-label="SĐT">{{ customer.so_dien_thoai }}</td>
@@ -63,8 +63,7 @@
                             <td role="cell" class="list-table__num" data-label="Điểm hiện tại">{{ customer.diem_hien_tai }}</td>
                             <td role="cell" class="list-table__actions">
                                 <div class="list-table__action-group">
-                                    {% url 'customers:points' customer.ma_khach_hang as points_url %}
-                                    {% include "components/button.html" with label="Lịch sử điểm" href=points_url variant="secondary" size="sm" only %}
+                                    {% include "components/button.html" with label="Lịch sử điểm" href=customer.points_url variant="secondary" size="sm" only %}
                                 </div>
                             </td>
                         </tr>
