@@ -85,6 +85,8 @@
                     <div class="customer-detail__row"><dt>Điểm tích lũy</dt><dd>+{{ diem.so_diem_thay_doi }} điểm ({{ diem.diem_truoc }} → {{ diem.diem_sau }})</dd></div>
                 {% endif %}
             </dl>
+        {% elif hoa_don.da_thanh_toan %}
+            <p class="confirm-card__text">Hóa đơn đã được thanh toán nhưng chưa có thông tin chi tiết giao dịch thanh toán.</p>
         {% elif hoa_don.trang_thai_chung_tu == "DA_HUY" %}
             <p class="confirm-card__text">Hóa đơn đã hủy và chưa được thanh toán.</p>
         {% elif hoa_don.trang_thai_chung_tu == "NHAP" %}

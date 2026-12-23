@@ -121,6 +121,29 @@ def _filter_invoices(request, queryset):
     return form, queryset, is_filtered
 
 
+def _encode_invoice_query(
+    *,
+    keyword: str = "",
+    status: str = "",
+    tu_ngay: date | None = None,
+    den_ngay: date | None = None,
+    page: str = "",
+) -> str:
+    """Encode validated invoice list filters and optional page (> 1) to a query string."""
+    preserved = QueryDict(mutable=True)
+    if keyword:
+        preserved["q"] = keyword
+    if status:
+        preserved["trang_thai"] = status
+    if tu_ngay:
+        preserved["tu_ngay"] = tu_ngay.isoformat()
+    if den_ngay:
+        preserved["den_ngay"] = den_ngay.isoformat()
+    if page:
+        preserved["page"] = page
+    return preserved.urlencode()
+
+
 def _build_invoice_query(
     params,
     *,
@@ -128,30 +151,26 @@ def _build_invoice_query(
     page_override: int | None = None,
 ) -> str:
     """Build a whitelisted, re-encoded query string for invoice list navigation."""
-    preserved = QueryDict(mutable=True)
     keyword = clean_search_text(params.get("q"), max_length=100)
-    if keyword:
-        preserved["q"] = keyword
     status = clean_choice(params.get("trang_thai"), TrangThaiThanhToan.values)
-    if status:
-        preserved["trang_thai"] = status
     tu_ngay = clean_iso_date(params.get("tu_ngay"))
     den_ngay = clean_iso_date(params.get("den_ngay"))
     if tu_ngay and den_ngay and tu_ngay > den_ngay:
         tu_ngay = None
         den_ngay = None
-    if tu_ngay:
-        preserved["tu_ngay"] = tu_ngay.isoformat()
-    if den_ngay:
-        preserved["den_ngay"] = den_ngay.isoformat()
+    page = ""
     if page_override is not None:
         if page_override > 1:
-            preserved["page"] = str(page_override)
+            page = str(page_override)
     elif include_page:
         page = clean_positive_page(params.get("page"))
-        if page:
-            preserved["page"] = page
-    return preserved.urlencode()
+    return _encode_invoice_query(
+        keyword=keyword,
+        status=status,
+        tu_ngay=tu_ngay,
+        den_ngay=den_ngay,
+        page=page,
+    )
 
 
 def _invoice_list_url(query_string: str = "") -> str:
@@ -209,20 +228,37 @@ def invoice_list(request):
 
     page_obj = Paginator(invoices, PAGE_SIZE).get_page(request.GET.get("page"))
     page_invoices = list(page_obj.object_list)
-    filter_query = _build_invoice_query(request.GET, include_page=False)
-    item_query = _build_invoice_query(
-        request.GET, include_page=False, page_override=page_obj.number
-    )
-    for hd in page_invoices:
-        hd.detail_url = _invoice_detail_url(hd.ma_hoa_don, item_query)
-    if form.is_bound and not form.is_valid():
+    page_str = str(page_obj.number) if page_obj.number > 1 else ""
+    if form.is_bound and form.is_valid():
+        cleaned = form.cleaned_data
+        filter_query = _encode_invoice_query(
+            keyword=cleaned["q"],
+            status=cleaned["trang_thai"],
+            tu_ngay=cleaned["tu_ngay"],
+            den_ngay=cleaned["den_ngay"],
+        )
+        item_query = _encode_invoice_query(
+            keyword=cleaned["q"],
+            status=cleaned["trang_thai"],
+            tu_ngay=cleaned["tu_ngay"],
+            den_ngay=cleaned["den_ngay"],
+            page=page_str,
+        )
+        export_params = QueryDict(filter_query, mutable=True)
+    elif form.is_bound:
+        filter_query = ""
+        item_query = ""
         export_params = QueryDict(mutable=True)
         for key in ("q", "trang_thai", "tu_ngay", "den_ngay"):
             value = request.GET.get(key)
             if isinstance(value, str) and value:
                 export_params[key] = value
     else:
-        export_params = QueryDict(filter_query, mutable=True)
+        filter_query = ""
+        item_query = _encode_invoice_query(page=page_str)
+        export_params = QueryDict(mutable=True)
+    for hd in page_invoices:
+        hd.detail_url = _invoice_detail_url(hd.ma_hoa_don, item_query)
     export_params["export"] = "csv"
     return render(request, "sales/invoice_list.html", {
         "search_form": form,

@@ -855,6 +855,141 @@ class HoaDonViewTests(SalesTestBase):
                 self.assertIsNotNone(match)
                 self.assertEqual(html_lib.unescape(match.group(1)), list_url)
 
+    def test_invoice_list_non_iso_valid_date_is_preserved_in_iso_across_all_links_and_csv(self):
+        import html as html_lib
+        import re
+        from urllib.parse import parse_qs, urlparse
+
+        tz = timezone.get_current_timezone()
+        before_dt = timezone.make_aware(datetime(2026, 12, 10, 10, 0, 0), tz)
+        inside_dt = timezone.make_aware(datetime(2026, 12, 21, 10, 0, 0), tz)
+        after_dt = timezone.make_aware(datetime(2026, 12, 28, 10, 0, 0), tz)
+
+        # Put baseline invoices outside the target date window.
+        HoaDon.objects.filter(pk__in=[self.hd_own.pk, self.hd_other.pk]).update(ngay_lap=before_dt)
+        hd_after = self.lap("GH_AFTER_WIN", dong=[DongHoaDon("S02", 1, 55000)])
+        HoaDon.objects.filter(pk=hd_after.pk).update(ngay_lap=after_dt)
+
+        # Create 22 invoices inside [2026-12-20, 2026-12-25] so results span 2 pages.
+        TonKho.objects.filter(sach_id="S01").update(so_luong_ton=100)
+        inside_pks = set()
+        for idx in range(22):
+            hd = self.lap(f"GH_IN_WIN_{idx:02d}", dong=[DongHoaDon("S01", 1, 100000)])
+            HoaDon.objects.filter(pk=hd.pk).update(ngay_lap=inside_dt)
+            inside_pks.add(hd.pk)
+
+        self.login(self.admin)
+        list_url = reverse("sales:invoice_list")
+        # Non-ISO US-style dates accepted by HoaDonSearchForm (%m/%d/%Y).
+        res = self.client.get(
+            list_url,
+            {"tu_ngay": "12/20/2026", "den_ngay": "12/25/2026"},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.context["page_obj"].paginator.count, 22)
+        body = res.content.decode("utf-8")
+
+        # 1. Pagination link to page 2 carries both dates in ISO form.
+        page2_match = re.search(
+            r'<a[^>]*class="pagination__item"[^>]*href="([^"]+)"[^>]*>2</a>', body
+        )
+        self.assertIsNotNone(page2_match)
+        page2_href = html_lib.unescape(page2_match.group(1))
+        self.assertEqual(
+            parse_qs(urlparse(page2_href).query),
+            {"tu_ngay": ["2026-12-20"], "den_ngay": ["2026-12-25"], "page": ["2"]},
+        )
+        page2_res = self.client.get(f"{list_url}{page2_href}")
+        self.assertEqual(page2_res.status_code, 200)
+        self.assertEqual(page2_res.context["page_obj"].number, 2)
+        self.assertEqual(page2_res.context["page_obj"].paginator.count, 22)
+        self.assertTrue(all(inv.pk in inside_pks for inv in page2_res.context["invoices"]))
+
+        # 2. Row -> detail -> "Danh sách" keeps the ISO dates and page 2.
+        page2_inv = page2_res.context["invoices"][0]
+        detail_match = re.search(
+            rf'<a[^>]*href="([^"]+)"[^>]*>{re.escape(page2_inv.pk)}</a>',
+            page2_res.content.decode("utf-8"),
+        )
+        self.assertIsNotNone(detail_match)
+        detail_href = html_lib.unescape(detail_match.group(1))
+        self.assertEqual(
+            parse_qs(urlparse(detail_href).query),
+            {"tu_ngay": ["2026-12-20"], "den_ngay": ["2026-12-25"], "page": ["2"]},
+        )
+        detail_res = self.client.get(detail_href)
+        back_match = re.search(
+            r'<a[^>]*href="([^"]+)"[^>]*>Danh sách</a>',
+            detail_res.content.decode("utf-8"),
+        )
+        self.assertIsNotNone(back_match)
+        back_href = html_lib.unescape(back_match.group(1))
+        self.assertEqual(urlparse(back_href).path, list_url)
+        self.assertEqual(
+            parse_qs(urlparse(back_href).query),
+            {"tu_ngay": ["2026-12-20"], "den_ngay": ["2026-12-25"], "page": ["2"]},
+        )
+
+        # 3. "Xuất danh sách (CSV)" link carries the ISO dates and exports ONLY filtered invoices.
+        csv_match = re.search(
+            r'<a[^>]*href="([^"]+)"[^>]*>Xuất danh sách \(CSV\)</a>', body
+        )
+        self.assertIsNotNone(csv_match)
+        csv_href = html_lib.unescape(csv_match.group(1))
+        self.assertEqual(
+            parse_qs(urlparse(csv_href).query),
+            {"tu_ngay": ["2026-12-20"], "den_ngay": ["2026-12-25"], "export": ["csv"]},
+        )
+        csv_res = self.client.get(f"{list_url}{csv_href}")
+        self.assertEqual(csv_res.status_code, 200)
+        csv_rows = list(csv.reader(io.StringIO(csv_res.content.decode("utf-8-sig"), newline="")))
+        exported_codes = {row[0] for row in csv_rows[1:]}
+        self.assertEqual(exported_codes, inside_pks)
+        self.assertNotIn(self.hd_own.pk, exported_codes)
+        self.assertNotIn(hd_after.pk, exported_codes)
+
+        # 4. Invalid list filter keeps CSV export empty (never widens export).
+        inv_res = self.client.get(
+            list_url,
+            {"tu_ngay": "12/25/2026", "den_ngay": "12/20/2026", "next": "https://evil.example"},
+        )
+        inv_csv_match = re.search(
+            r'<a[^>]*href="([^"]+)"[^>]*>Xuất danh sách \(CSV\)</a>',
+            inv_res.content.decode("utf-8"),
+        )
+        self.assertIsNotNone(inv_csv_match)
+        inv_csv_href = html_lib.unescape(inv_csv_match.group(1))
+        self.assertNotIn("evil.example", inv_csv_href)
+        inv_csv_res = self.client.get(f"{list_url}{inv_csv_href}")
+        inv_csv_rows = list(
+            csv.reader(io.StringIO(inv_csv_res.content.decode("utf-8-sig"), newline=""))
+        )
+        self.assertEqual(len(inv_csv_rows), 1)
+
+    def test_paid_invoice_without_payment_record_never_says_unpaid_on_detail(self):
+        self.login(self.admin)
+        for doc_status in (
+            TrangThaiChungTu.DA_XAC_NHAN,
+            TrangThaiChungTu.DA_HUY,
+            TrangThaiChungTu.NHAP,
+        ):
+            with self.subTest(doc_status=doc_status):
+                hd = self.lap(f"GH_PAID_NO_TT_{doc_status}")
+                HoaDon.objects.filter(pk=hd.pk).update(
+                    trang_thai_chung_tu=doc_status,
+                    trang_thai_thanh_toan=TrangThaiThanhToan.PAID,
+                )
+                self.assertFalse(ThanhToan.objects.filter(hoa_don=hd).exists())
+                res = self.client.get(reverse("sales:invoice_detail", args=[hd.pk]))
+                self.assertEqual(res.status_code, 200)
+                html = res.content.decode("utf-8")
+                self.assertIn(
+                    '<span class="badge badge--dot badge--success">Đã thanh toán</span>',
+                    html,
+                )
+                self.assertNotIn("chưa được thanh toán", html.lower())
+                self.assertIn("Hóa đơn đã được thanh toán", html)
+
 
 class SeedInvoicesTests(TestCase):
     def test_seed_is_idempotent_and_uses_services(self):
