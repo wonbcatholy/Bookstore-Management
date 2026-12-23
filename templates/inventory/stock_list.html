@@ -63,14 +63,10 @@
                                 {% include "components/status_badge.html" with label=book.get_trang_thai_kinh_doanh_display is_active=book.business_status_is_active only %}
                             </td>
                             <td role="cell" class="list-table__num" data-label="Tồn">
-                                {% if book.ton_kho %}
-                                    {% if book.ton_kho.so_luong_ton == 0 %}
-                                        {% include "components/status_badge.html" with label="Hết hàng" variant="danger" only %}
-                                    {% else %}
-                                        {{ book.ton_kho.so_luong_ton }}
-                                    {% endif %}
+                                {% if book.stock_quantity == 0 %}
+                                    {% include "components/status_badge.html" with label="Hết hàng" variant="danger" only %}
                                 {% else %}
-                                    {% include "components/status_badge.html" with label="Chưa xác định" variant="neutral" title="Chưa có bản ghi tồn kho" only %}
+                                    {{ book.stock_quantity }}
                                 {% endif %}
                             </td>
                         </tr>

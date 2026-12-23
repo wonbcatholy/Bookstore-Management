@@ -12,6 +12,7 @@ from apps.common.context_processors import get_request_user_roles
 from apps.common.search import khoa_khop_tu_khoa
 
 from .forms import TonKhoSearchForm
+from .models import TonKho
 
 # SRS CN11: Admin, nhân viên kho và nhân viên bán hàng được xem tồn.
 STOCK_VIEW_ROLES = frozenset({ADMIN, INVENTORY, SALES})
@@ -40,7 +41,7 @@ def stock_list(request):
             books = books.filter(trang_thai_kinh_doanh=data["trang_thai_kinh_doanh"])
             is_filtered = True
         if data["tinh_trang_ton"] == "het_hang":
-            books = books.filter(ton_kho__so_luong_ton=0)
+            books = books.filter(Q(ton_kho__isnull=True) | Q(ton_kho__so_luong_ton=0))
             is_filtered = True
         elif data["tinh_trang_ton"] == "con_hang":
             books = books.filter(ton_kho__so_luong_ton__gt=0)
@@ -55,6 +56,10 @@ def stock_list(request):
         book.business_status_is_active = (
             book.trang_thai_kinh_doanh == TrangThaiKinhDoanh.DANG_KINH_DOANH
         )
+        try:
+            book.stock_quantity = book.ton_kho.so_luong_ton
+        except TonKho.DoesNotExist:
+            book.stock_quantity = 0
     query_params = request.GET.copy()
     query_params.pop("page", None)
 

@@ -482,10 +482,10 @@ Mỗi file component có phần `{% comment %}` ở đầu mô tả đầy đủ
 ```
 
 - **Nhãn trạng thái (`status_badge.html`)** — luôn hiển thị chấm đầu dòng (`.badge--dot`) với 4 biến thể ngữ nghĩa:
-  - `success` (xanh lá): đang hoạt động / đang hợp tác / đang sử dụng / đang kinh doanh / đang làm việc / đã xác nhận / đủ ca / đang trong ca / đã hoàn thành ca.
-  - `warning` (vàng, tương phản >= 4,5:1): `Nháp`, `Chưa ra ca`, `Chưa đủ dữ liệu`.
-  - `neutral` (xám trung tính): ngừng hoạt động / ngừng hợp tác / ngừng sử dụng / ngừng kinh doanh / đã hủy / đã khóa / chưa vào ca / chưa xác định.
-  - `danger` (đỏ): chỉ dùng cho `Hết hàng`.
+  - `success` (xanh lá): đang hoạt động / đang hợp tác / đang sử dụng / đang kinh doanh / đang làm việc / đã xác nhận / đã thanh toán / đủ ca / đang trong ca / đã hoàn thành ca.
+  - `warning` (vàng, tương phản >= 4,5:1): `Nháp`, `Chưa thanh toán`, `Chưa ra ca`, `Chưa đủ dữ liệu`.
+  - `neutral` (xám trung tính): ngừng hoạt động / ngừng hợp tác / ngừng sử dụng / ngừng kinh doanh / đã hủy / đã khóa / chưa vào ca.
+  - `danger` (đỏ): chỉ dùng cho `Hết hàng` (tồn bằng 0 hoặc chưa có bản ghi tồn kho).
   - Các nhãn không phải trạng thái (`Chỉ xem`, tên vai trò, `n dòng`, mã SRS) dùng `.badge--muted` / `.badge--role` / `.badge--srs` không có chấm.
 
 ```django
