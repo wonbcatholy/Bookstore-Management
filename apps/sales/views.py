@@ -17,12 +17,20 @@ from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import DatabaseError
 from django.db.models import Q
-from django.http import HttpResponse
+from django.http import HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
 from apps.accounts.roles import ADMIN, SALES
+from apps.common.query import (
+    append_query,
+    clean_choice,
+    clean_iso_date,
+    clean_positive_page,
+    clean_search_text,
+)
 from apps.common.search import khoa_khop_tu_khoa
 from apps.customers.models import KhachHang
 from apps.customers.services import DiemError
@@ -31,7 +39,7 @@ from apps.inventory.services import KhongDuTonError, TonKhoError
 from . import services
 from .forms import HoaDonSearchForm, ThanhToanForm
 from .helpers import INVOICE_ROLES, get_active_invoice_roles, invoice_scope_queryset, write_csv_row
-from .models import HoaDon, PhuongThucThanhToan
+from .models import HoaDon, PhuongThucThanhToan, TrangThaiThanhToan
 
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 20
@@ -113,6 +121,57 @@ def _filter_invoices(request, queryset):
     return form, queryset, is_filtered
 
 
+def _build_invoice_query(
+    params,
+    *,
+    include_page: bool = True,
+    page_override: int | None = None,
+) -> str:
+    """Build a whitelisted, re-encoded query string for invoice list navigation."""
+    preserved = QueryDict(mutable=True)
+    keyword = clean_search_text(params.get("q"), max_length=100)
+    if keyword:
+        preserved["q"] = keyword
+    status = clean_choice(params.get("trang_thai"), TrangThaiThanhToan.values)
+    if status:
+        preserved["trang_thai"] = status
+    tu_ngay = clean_iso_date(params.get("tu_ngay"))
+    den_ngay = clean_iso_date(params.get("den_ngay"))
+    if tu_ngay and den_ngay and tu_ngay > den_ngay:
+        tu_ngay = None
+        den_ngay = None
+    if tu_ngay:
+        preserved["tu_ngay"] = tu_ngay.isoformat()
+    if den_ngay:
+        preserved["den_ngay"] = den_ngay.isoformat()
+    if page_override is not None:
+        if page_override > 1:
+            preserved["page"] = str(page_override)
+    elif include_page:
+        page = clean_positive_page(params.get("page"))
+        if page:
+            preserved["page"] = page
+    return preserved.urlencode()
+
+
+def _invoice_list_url(query_string: str = "") -> str:
+    return append_query(reverse("sales:invoice_list"), query_string)
+
+
+def _invoice_detail_url(ma_hoa_don: str, query_string: str = "") -> str:
+    return append_query(
+        reverse("sales:invoice_detail", kwargs={"ma_hoa_don": ma_hoa_don}),
+        query_string,
+    )
+
+
+def _invoice_action_url(url_name: str, ma_hoa_don: str, query_string: str = "") -> str:
+    return append_query(
+        reverse(url_name, kwargs={"ma_hoa_don": ma_hoa_don}),
+        query_string,
+    )
+
+
 def _csv_response(filename: str):
     response = HttpResponse(content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
@@ -149,17 +208,29 @@ def invoice_list(request):
         return response
 
     page_obj = Paginator(invoices, PAGE_SIZE).get_page(request.GET.get("page"))
-    query_params = request.GET.copy()
-    query_params.pop("page", None)
-    export_params = query_params.copy()
+    page_invoices = list(page_obj.object_list)
+    filter_query = _build_invoice_query(request.GET, include_page=False)
+    item_query = _build_invoice_query(
+        request.GET, include_page=False, page_override=page_obj.number
+    )
+    for hd in page_invoices:
+        hd.detail_url = _invoice_detail_url(hd.ma_hoa_don, item_query)
+    if form.is_bound and not form.is_valid():
+        export_params = QueryDict(mutable=True)
+        for key in ("q", "trang_thai", "tu_ngay", "den_ngay"):
+            value = request.GET.get(key)
+            if isinstance(value, str) and value:
+                export_params[key] = value
+    else:
+        export_params = QueryDict(filter_query, mutable=True)
     export_params["export"] = "csv"
     return render(request, "sales/invoice_list.html", {
         "search_form": form,
         "page_obj": page_obj,
-        "invoices": page_obj.object_list,
+        "invoices": page_invoices,
         "is_filtered": is_filtered,
         "is_admin": is_admin,
-        "query_string": query_params.urlencode(),
+        "query_string": filter_query,
         "export_query": export_params.urlencode(),
     })
 
@@ -168,13 +239,23 @@ def invoice_list(request):
 @require_GET
 def invoice_detail(request, ma_hoa_don):
     hoa_don = _get_invoice(request, ma_hoa_don)
+    return_query = _build_invoice_query(request.GET, include_page=True)
+    can_pay = _can_pay(request, hoa_don)
     return render(request, "sales/invoice_detail.html", {
         "hoa_don": hoa_don,
         "lines": hoa_don.chi_tiet.all(),
         "thanh_toan": getattr(hoa_don, "thanh_toan", None),
         "diem": hoa_don.lich_su_diem.first(),
-        "can_pay": _can_pay(request, hoa_don),
+        "can_pay": can_pay,
         "nguoi_lap": _ten_nguoi(hoa_don.nguoi_lap),
+        "list_url": _invoice_list_url(return_query),
+        "print_url": _invoice_action_url("sales:invoice_print", hoa_don.ma_hoa_don, return_query),
+        "export_url": reverse("sales:invoice_export", kwargs={"ma_hoa_don": hoa_don.ma_hoa_don}),
+        "pay_url": (
+            _invoice_action_url("sales:invoice_payment", hoa_don.ma_hoa_don, return_query)
+            if can_pay
+            else None
+        ),
     })
 
 
@@ -183,12 +264,14 @@ def invoice_detail(request, ma_hoa_don):
 def invoice_print(request, ma_hoa_don):
     """CN14 BF-04: nội dung in lấy từ dữ liệu đã lưu; không thay đổi hóa đơn hay tồn kho."""
     hoa_don = _get_invoice(request, ma_hoa_don)
+    return_query = _build_invoice_query(request.GET, include_page=True)
     return render(request, "sales/invoice_print.html", {
         "hoa_don": hoa_don,
         "lines": hoa_don.chi_tiet.all(),
         "thanh_toan": getattr(hoa_don, "thanh_toan", None),
         "nguoi_lap": _ten_nguoi(hoa_don.nguoi_lap),
         "store_info": hoa_don.thong_tin_mau_in_da_ghi_nhan.strip(),
+        "back_url": _invoice_detail_url(hoa_don.ma_hoa_don, return_query),
     })
 
 
@@ -223,12 +306,14 @@ def invoice_payment(request, ma_hoa_don):
     hoa_don = _get_invoice(request, ma_hoa_don)
     if SALES not in _roles(request) or hoa_don.nguoi_lap_id != request.user.pk:
         raise PermissionDenied("Chỉ nhân viên bán hàng lập hóa đơn mới được ghi nhận thanh toán.")
+    return_query = _build_invoice_query(request.GET, include_page=True)
+    detail_url = _invoice_detail_url(hoa_don.pk, return_query)
     if hoa_don.da_thanh_toan:
         messages.info(request, f"Hóa đơn {hoa_don.ma_hoa_don} đã được thanh toán.")
-        return redirect("sales:invoice_detail", ma_hoa_don=hoa_don.pk)
+        return redirect(detail_url)
     if not hoa_don.cho_thanh_toan:
         messages.error(request, f"Hóa đơn đang ở trạng thái “{hoa_don.get_trang_thai_chung_tu_display()}”, không được thanh toán.")
-        return redirect("sales:invoice_detail", ma_hoa_don=hoa_don.pk)
+        return redirect(detail_url)
 
     form = ThanhToanForm(request.POST or None, initial={"phuong_thuc": PhuongThucThanhToan.TIEN_MAT})
     con_thieu = 0
@@ -244,7 +329,7 @@ def invoice_payment(request, ma_hoa_don):
             )
         except services.HoaDonDaThanhToanError as error:
             messages.info(request, error.message)
-            return redirect("sales:invoice_detail", ma_hoa_don=hoa_don.pk)
+            return redirect(detail_url)
         except services.SoTienKhongHopLeError as error:
             con_thieu = error.con_thieu
             form.add_error(error.field, error.message)
@@ -266,7 +351,7 @@ def invoice_payment(request, ma_hoa_don):
             if ket_qua.ghi_chu_diem:
                 text += f" {ket_qua.ghi_chu_diem}"
             messages.success(request, text)
-            return redirect("sales:invoice_detail", ma_hoa_don=hoa_don.pk)
+            return redirect(detail_url)
 
     return render(request, "sales/invoice_payment.html", {
         "hoa_don": hoa_don,
@@ -274,5 +359,6 @@ def invoice_payment(request, ma_hoa_don):
         "con_thieu": con_thieu,
         "tien_mat": PhuongThucThanhToan.TIEN_MAT,
         "chuyen_khoan": PhuongThucThanhToan.CHUYEN_KHOAN,
+        "back_url": detail_url,
     })
 

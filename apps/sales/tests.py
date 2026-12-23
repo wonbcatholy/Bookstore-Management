@@ -450,7 +450,7 @@ class HoaDonViewTests(SalesTestBase):
 
         def row_html(page_html: str, invoice_code: str) -> str:
             match = re.search(
-                rf"<tr\b[^>]*>[\s\S]*?{re.escape(invoice_code)}[\s\S]*?</tr>",
+                rf"<tr\b[^>]*>(?:(?!</tr)[\s\S])*?{re.escape(invoice_code)}(?:(?!</tr)[\s\S])*?</tr>",
                 page_html,
             )
             self.assertIsNotNone(match, f"Row for {invoice_code} not found")
@@ -648,6 +648,212 @@ class HoaDonViewTests(SalesTestBase):
         )
         self.assertIn("Lỗi lọc tổng quát.", rendered)
         self.assertNotIn("data-error-summary", rendered)
+
+    def test_invoice_navigation_preserves_vietnamese_filters_and_page_through_detail_print_and_payment(self):
+        import html as html_lib
+        import re
+        from urllib.parse import parse_qs, urlparse
+
+        TonKho.objects.filter(sach_id="S01").update(so_luong_ton=100)
+        vn_customer = KhachHang.objects.create(
+            ho_ten="Nguyễn Thị Thảo", so_dien_thoai="0988776655"
+        )
+        own_invoices = []
+        for idx in range(25):
+            own_invoices.append(
+                self.lap(
+                    f"GH_NAV_{idx:02d}",
+                    nguoi_lap=self.sales,
+                    dong=[DongHoaDon("S01", 1, 100000)],
+                    ma_khach_hang=vn_customer.pk,
+                )
+            )
+        # Another sales user's invoice for the same Vietnamese customer must stay hidden/403.
+        other_vn_inv = self.lap(
+            "GH_NAV_OTHER",
+            nguoi_lap=self.sales2,
+            dong=[DongHoaDon("S01", 1, 100000)],
+            ma_khach_hang=vn_customer.pk,
+        )
+
+        self.login(self.sales)
+        list_url = reverse("sales:invoice_list")
+        filter_params = {
+            "q": "Nguyễn Thị Thảo",
+            "trang_thai": TrangThaiThanhToan.CHUA_THANH_TOAN,
+            "tu_ngay": "2020-01-01",
+            "den_ngay": "2099-12-31",
+            "page": "2",
+        }
+        page2_res = self.client.get(list_url, filter_params)
+        self.assertEqual(page2_res.status_code, 200)
+        self.assertEqual(page2_res.context["page_obj"].number, 2)
+        self.assertNotContains(page2_res, other_vn_inv.pk)
+
+        # Sales staff cannot open another sales staff's invoice even with filter params.
+        self.assertEqual(
+            self.client.get(
+                reverse("sales:invoice_detail", args=[other_vn_inv.pk]),
+                filter_params,
+            ).status_code,
+            403,
+        )
+
+        page2_html = page2_res.content.decode("utf-8")
+        target_invoice = page2_res.context["invoices"][0]
+        link_match = re.search(
+            rf'<a[^>]*href="([^"]+)"[^>]*>{re.escape(target_invoice.pk)}</a>',
+            page2_html,
+        )
+        self.assertIsNotNone(link_match)
+        detail_href = html_lib.unescape(link_match.group(1))
+        parsed_detail = urlparse(detail_href)
+        self.assertEqual(
+            parsed_detail.path,
+            reverse("sales:invoice_detail", args=[target_invoice.pk]),
+        )
+        expected_qs = {k: [v] for k, v in filter_params.items()}
+        self.assertEqual(parse_qs(parsed_detail.query), expected_qs)
+
+        # Open detail -> "Danh sách" returns to filtered page 2.
+        detail_res = self.client.get(detail_href)
+        self.assertEqual(detail_res.status_code, 200)
+        detail_html = detail_res.content.decode("utf-8")
+
+        def extract_button_href(body: str, label: str) -> str:
+            match = re.search(
+                rf'<a[^>]*href="([^"]+)"[^>]*>{re.escape(label)}</a>', body
+            )
+            self.assertIsNotNone(match, f"Button/link {label!r} not found")
+            return html_lib.unescape(match.group(1))
+
+        back_list_href = extract_button_href(detail_html, "Danh sách")
+        self.assertEqual(urlparse(back_list_href).path, list_url)
+        self.assertEqual(parse_qs(urlparse(back_list_href).query), expected_qs)
+        back_list_res = self.client.get(back_list_href)
+        self.assertEqual(back_list_res.status_code, 200)
+        self.assertEqual(back_list_res.context["page_obj"].number, 2)
+        self.assertContains(back_list_res, target_invoice.pk)
+
+        # Detail -> Print -> "Quay lại" preserves context back to detail -> list.
+        print_href = extract_button_href(detail_html, "In hóa đơn")
+        self.assertEqual(
+            urlparse(print_href).path,
+            reverse("sales:invoice_print", args=[target_invoice.pk]),
+        )
+        self.assertEqual(parse_qs(urlparse(print_href).query), expected_qs)
+        print_res = self.client.get(print_href)
+        self.assertEqual(print_res.status_code, 200)
+        print_back_href = extract_button_href(print_res.content.decode("utf-8"), "Quay lại")
+        self.assertEqual(
+            urlparse(print_back_href).path,
+            reverse("sales:invoice_detail", args=[target_invoice.pk]),
+        )
+        self.assertEqual(parse_qs(urlparse(print_back_href).query), expected_qs)
+
+        # Detail -> Payment -> "Quay lại" preserves context, and POST redirect preserves context.
+        pay_href = extract_button_href(detail_html, "Chuyển thanh toán")
+        self.assertEqual(
+            urlparse(pay_href).path,
+            reverse("sales:invoice_payment", args=[target_invoice.pk]),
+        )
+        self.assertEqual(parse_qs(urlparse(pay_href).query), expected_qs)
+        pay_get = self.client.get(pay_href)
+        self.assertEqual(pay_get.status_code, 200)
+        pay_back_href = extract_button_href(pay_get.content.decode("utf-8"), "Quay lại")
+        self.assertEqual(
+            urlparse(pay_back_href).path,
+            reverse("sales:invoice_detail", args=[target_invoice.pk]),
+        )
+        self.assertEqual(parse_qs(urlparse(pay_back_href).query), expected_qs)
+
+        pay_post = self.client.post(
+            pay_href,
+            {"phuong_thuc": PhuongThucThanhToan.TIEN_MAT, "so_tien_khach_tra": "100000"},
+        )
+        self.assertEqual(pay_post.status_code, 302)
+        redirect_target = urlparse(pay_post["Location"])
+        self.assertEqual(
+            redirect_target.path,
+            reverse("sales:invoice_detail", args=[target_invoice.pk]),
+        )
+        self.assertEqual(parse_qs(redirect_target.query), expected_qs)
+
+        # Re-opening payment for an already-paid invoice redirects to detail keeping context.
+        already_paid_res = self.client.get(pay_href)
+        self.assertEqual(already_paid_res.status_code, 302)
+        self.assertEqual(parse_qs(urlparse(already_paid_res["Location"]).query), expected_qs)
+
+        # Opening payment for a cancelled invoice redirects to detail keeping context.
+        cancelled_inv = own_invoices[0]
+        HoaDon.objects.filter(pk=cancelled_inv.pk).update(
+            trang_thai_chung_tu=TrangThaiChungTu.DA_HUY
+        )
+        cancel_pay_res = self.client.get(
+            reverse("sales:invoice_payment", args=[cancelled_inv.pk]),
+            filter_params,
+        )
+        self.assertEqual(cancel_pay_res.status_code, 302)
+        self.assertEqual(parse_qs(urlparse(cancel_pay_res["Location"]).query), expected_qs)
+
+    def test_invoice_navigation_drops_malicious_or_malformed_context_and_direct_open_stays_plain(self):
+        import html as html_lib
+        import re
+
+        self.login(self.sales)
+        list_url = reverse("sales:invoice_list")
+        detail_url = reverse("sales:invoice_detail", args=[self.hd_own.pk])
+        print_url = reverse("sales:invoice_print", args=[self.hd_own.pk])
+        pay_url = reverse("sales:invoice_payment", args=[self.hd_own.pk])
+
+        # Direct open with no context -> plain list / plain detail URLs.
+        self.assertContains(self.client.get(detail_url), f'href="{list_url}"')
+        self.assertContains(self.client.get(print_url), f'href="{detail_url}"')
+        self.assertContains(self.client.get(pay_url), f'href="{detail_url}"')
+
+        # Malicious & malformed query parameters are silently dropped and never cause 500 or open redirect.
+        malicious_params = {
+            "next": "https://evil.example/phish",
+            "return_url": "//evil.example",
+            "export": "csv",
+            "trang_thai": "KHONG_HOP_LE",
+            "tu_ngay": "9999-99-99",
+            "den_ngay": "not-a-date",
+            "page": "999999999999999999999999999",
+            "unknown": "dropme",
+        }
+        for url, expected_target, label in (
+            (detail_url, list_url, "Danh sách"),
+            (print_url, detail_url, "Quay lại"),
+            (pay_url, detail_url, "Quay lại"),
+        ):
+            with self.subTest(url=url):
+                res = self.client.get(url, malicious_params)
+                self.assertEqual(res.status_code, 200)
+                body = res.content.decode("utf-8")
+                match = re.search(
+                    rf'<a[^>]*href="([^"]+)"[^>]*>{re.escape(label)}</a>', body
+                )
+                self.assertIsNotNone(match)
+                self.assertEqual(html_lib.unescape(match.group(1)), expected_target)
+                self.assertNotIn("evil.example", body)
+                self.assertNotIn("dropme", body)
+
+        # Edge malformed params: inverted date range, negative/zero/one page, overlong keyword, NUL byte.
+        for bad_params in (
+            {"tu_ngay": "2026-12-31", "den_ngay": "2026-01-01", "page": "-5"},
+            {"page": "0"},
+            {"page": "1"},
+            {"page": "abc"},
+            {"q": "x" * 200},
+            {"q": "abc\x00def"},
+        ):
+            with self.subTest(bad_params=bad_params):
+                res = self.client.get(detail_url, bad_params)
+                self.assertEqual(res.status_code, 200)
+                match = re.search(r'<a[^>]*href="([^"]+)"[^>]*>Danh sách</a>', res.content.decode("utf-8"))
+                self.assertIsNotNone(match)
+                self.assertEqual(html_lib.unescape(match.group(1)), list_url)
 
 
 class SeedInvoicesTests(TestCase):

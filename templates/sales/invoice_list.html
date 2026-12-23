@@ -72,7 +72,7 @@
                     {% for hoa_don in invoices %}
                         <tr role="row">
                             <td role="cell" class="list-table__primary">
-                                <a class="list-table__title invoice-code" href="{% url 'sales:invoice_detail' hoa_don.ma_hoa_don %}">{{ hoa_don.ma_hoa_don }}</a>
+                                <a class="list-table__title invoice-code" href="{{ hoa_don.detail_url }}">{{ hoa_don.ma_hoa_don }}</a>
                                 <span class="list-table__meta">{{ hoa_don.ngay_lap|date:"d/m/Y H:i" }}</span>
                             </td>
                             <td role="cell" class="list-table__wrap" data-label="Nhân viên">{{ hoa_don.nguoi_lap.get_full_name|default:hoa_don.nguoi_lap.username }}</td>

@@ -28,7 +28,7 @@
 <div class="sheet">
     <div class="actions">
         <button type="button" onclick="window.print()">In hóa đơn</button>
-        <a href="{% url 'sales:invoice_detail' hoa_don.ma_hoa_don %}">Quay lại</a>
+        <a href="{{ back_url }}">Quay lại</a>
     </div>
     {% if store_info %}<div class="store">{{ store_info }}</div>{% endif %}
     <h1>HÓA ĐƠN BÁN HÀNG</h1>

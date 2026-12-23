@@ -36,8 +36,8 @@
             </div>
             <div class="card-actions">
                 {% include "components/button.html" with label="Xác nhận thanh toán" type="submit" variant="primary" id="payment-submit" only %}
-                {% url 'sales:invoice_detail' hoa_don.ma_hoa_don as back_url %}
-                {% include "components/button.html" with label="Quay lại" href=back_url variant="secondary" only %}
+                {% url 'sales:invoice_detail' hoa_don.ma_hoa_don as default_back_url %}
+                {% include "components/button.html" with label="Quay lại" href=back_url|default:default_back_url variant="secondary" only %}
             </div>
         </form>
     </section>
