@@ -1,45 +1,136 @@
 {% extends "base.html" %}
-{% load static %}
-{% block title %}Xem trước hóa đơn{% endblock %}
+{% load static sales_tags %}
+
+{% block title %}Xem trước hóa đơn | Quản lý Nhà sách{% endblock %}
 {% block page_title %}Xem trước hóa đơn{% endblock %}
-{% block page_actions %}<a class="btn btn--secondary" href="{% url 'sales:pos' %}">Quay lại giỏ</a>{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'css/pos.css' %}">{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Kiểm tra lại sách, khách hàng và đơn giá trước khi xác nhận lập hóa đơn (CN-14, CN-15).</p>
+{% endblock %}
+
+{% block page_actions %}
+    {% url 'sales:pos' as pos_url %}
+    {% include "components/button.html" with label="Quay lại giỏ" href=pos_url variant="secondary" only %}
+{% endblock %}
+
+{% block extra_css %}
+    <link rel="stylesheet" href="{% static 'css/modules.css' %}">
+    <link rel="stylesheet" href="{% static 'css/pos.css' %}">
+{% endblock %}
+
 {% block content %}
-    <section class="card card-section" aria-labelledby="preview-details-title">
-        <h2 id="preview-details-title">Chi tiết hóa đơn</h2>
-        <div class="pos-selection">
-            <span>Khách hàng</span>
-            <strong>{{ cart.customer|default:"Khách lẻ" }}</strong>
+    <section class="card pos-card" aria-labelledby="preview-info-title">
+        <div class="pos-cart-head">
+            <h2 id="preview-info-title" class="section-title">Thông tin giao dịch</h2>
+            {% include "components/status_badge.html" with label="Chưa lưu hóa đơn" variant="warning" only %}
         </div>
-        <p class="pos-meta">Hóa đơn chưa được lưu.</p>
-        <form method="post">
+        <dl class="customer-detail">
+            <div class="customer-detail__row">
+                <dt>Giỏ hàng</dt>
+                <dd>Giỏ #{{ cart.pk }}</dd>
+            </div>
+            <div class="customer-detail__row">
+                <dt>Khách hàng</dt>
+                <dd>
+                    {% if cart.customer %}
+                        {{ cart.customer.ho_ten }} ({{ cart.customer.ma_khach_hang }} &middot; {{ cart.customer.so_dien_thoai }})
+                    {% else %}
+                        Khách lẻ
+                    {% endif %}
+                </dd>
+            </div>
+            {% if amount_per_point %}
+                <div class="customer-detail__row">
+                    <dt>Quy tắc tích điểm áp dụng</dt>
+                    <dd>
+                        {% if cart.customer %}
+                            {{ amount_per_point|vnd }} / 1 điểm (chốt theo cấu hình khi tạo giỏ)
+                        {% else %}
+                            Khách lẻ không tích điểm
+                        {% endif %}
+                    </dd>
+                </div>
+            {% endif %}
+            {% if store_print_info %}
+                <div class="customer-detail__row">
+                    <dt>Thông tin in hóa đơn</dt>
+                    <dd class="pos-print-snapshot">{{ store_print_info }}</dd>
+                </div>
+            {% endif %}
+        </dl>
+    </section>
+
+    <section class="card pos-card" aria-labelledby="preview-details-title">
+        <h2 id="preview-details-title" class="section-title">Chi tiết hóa đơn</h2>
+        <p class="confirm-card__text">Hóa đơn chưa được lưu và tồn kho chưa bị trừ cho đến khi hoàn tất thanh toán.</p>
+
+        {% if has_price_changes %}
+            <div class="alert alert--warning pos-problems" role="alert">
+                <div class="alert__body">
+                    <p class="alert__text">
+                        <strong>Giá đã thay đổi:</strong> Một hoặc nhiều sách có giá bán hiện hành khác với giá khi thêm vào giỏ.
+                        Vui lòng chọn giữ giá cũ hoặc dùng giá mới cho từng dòng trước khi lập hóa đơn.
+                    </p>
+                </div>
+            </div>
+        {% endif %}
+
+        <form method="post" class="ui-form" novalidate>
             {% csrf_token %}
-            <div class="table-responsive" tabindex="0">
-                <table class="data-table data-table--striped">
-                    <thead><tr><th scope="col">Sách</th><th scope="col">Số lượng</th><th scope="col">Đơn giá</th><th scope="col">Thành tiền</th></tr></thead>
-                    <tbody>
+            <input type="hidden" name="cart_state" value="{{ cart_state }}">
+
+            <div class="table-responsive list-table-wrap" tabindex="0">
+                <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col" role="columnheader">Sách</th>
+                            <th scope="col" role="columnheader" class="list-table__num">Số lượng</th>
+                            <th scope="col" role="columnheader">Đơn giá</th>
+                            <th scope="col" role="columnheader" class="list-table__num">Thành tiền</th>
+                        </tr>
+                    </thead>
+                    <tbody role="rowgroup">
                         {% for row in rows %}
-                            <tr>
-                                <th scope="row">{{ row.line.book_title }}</th>
-                                <td>{{ row.line.quantity }}</td>
-                                <td>
-                                    {% if row.current != row.line.unit_price %}
-                                        <label for="price-{{ row.line.pk }}">Giá đã thay đổi</label>
-                                        <select id="price-{{ row.line.pk }}" name="price_{{ row.line.pk }}">
-                                            <option value="old">Giữ giá cũ · {{ row.line.unit_price }} ₫</option>
-                                            <option value="{{ row.current }}" {% if row.price == row.current %}selected{% endif %}>Dùng giá mới · {{ row.current }} ₫</option>
-                                        </select>
-                                    {% else %}{{ row.price }} ₫{% endif %}
+                            <tr role="row">
+                                <td role="cell" class="list-table__primary">
+                                    <span class="list-table__title">{{ row.line.book_title }}</span>
+                                    <span class="list-table__meta"><span class="list-table__code">{{ row.line.book_id }}</span></span>
                                 </td>
-                                <td>{{ row.subtotal }} ₫</td>
+                                <td role="cell" class="list-table__num" data-label="Số lượng">{{ row.line.quantity }}</td>
+                                <td role="cell" class="list-table__wrap" data-label="Đơn giá">
+                                    <input type="hidden" name="seen_price_{{ row.line.pk }}" value="{{ row.current }}">
+                                    {% if row.current != row.line.unit_price %}
+                                        <div class="pos-price-choice">
+                                            {% include "components/status_badge.html" with label="Giá đã thay đổi" variant="warning" only %}
+                                            <label class="sr-only" for="price-{{ row.line.pk }}">Chọn giá cho {{ row.line.book_title }}</label>
+                                            <select id="price-{{ row.line.pk }}" name="price_{{ row.line.pk }}" class="pos-price-select">
+                                                <option value="old"{% if row.selected_choice == "old" %} selected{% endif %}>Giữ giá cũ · {{ row.line.unit_price|vnd }}</option>
+                                                <option value="{{ row.current }}"{% if row.selected_choice == "new" %} selected{% endif %}>Dùng giá mới · {{ row.current|vnd }}</option>
+                                            </select>
+                                        </div>
+                                    {% else %}
+                                        <input type="hidden" name="price_{{ row.line.pk }}" value="old">
+                                        <span class="list-table__nowrap">{{ row.price|vnd }}</span>
+                                    {% endif %}
+                                </td>
+                                <td role="cell" class="list-table__num list-table__nowrap" data-label="Thành tiền">{{ row.subtotal|vnd }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
-            <div class="form-action-row pos-actions">
-                <p class="pos-total"><span>Tạm tính</span> <strong>{{ total }} ₫</strong></p>
-                {% if has_price_changes %}<button type="submit" class="btn btn--primary">Tính lại theo giá đã chọn</button>{% endif %}
+
+            <div class="pos-actions">
+                <p class="pos-total">
+                    <span>Tổng thanh toán</span>
+                    <strong>{{ total|vnd }}</strong>
+                </p>
+                <div class="pos-actions__buttons">
+                    {% if has_price_changes %}
+                        {% include "components/button.html" with label="Tính lại theo giá đã chọn" type="submit" name="action" value="recalculate" variant="secondary" only %}
+                    {% endif %}
+                    {% include "components/button.html" with label="Lập hóa đơn" type="submit" name="action" value="create_invoice" variant="primary" disabled=total_exceeded only %}
+                </div>
             </div>
         </form>
     </section>

@@ -1,3 +1,5 @@
+/* Styles for store configuration (CN-19) – builds on style.css and modules.css */
+
 .store-settings,
 .store-settings__grid {
     display: grid;
@@ -7,6 +9,10 @@
 .store-settings__grid,
 .store-settings__fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.store-settings__section {
+    min-width: 0;
 }
 
 .store-settings__section--wide,
@@ -24,34 +30,16 @@
     margin: 0;
 }
 
-.store-settings__pagination {
-    margin-top: var(--space-4);
-}
-
-.store-settings__notice {
-    margin: 0;
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--color-info-border);
-    border-radius: var(--radius-md);
-    background: var(--color-info-bg);
-    color: var(--color-info);
+.store-settings__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-3);
 }
 
 .store-settings__history {
     scroll-margin-top: calc(var(--header-height) + var(--space-4));
-}
-
-.store-settings__history td {
-    overflow-wrap: anywhere;
-}
-
-.store-settings__history td:first-child {
-    white-space: nowrap;
-}
-
-.store-settings__empty {
-    margin: 0;
-    color: var(--color-text-secondary);
 }
 
 @media (max-width: 900px) {
@@ -60,8 +48,17 @@
     }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 639.98px) {
     .store-settings__fields {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .store-settings__actions {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+
+    .store-settings__actions .btn {
+        width: 100%;
     }
 }
