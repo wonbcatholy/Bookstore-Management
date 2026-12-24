@@ -6,9 +6,9 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Q
-from django.http import QueryDict
+from django.http import Http404, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
@@ -247,16 +247,31 @@ def _luu_ho_so(form):
 
     Biểu mẫu kiểm tra trùng trước khi lưu, nên giữa hai bước đó yêu cầu khác vẫn
     có thể chiếm mất số; ràng buộc UNIQUE chặn lại và lỗi được gắn vào trường.
+    Khi cập nhật chỉ ghi các trường trên biểu mẫu để không ghi đè điểm hay
+    trạng thái mới phát sinh, và báo 404 nếu hồ sơ đã bị xóa giữa chừng.
     """
+    adding = form.instance._state.adding
     try:
         with transaction.atomic():
-            return form.save()
+            if adding:
+                return form.save()
+            customer = form.save(commit=False)
+            customer.save(update_fields=("ho_ten", "so_dien_thoai", "email"))
+            return customer
     except IntegrityError:
         trung = KhachHang.objects.filter(so_dien_thoai=form.cleaned_data["so_dien_thoai"])
         if not trung.exclude(pk=form.instance.pk).exists():
             raise
         form.add_error("so_dien_thoai", "Số điện thoại đã thuộc về một hồ sơ khách hàng khác.")
         return None
+    except DatabaseError as exc:
+        if (
+            type(exc) is DatabaseError
+            and not adding
+            and not KhachHang.objects.filter(pk=form.instance.pk).exists()
+        ):
+            raise Http404("Không tìm thấy khách hàng.") from None
+        raise
 
 
 @customer_role_required

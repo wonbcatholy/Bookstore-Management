@@ -4,10 +4,13 @@ from django.contrib.auth.models import Group
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from apps.staff.models import Employee
-from .roles import ALL_ROLES, ROLE_LABELS
+from .roles import ADMIN, ALL_ROLES, ROLE_LABELS
 
 User = get_user_model()
 ROLE_CHOICES = [(r, ROLE_LABELS[r]) for r in ALL_ROLES]
+SUPERUSER_ADMIN_REQUIRED_ERROR = (
+    'Tài khoản quản trị hệ thống (superuser) luôn có vai trò Quản trị viên, không thể gỡ tại đây.'
+)
 
 class AccountCreateForm(forms.Form):
     username = forms.CharField(
@@ -57,15 +60,29 @@ class AccountEditForm(forms.Form):
         widget=forms.CheckboxSelectMultiple,
         error_messages={'required': 'Tài khoản phải có ít nhất một vai trò.'},
     )
-    def __init__(self,*args,user=None,**kwargs):
-        self.user=user
-        super().__init__(*args,**kwargs)
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+        if self.user and self.user.is_superuser:
+            self.fields['roles'].error_messages = {
+                **self.fields['roles'].error_messages,
+                'required': SUPERUSER_ADMIN_REQUIRED_ERROR,
+            }
+
     def clean_email(self):
-        value=self.cleaned_data['email'].strip()
-        qs=User.objects.filter(email__iexact=value)
-        if self.user: qs=qs.exclude(pk=self.user.pk)
-        if qs.exists(): raise ValidationError('Email đã được sử dụng.')
+        value = self.cleaned_data['email'].strip()
+        qs = User.objects.filter(email__iexact=value)
+        if self.user:
+            qs = qs.exclude(pk=self.user.pk)
+        if qs.exists():
+            raise ValidationError('Email đã được sử dụng.')
         return value
+
+    def clean_roles(self):
+        roles = self.cleaned_data['roles']
+        if self.user and self.user.is_superuser and ADMIN not in roles:
+            raise ValidationError(SUPERUSER_ADMIN_REQUIRED_ERROR)
+        return roles
 
 class ReasonForm(forms.Form):
     reason = forms.CharField(
