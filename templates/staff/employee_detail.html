@@ -12,10 +12,12 @@
 {% endblock %}
 
 {% block page_actions %}
-    {% url 'staff:employee_list' as list_url %}
-    {% url 'staff:employee_edit' e.pk as edit_url %}
-    {% include "components/button.html" with label="Danh sách" href=list_url variant="secondary" only %}
-    {% include "components/button.html" with label="Cập nhật" href=edit_url variant="primary" only %}
+    {% url 'staff:employee_list' as default_list_url %}
+    {% url 'staff:employee_edit' e.pk as default_edit_url %}
+    {% with resolved_list_url=list_url|default:default_list_url resolved_edit_url=edit_url|default:default_edit_url %}
+        {% include "components/button.html" with label="Danh sách" href=resolved_list_url variant="secondary" only %}
+        {% include "components/button.html" with label="Cập nhật" href=resolved_edit_url variant="primary" only %}
+    {% endwith %}
 {% endblock %}
 
 {% block content %}
@@ -90,8 +92,10 @@
             <p class="confirm-card__text">
                 Khi ngừng hoạt động hồ sơ <strong>{{ e.code }} – {{ e.full_name }}</strong>, tài khoản liên kết (nếu có) cũng sẽ bị khóa tự động và không thể đăng nhập hệ thống.
             </p>
-            {% url 'staff:employee_stop' e.pk as stop_url %}
-            {% include "components/form.html" with form=stop_form action=stop_url submit_label="Xác nhận ngừng hoạt động" submit_variant="danger" %}
+            {% url 'staff:employee_stop' e.pk as default_stop_url %}
+            {% with resolved_stop_url=stop_url|default:default_stop_url %}
+                {% include "components/form.html" with form=stop_form action=resolved_stop_url submit_label="Xác nhận ngừng hoạt động" submit_variant="danger" novalidate=True %}
+            {% endwith %}
         </section>
     {% endif %}
 

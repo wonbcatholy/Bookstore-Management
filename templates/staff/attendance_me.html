@@ -15,7 +15,7 @@
     {% if not emp %}
         <section class="card" aria-labelledby="no-employee-title">
             <h2 id="no-employee-title" class="section-title">Chưa liên kết hồ sơ nhân viên</h2>
-            <div class="alert alert--warning" role="status">
+            <div class="alert alert--warning" role="alert">
                 <div class="alert__body">
                     <p class="alert__text">
                         Tài khoản hiện tại chưa được liên kết với hồ sơ nhân viên nào nên không thể thực hiện chấm công.
@@ -48,7 +48,7 @@
 
             {% if emp.status == "stopped" %}
                 <div class="card-actions">
-                    <div class="alert alert--warning" role="status">
+                    <div class="alert alert--warning" role="alert">
                         <div class="alert__body">
                             <p class="alert__text">Hồ sơ nhân viên đã ngừng hoạt động, không thể thực hiện vào ca hoặc ra ca.</p>
                         </div>
@@ -90,9 +90,21 @@
         </section>
 
         <section class="card list-results-card" aria-label="Bảng lịch sử chấm công cá nhân">
-            <p class="list-results-card__summary">
-                Kỳ hiển thị: <strong>{{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}</strong> ({{ records|length }} bản ghi).
-            </p>
+            {% if not filter_invalid and df and dt %}
+                <p class="list-results-card__summary">
+                    {% if page_obj.paginator.count > 0 %}
+                        {% if is_filtered %}
+                            Kỳ hiển thị: <strong>{{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}</strong> ·
+                            Tìm thấy <strong>{{ page_obj.paginator.count }}</strong> bản ghi chấm công phù hợp (hiển thị {{ page_obj.start_index }}–{{ page_obj.end_index }}).
+                        {% else %}
+                            Kỳ hiển thị: <strong>{{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}</strong> ·
+                            Hiển thị <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> trong tổng số <strong>{{ page_obj.paginator.count }}</strong> bản ghi chấm công.
+                        {% endif %}
+                    {% else %}
+                        Kỳ hiển thị: <strong>{{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}</strong>.
+                    {% endif %}
+                </p>
+            {% endif %}
 
             <div class="table-responsive list-table-wrap" tabindex="0">
                 <table class="data-table data-table--striped list-table list-table--cards" role="table">
@@ -117,13 +129,19 @@
                         {% empty %}
                             <tr role="row" class="list-table__empty-row">
                                 <td role="cell" colspan="4" class="data-table__empty">
-                                    Không có dữ liệu chấm công trong khoảng thời gian {{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}.
+                                    {% if filter_invalid %}
+                                        Bộ lọc chưa hợp lệ. Vui lòng kiểm tra lại điều kiện lọc và thử lại.
+                                    {% else %}
+                                        Không có dữ liệu chấm công trong khoảng thời gian {{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}.
+                                    {% endif %}
                                 </td>
                             </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
+
+            {% include "components/pagination.html" with page_obj=page_obj query_string=query_string label="Phân trang lịch sử chấm công cá nhân" only %}
         </section>
     {% endif %}
 {% endblock %}

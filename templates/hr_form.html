@@ -8,14 +8,22 @@
 {% block page_title %}{{ title }}{% endblock %}
 
 {% block page_actions %}
-    {% url back as back_url %}
-    {% include "components/button.html" with label="Quay lại" href=back_url variant="secondary" only %}
+    {% if back_url %}
+        {% include "components/button.html" with label="Quay lại" href=back_url variant="secondary" only %}
+    {% else %}
+        {% url back as resolved_back_url %}
+        {% include "components/button.html" with label="Quay lại" href=resolved_back_url variant="secondary" only %}
+    {% endif %}
 {% endblock %}
 
 {% block content %}
     <section class="card customer-form-card" aria-label="{{ title }}">
-        {% url back as back_url %}
-        {% include "components/form.html" with form=form submit_label="Lưu" cancel_href=back_url cancel_label="Hủy" novalidate=True %}
+        {% if back_url %}
+            {% include "components/form.html" with form=form submit_label="Lưu" cancel_href=back_url cancel_label="Hủy" novalidate=True %}
+        {% else %}
+            {% url back as resolved_back_url %}
+            {% include "components/form.html" with form=form submit_label="Lưu" cancel_href=resolved_back_url cancel_label="Hủy" novalidate=True %}
+        {% endif %}
     </section>
 
     {% if history or show_history %}
