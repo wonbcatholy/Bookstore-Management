@@ -1,19 +1,22 @@
-"""Hóa đơn bán hàng (CN14) và thanh toán (CN16) theo ERD v0.2 mục 7.5.
+"""Hóa đơn bán hàng (CN14), giỏ hàng tại quầy (CN15) và thanh toán (CN16) theo ERD v0.2 mục 7.5.
 
-Bảng ``hoa_don``, ``chi_tiet_hoa_don``, ``thanh_toan``. Chỉ tạo/cập nhật qua
+Bảng ``hoa_don``, ``chi_tiet_hoa_don``, ``thanh_toan``, ``gio_hang``,
+``chi_tiet_gio_hang``. Chỉ tạo/cập nhật hóa đơn và thanh toán qua
 ``apps.sales.services`` (``lap_hoa_don``, ``ghi_nhan_thanh_toan``); không sửa
 trực tiếp hóa đơn đã xác nhận (CN14 AF-08).
 
-``ma_gio_hang`` hiện là mã giao dịch nguồn (UNIQUE) để chống lập hóa đơn trùng
-(CN14 AF-06). Khi bảng ``gio_hang`` (CN15, S8-T01) được merge, cột này chuyển
-thành FK → ``gio_hang`` mà không đổi tên cột.
+``HoaDon.ma_gio_hang`` lưu mã giao dịch nguồn (UNIQUE, với giỏ hàng tại quầy là
+``str(cart.pk)``) để chống lập hóa đơn trùng (CN14 AF-06).
 """
 
 import re
 
 from django.conf import settings
+from django.contrib.sessions.models import Session
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 from django.utils import timezone
 
 MA_HOA_DON_PREFIX = "HD"
@@ -235,3 +238,67 @@ class ThanhToan(models.Model):
 
     def __str__(self):
         return f"{self.ma_thanh_toan} - {self.hoa_don_id}"
+
+
+class Cart(models.Model):
+    """Giỏ hàng bán tại quầy (CN15) gắn với thu ngân và phiên làm việc."""
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    session = models.ForeignKey(Session, on_delete=models.SET_NULL, null=True)
+    customer = models.ForeignKey(
+        "customers.KhachHang", on_delete=models.PROTECT, null=True, blank=True
+    )
+    config_snapshot = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    converted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "gio_hang"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("owner", "session"),
+                condition=models.Q(converted_at__isnull=True),
+                name="one_open_cart_per_owner_session",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Giỏ #{self.pk}"
+
+
+class CartLine(models.Model):
+    """Dòng sách trong giỏ hàng tại quầy (CN15)."""
+
+    cart = models.ForeignKey(Cart, on_delete=models.CASCADE, related_name="lines")
+    book = models.ForeignKey("books.Sach", on_delete=models.PROTECT)
+    book_title = models.CharField(max_length=255)
+    quantity = models.PositiveIntegerField()
+    unit_price = models.PositiveBigIntegerField()
+
+    class Meta:
+        db_table = "chi_tiet_gio_hang"
+        ordering = ("pk",)
+        constraints = [
+            models.UniqueConstraint(fields=("cart", "book"), name="unique_book_per_cart"),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0), name="cart_line_positive_quantity"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(unit_price__gt=0), name="cart_line_positive_price"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Giỏ #{self.cart_id} · {self.book_title} × {self.quantity}"
+
+    @property
+    def subtotal(self):
+        return self.unit_price * self.quantity
+
+
+@receiver(pre_delete, sender=Session)
+def remove_open_carts(sender, instance, using, **kwargs):
+    # Django clears expired sessions via clearsessions and deletes the session at logout.
+    Cart.objects.using(using).filter(
+        session_id=instance.pk, converted_at__isnull=True
+    ).delete()
