@@ -15,6 +15,31 @@ from .models import Attendance, AttendanceHistory, Employee
 PHONE_RE = re.compile(r"^0\d{9}$")        # SĐT Việt Nam 10 số
 CCCD_RE = re.compile(r"^(\d{9}|\d{12})$")  # CMND 9 số hoặc CCCD 12 số
 
+_EMPLOYEE_AUDIT_FIELD_LABELS: dict[str, str] = {
+    "full_name": "Họ tên",
+    "phone": "Số điện thoại",
+    "citizen_id": "CCCD",
+    "email": "Email",
+    "address": "Địa chỉ",
+    "hire_date": "Ngày vào làm",
+}
+
+
+def _format_audit_value(value) -> str:
+    if value is None or (isinstance(value, str) and not value):
+        return "(trống)"
+    if isinstance(value, datetime):
+        return value.strftime("%d/%m/%Y %H:%M")
+    if isinstance(value, date):
+        return value.strftime("%d/%m/%Y")
+    return str(value)
+
+
+def _format_audit_time(value) -> str:
+    if value is None:
+        return "(trống)"
+    return value.strftime("%H:%M:%S")
+
 
 # ============================================================ CN04: HỒ SƠ NHÂN VIÊN
 def _clean_employee(data, instance=None):
@@ -57,11 +82,16 @@ def create_employee(actor, data):
 @transaction.atomic
 def update_employee(actor, emp, data):
     clean = _clean_employee(data, instance=emp)
-    changes = [f"{k}: {getattr(emp, k)!r} -> {v!r}" for k, v in clean.items() if getattr(emp, k) != v]
+    changes = [
+        f"{_EMPLOYEE_AUDIT_FIELD_LABELS.get(k, k)}: {_format_audit_value(getattr(emp, k))} → {_format_audit_value(v)}"
+        for k, v in clean.items()
+        if getattr(emp, k) != v
+    ]
     for k, v in clean.items():
         setattr(emp, k, v)
     emp.save()
-    audit.log(actor, "employee.update", f"employee:{emp.pk}", "; ".join(changes))
+    detail = "; ".join(changes) if changes else "Không có thay đổi"
+    audit.log(actor, "employee.update", f"employee:{emp.pk}", detail)
     return emp
 
 
@@ -86,9 +116,12 @@ def stop_employee(actor, emp, reason, stop_date):
     emp.save(update_fields=["status", "stop_reason", "stop_date"])
 
     user = emp.user
+    locked_user = None
     if user and user.is_active:
         account_services.lock_account(actor, user, f"Nhân viên ngừng hoạt động: {reason}")
-    audit.log(actor, "employee.stop", f"employee:{emp.pk}", f"{reason} (nghỉ từ {stop_date})")
+        locked_user = user
+    audit.log(actor, "employee.stop", f"employee:{emp.pk}", f"{reason} (nghỉ từ {stop_date:%d/%m/%Y})")
+    emp._locked_user = locked_user
     return emp
 
 
@@ -136,7 +169,7 @@ def default_range():
 
 
 def attendance_queryset(employee=None, date_from=None, date_to=None):
-    qs = Attendance.objects.select_related("employee")
+    qs = Attendance.objects.select_related("employee").order_by("-work_date", "employee__code", "pk")
     if employee:
         qs = qs.filter(employee=employee)
     if date_from:
@@ -171,6 +204,12 @@ def adjust_attendance(actor, employee, work_date, check_in_t, check_out_t, reaso
         attendance=att, old_check_in=old_in, old_check_out=old_out,
         new_check_in=check_in_t, new_check_out=check_out_t,
         edited_by=actor, reason=reason)
-    audit.log(actor, "attendance.adjust", f"attendance:{att.pk}",
-              f"{employee.code} {work_date}: {old_in}-{old_out} -> {check_in_t}-{check_out_t}. Lý do: {reason}")
+    old_range = f"{_format_audit_time(old_in)} – {_format_audit_time(old_out)}"
+    new_range = f"{_format_audit_time(check_in_t)} – {_format_audit_time(check_out_t)}"
+    audit.log(
+        actor,
+        "attendance.adjust",
+        f"attendance:{att.pk}",
+        f"{employee.code} ({work_date:%d/%m/%Y}): {old_range} → {new_range}. Lý do: {reason}",
+    )
     return att
