@@ -286,15 +286,16 @@ class StockListViewTests(InventoryDataMixin, TestCase):
         self.assertIn("9780306406157", html)
         self.assertNotIn('<a href=', html.split("<tbody", 1)[1].split("</tbody>", 1)[0])
 
-        # Dot badges: active green, discontinued neutral, 0 stock red Hết hàng, missing neutral Chưa xác định.
+        # Dot badges: active green, discontinued neutral, 0 stock and missing TonKho both show red Hết hàng.
         self.assertIn('<span class="badge badge--dot badge--success">Đang kinh doanh</span>', html)
         self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng kinh doanh</span>', html)
-        self.assertIn('<span class="badge badge--dot badge--danger">Hết hàng</span>', html)
-        self.assertIn(
-            '<span class="badge badge--dot badge--neutral" title="Chưa có bản ghi tồn kho">Chưa xác định</span>',
-            html,
+        self.assertEqual(
+            html.count('<span class="badge badge--dot badge--danger">Hết hàng</span>'),
+            2,
         )
+        self.assertNotIn("Chưa xác định", html)
         self.assertNotIn("Sắp hết", html)
+        self.assertFalse(TonKho.objects.filter(sach_id="S03").exists())
 
         # Clear button visibility across unfiltered, empty, active, and invalid filters.
         self.assertNotIn("Xóa bộ lọc", html)
@@ -309,3 +310,53 @@ class StockListViewTests(InventoryDataMixin, TestCase):
         )
         invalid_res = self.client.get(url, {"tinh_trang_ton": "khong_hop_le"})
         self.assertContains(invalid_res, "Xóa bộ lọc")
+
+    def test_missing_stock_row_treated_as_zero_in_filters_and_has_no_per_row_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.client.force_login(self.users[ADMIN])
+        url = reverse("inventory:stock")
+
+        # S01 has stock 8; S02 has stock 0; S03 has NO TonKho row.
+        TonKho.objects.filter(sach_id="S03").delete()
+
+        with CaptureQueriesContext(connection) as base_queries:
+            res = self.client.get(url)
+        self.assertEqual(res.status_code, 200)
+        self.assertNotContains(res, "Chưa xác định")
+        self.assertEqual(
+            res.content.decode("utf-8").count('<span class="badge badge--dot badge--danger">Hết hàng</span>'),
+            2,
+        )
+        self.assertFalse(TonKho.objects.filter(sach_id="S03").exists())
+
+        # Adding more books without TonKho rows must not increase the SQL query count.
+        extra_codes = []
+        for idx in range(4, 8):
+            code = f"S0{idx}"
+            _tao_sach(code, f"Sách thiếu tồn {idx}", f"97860490000{idx:02d}", self.nxb)
+            extra_codes.append(code)
+        TonKho.objects.filter(sach_id__in=extra_codes).delete()
+
+        with CaptureQueriesContext(connection) as more_queries:
+            res_more = self.client.get(url)
+        self.assertEqual(res_more.status_code, 200)
+        self.assertEqual(len(more_queries), len(base_queries))
+        self.assertEqual(
+            TonKho.objects.filter(sach_id__in=["S03", *extra_codes]).count(),
+            0,
+        )
+
+        # "Hết hàng" returns both stock=0 (S02) and missing TonKho rows (S03, S04..S07).
+        out_res = self.client.get(url, {"tinh_trang_ton": "het_hang"})
+        self.assertEqual(self._codes(out_res), ["S02", "S03", *extra_codes])
+        self.assertNotContains(out_res, "Chưa xác định")
+        self.assertEqual(
+            TonKho.objects.filter(sach_id__in=["S03", *extra_codes]).count(),
+            0,
+        )
+
+        # "Còn hàng" returns only stock > 0 (S01).
+        in_res = self.client.get(url, {"tinh_trang_ton": "con_hang"})
+        self.assertEqual(self._codes(in_res), ["S01"])

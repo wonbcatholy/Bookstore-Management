@@ -604,7 +604,7 @@ def _handle_supplier_status_change(request, *, code: str, discontinue: bool):
     success_message = (
         DISCONTINUE_SUCCESS_MESSAGE if discontinue else REACTIVATE_SUCCESS_MESSAGE
     )
-    submit_variant = "danger" if discontinue else "primary"
+    submit_variant = "primary"
     mutator = discontinue_supplier if discontinue else reactivate_supplier
 
     def _base_context(**overrides):

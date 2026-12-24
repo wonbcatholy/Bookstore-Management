@@ -12,7 +12,6 @@
 {% endblock %}
 
 {% block page_actions %}
-    {% url 'customers:create' as create_url %}
     {% include "components/button.html" with label="Thêm khách hàng" href=create_url variant="primary" only %}
 {% endblock %}
 
@@ -60,7 +59,7 @@
                     {% for customer in customers %}
                         <tr role="row">
                             <td role="cell" class="list-table__primary">
-                                <a href="{% url 'customers:detail' customer.ma_khach_hang %}" class="list-table__link list-table__title">{{ customer.ho_ten }}</a>
+                                <a href="{{ customer.detail_url }}" class="list-table__link list-table__title">{{ customer.ho_ten }}</a>
                                 <span class="list-table__meta"><span class="list-table__code">{{ customer.ma_khach_hang }}</span></span>
                             </td>
                             <td role="cell" class="list-table__nowrap" data-label="SĐT">{{ customer.so_dien_thoai }}</td>
@@ -68,10 +67,8 @@
                             <td role="cell" class="list-table__status">{% include "customers/_status_badge.html" with customer=customer only %}</td>
                             <td role="cell" class="list-table__actions">
                                 <div class="list-table__action-group">
-                                    {% url 'customers:detail' customer.ma_khach_hang as detail_url %}
-                                    {% url 'customers:update' customer.ma_khach_hang as update_url %}
-                                    {% include "components/button.html" with label="Xem" href=detail_url variant="link" size="sm" only %}
-                                    {% include "components/button.html" with label="Sửa" href=update_url variant="secondary" size="sm" only %}
+                                    {% include "components/button.html" with label="Xem" href=customer.detail_url variant="link" size="sm" only %}
+                                    {% include "components/button.html" with label="Sửa" href=customer.update_url variant="secondary" size="sm" only %}
                                 </div>
                             </td>
                         </tr>

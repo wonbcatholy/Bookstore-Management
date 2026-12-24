@@ -17,7 +17,8 @@
         .totals div { display: flex; justify-content: space-between; padding: 2px 0; }
         .totals .grand { font-weight: 700; font-size: 16px; border-top: 1px solid #111; margin-top: 4px; padding-top: 6px; }
         .stamp { display: inline-block; border: 2px solid currentColor; padding: 2px 10px; font-weight: 700; text-transform: uppercase; }
-        .paid { color: #146c2e; } .unpaid { color: #9a5b00; }
+        .stamp + .stamp { margin-left: 6px; }
+        .paid { color: #146c2e; } .unpaid { color: #9a5b00; } .cancelled { color: #475569; } .draft { color: #9a5b00; }
         .actions { text-align: center; margin: 16px 0; }
         .actions button, .actions a { font: inherit; padding: 8px 16px; margin: 0 4px; }
         @media print { .actions { display: none; } body { padding: 0; } }
@@ -27,7 +28,7 @@
 <div class="sheet">
     <div class="actions">
         <button type="button" onclick="window.print()">In hóa đơn</button>
-        <a href="{% url 'sales:invoice_detail' hoa_don.ma_hoa_don %}">Quay lại</a>
+        <a href="{{ back_url }}">Quay lại</a>
     </div>
     {% if store_info %}<div class="store">{{ store_info }}</div>{% endif %}
     <h1>HÓA ĐƠN BÁN HÀNG</h1>
@@ -37,7 +38,7 @@
         <div>Nhân viên: {{ nguoi_lap }}</div>
         <div>Khách hàng: {% if hoa_don.khach_hang %}{{ hoa_don.khach_hang.ho_ten }} ({{ hoa_don.khach_hang.so_dien_thoai }}){% else %}Khách lẻ{% endif %}</div>
         <div>Trạng thái:
-            {% if hoa_don.trang_thai_thanh_toan == "PAID" %}<span class="stamp paid">Đã thanh toán</span>{% else %}<span class="stamp unpaid">Chưa thanh toán</span>{% endif %}
+            {% if hoa_don.trang_thai_chung_tu == "DA_HUY" %}<span class="stamp cancelled">{{ hoa_don.get_trang_thai_chung_tu_display }}</span> {% elif hoa_don.trang_thai_chung_tu == "NHAP" %}<span class="stamp draft">{{ hoa_don.get_trang_thai_chung_tu_display }}</span> {% endif %}{% if hoa_don.trang_thai_thanh_toan == "PAID" %}<span class="stamp paid">Đã thanh toán</span>{% else %}<span class="stamp unpaid">Chưa thanh toán</span>{% endif %}
         </div>
         {% if thanh_toan %}<div>Phương thức: {{ thanh_toan.get_phuong_thuc_display }}</div>{% endif %}
     </div>

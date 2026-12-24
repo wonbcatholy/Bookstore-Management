@@ -1,0 +1,6 @@
+{% if hoa_don.trang_thai_chung_tu == "DA_HUY" %}
+    {% include "components/status_badge.html" with label=hoa_don.get_trang_thai_chung_tu_display variant="neutral" only %}
+{% elif hoa_don.trang_thai_chung_tu == "NHAP" %}
+    {% include "components/status_badge.html" with label=hoa_don.get_trang_thai_chung_tu_display variant="warning" only %}
+{% endif %}
+{% include "sales/_payment_badge.html" with hoa_don=hoa_don only %}

@@ -646,3 +646,362 @@ class LoyaltyViewTests(TestCase):
 
         del_html = self.client.get(reverse("customers:delete", args=[inactive.pk])).content.decode("utf-8")
         self.assertIsNotNone(solid_danger_re.search(del_html))
+
+    def test_customer_deactivate_uses_primary_button_and_already_in_state_uses_warning(self):
+        import re
+        from unittest import mock
+
+        solid_danger_re = re.compile(r'class="[^"]*\bbtn--danger\b(?!-outline)')
+        admin = _user("admin_warn_cust", ADMIN)
+        self.client.force_login(admin)
+
+        active = KhachHang.objects.create(ho_ten="Khách Hoạt Động", so_dien_thoai="0906000001")
+        inactive = KhachHang.objects.create(
+            ho_ten="Khách Đã Ngừng",
+            so_dien_thoai="0906000002",
+            trang_thai=TrangThaiKhachHang.NGUNG_HOAT_DONG,
+        )
+
+        # Reversible deactivate confirmation uses primary submit button, NOT solid red danger.
+        deact_html = self.client.get(
+            reverse("customers:deactivate", args=[active.pk])
+        ).content.decode("utf-8")
+        self.assertIsNone(solid_danger_re.search(deact_html))
+        self.assertIn("btn--primary", deact_html)
+
+        # Deactivating an already inactive customer -> warning message (alert--warning), not error.
+        res_deact = self.client.get(
+            reverse("customers:deactivate", args=[inactive.pk]), follow=True
+        )
+        self.assertRedirects(res_deact, reverse("customers:detail", args=[inactive.pk]))
+        self.assertContains(res_deact, "alert--warning")
+        self.assertNotContains(res_deact, "alert--error")
+        self.assertContains(res_deact, "đã ở trạng thái ngừng hoạt động")
+
+        # Concurrent deactivate race raising TrangThaiKhongPhuHopError -> warning message.
+        with mock.patch(
+            "apps.customers.services.ngung_hoat_dong_khach_hang",
+            side_effect=services.TrangThaiKhongPhuHopError("Hồ sơ khách hàng đã ở trạng thái ngừng hoạt động."),
+        ):
+            res_race = self.client.post(
+                reverse("customers:deactivate", args=[active.pk]),
+                {"ly_do": "Kiểm thử tranh chấp"},
+                follow=True,
+            )
+        self.assertContains(res_race, "alert--warning")
+        self.assertNotContains(res_race, "alert--error")
+
+        # Real failure during deactivate (non-state DiemError) -> remains error.
+        with mock.patch(
+            "apps.customers.services.ngung_hoat_dong_khach_hang",
+            side_effect=services.DiemKhongHopLeError("Lỗi thực sự."),
+        ):
+            res_err = self.client.post(
+                reverse("customers:deactivate", args=[active.pk]),
+                {"ly_do": "Kiểm thử lỗi"},
+                follow=True,
+            )
+        self.assertContains(res_err, "alert--error")
+        self.assertContains(res_err, "Lỗi thực sự.")
+
+        # Reactivating an already active customer -> warning message, not error.
+        res_react = self.client.post(
+            reverse("customers:reactivate", args=[active.pk]), follow=True
+        )
+        self.assertRedirects(res_react, reverse("customers:detail", args=[active.pk]))
+        self.assertContains(res_react, "alert--warning")
+        self.assertNotContains(res_react, "alert--error")
+        self.assertContains(res_react, "đang hoạt động")
+
+        # Blocked deletion remains error.
+        services.cong_diem_ban_hang(
+            ma_khach_hang=active.pk,
+            ma_hoa_don="HD_DEL_ERR",
+            gia_tri_thanh_toan=100_000,
+            so_tien_moi_diem=10_000,
+        )
+        res_del_err = self.client.post(
+            reverse("customers:delete", args=[active.pk]), follow=True
+        )
+        self.assertContains(res_del_err, "alert--error")
+        self.assertContains(res_del_err, "Không thể xóa")
+
+    def test_customer_and_loyalty_navigation_preserves_vietnamese_filters_page_and_sidebar(self):
+        import html as html_lib
+        import re
+        from urllib.parse import parse_qs, urlparse
+
+        admin = _user("admin_nav_cust", ADMIN)
+        self.client.force_login(admin)
+
+        def active_nav_slugs(response):
+            return [
+                item["slug"]
+                for section in response.context["nav_sections"]
+                for item in section["items"]
+                if item["is_active"]
+            ]
+
+        def extract_href(body: str, label: str) -> str:
+            match = re.search(
+                rf'<a[^>]*href="([^"]+)"[^>]*>{re.escape(label)}</a>', body
+            )
+            self.assertIsNotNone(match, f"Link {label!r} not found")
+            return html_lib.unescape(match.group(1))
+
+        # Create 25 customers with Vietnamese keyword so both lists have 2 pages.
+        created = []
+        for idx in range(1, 26):
+            created.append(
+                KhachHang.objects.create(
+                    ma_khach_hang=f"KHNV{idx:03d}",
+                    ho_ten=f"Nguyễn Thị Phượng {idx:02d}",
+                    so_dien_thoai=f"0933000{idx:03d}",
+                    diem_hien_tai=100 - idx,
+                )
+            )
+        # Give a page-2 loyalty customer 45 point-history entries (3 pages of points).
+        loyalty_page2_cust = created[-2]  # 24th -> page 2 of both lists
+        for p_idx in range(45):
+            services.cong_diem_ban_hang(
+                ma_khach_hang=loyalty_page2_cust.pk,
+                ma_hoa_don=f"HDLOY{p_idx:03d}",
+                gia_tri_thanh_toan=10_000,
+                so_tien_moi_diem=10_000,
+            )
+        # Keep diem_hien_tai low so loyalty_page2_cust stays on page 2 of loyalty list!
+        KhachHang.objects.filter(pk=loyalty_page2_cust.pk).update(diem_hien_tai=1)
+        deletable_from_list = created[-1]  # 25th -> page 2, no history
+        deletable_from_loyalty = created[-3]  # 23rd -> page 2, no history
+
+        list_url = reverse("customers:list")
+        loyalty_url = reverse("customers:loyalty")
+        list_filters = {
+            "q": "Nguyễn Thị Phượng",
+            "trang_thai": TrangThaiKhachHang.DANG_HOAT_DONG,
+            "page": "2",
+        }
+        expected_list_qs = {k: [v] for k, v in list_filters.items()}
+
+        # --- 1. Regular customer list -> detail -> actions -> delete back to customer list ---
+        cust_p2 = self.client.get(list_url, list_filters)
+        self.assertEqual(cust_p2.status_code, 200)
+        self.assertEqual(cust_p2.context["page_obj"].number, 2)
+        self.assertEqual(active_nav_slugs(cust_p2), ["customers"])
+
+        cust_detail_href = extract_href(
+            cust_p2.content.decode("utf-8"), deletable_from_list.ho_ten
+        )
+        detail_res = self.client.get(cust_detail_href)
+        self.assertEqual(detail_res.status_code, 200)
+        self.assertEqual(active_nav_slugs(detail_res), ["customers"])
+        detail_html = detail_res.content.decode("utf-8")
+
+        back_to_list = extract_href(detail_html, "Danh sách")
+        self.assertEqual(urlparse(back_to_list).path, list_url)
+        self.assertEqual(parse_qs(urlparse(back_to_list).query), expected_list_qs)
+
+        # Update cancel & submit preserve context.
+        upd_href = extract_href(detail_html, "Cập nhật")
+        upd_get = self.client.get(upd_href)
+        self.assertEqual(active_nav_slugs(upd_get), ["customers"])
+        self.assertEqual(extract_href(upd_get.content.decode("utf-8"), "Hủy"), cust_detail_href)
+        upd_post = self.client.post(
+            upd_href,
+            {
+                "ho_ten": deletable_from_list.ho_ten,
+                "so_dien_thoai": deletable_from_list.so_dien_thoai,
+                "email": "phuong@example.com",
+            },
+        )
+        self.assertEqual(upd_post.status_code, 302)
+        self.assertEqual(upd_post["Location"], cust_detail_href)
+
+        # Deactivate cancel & submit preserve context.
+        deact_href = extract_href(detail_html, "Ngừng hoạt động")
+        deact_get = self.client.get(deact_href)
+        self.assertEqual(extract_href(deact_get.content.decode("utf-8"), "Hủy"), cust_detail_href)
+        deact_post = self.client.post(deact_href, {"ly_do": "Tạm ngừng kiểm thử"})
+        self.assertEqual(deact_post.status_code, 302)
+        self.assertEqual(deact_post["Location"], cust_detail_href)
+
+        # Reactivate preserves context.
+        after_deact_html = self.client.get(cust_detail_href).content.decode("utf-8")
+        react_match = re.search(r'<form[^>]*action="([^"]+reactivate/[^"]*)"', after_deact_html)
+        self.assertIsNotNone(react_match)
+        react_action = html_lib.unescape(react_match.group(1))
+        react_post = self.client.post(react_action)
+        self.assertEqual(react_post.status_code, 302)
+        self.assertEqual(react_post["Location"], cust_detail_href)
+
+        # Delete cancel returns to detail with context; delete POST returns to customer list page 2.
+        del_href = extract_href(detail_html, "Xóa hồ sơ")
+        del_get = self.client.get(del_href)
+        self.assertEqual(extract_href(del_get.content.decode("utf-8"), "Hủy"), cust_detail_href)
+        del_post = self.client.post(del_href)
+        self.assertEqual(del_post.status_code, 302)
+        self.assertEqual(urlparse(del_post["Location"]).path, list_url)
+        self.assertEqual(parse_qs(urlparse(del_post["Location"]).query), expected_list_qs)
+
+        # --- 2. Loyalty list -> detail -> points -> paginate points -> back ---
+        loy_p2 = self.client.get(loyalty_url, list_filters)
+        self.assertEqual(loy_p2.status_code, 200)
+        self.assertEqual(loy_p2.context["page_obj"].number, 2)
+        self.assertEqual(active_nav_slugs(loy_p2), ["loyalty"])
+        loy_p2_html = loy_p2.content.decode("utf-8")
+
+        loy_detail_href = extract_href(loy_p2_html, loyalty_page2_cust.ho_ten)
+        loy_detail_res = self.client.get(loy_detail_href)
+        self.assertEqual(loy_detail_res.status_code, 200)
+        self.assertEqual(active_nav_slugs(loy_detail_res), ["loyalty"])
+        loy_detail_html = loy_detail_res.content.decode("utf-8")
+
+        loy_back_list = extract_href(loy_detail_html, "Danh sách")
+        self.assertEqual(urlparse(loy_back_list).path, loyalty_url)
+        self.assertEqual(parse_qs(urlparse(loy_back_list).query), expected_list_qs)
+
+        # Open points FROM profile -> returns to profile (no "Danh sách" button), keeps loyalty context.
+        pts_from_profile_href = extract_href(loy_detail_html, "Xem toàn bộ lịch sử điểm")
+        pts_from_profile_res = self.client.get(pts_from_profile_href)
+        self.assertEqual(pts_from_profile_res.status_code, 200)
+        self.assertEqual(active_nav_slugs(pts_from_profile_res), ["loyalty"])
+        pts_prof_html = pts_from_profile_res.content.decode("utf-8")
+        self.assertNotIn(">Danh sách</a>", pts_prof_html)
+        self.assertEqual(extract_href(pts_prof_html, "Hồ sơ khách hàng"), loy_detail_href)
+
+        # Paginate points to page 3 (distinct from originating list_page=2!).
+        pts_p3_href = extract_href(pts_prof_html, "3")
+        self.assertIn("page=3", pts_p3_href)
+        pts_p3_res = self.client.get(
+            f"{reverse('customers:points', args=[loyalty_page2_cust.pk])}{pts_p3_href}"
+            if pts_p3_href.startswith("?")
+            else pts_p3_href
+        )
+        self.assertEqual(pts_p3_res.status_code, 200)
+        self.assertEqual(pts_p3_res.context["page_obj"].number, 3)
+        self.assertEqual(active_nav_slugs(pts_p3_res), ["loyalty"])
+        # Back to profile still preserves list_page=2 (NOT points page 3!).
+        self.assertEqual(
+            extract_href(pts_p3_res.content.decode("utf-8"), "Hồ sơ khách hàng"),
+            loy_detail_href,
+        )
+
+        # Blocked delete from loyalty detail redirects back to loyalty detail keeping context.
+        blocked_del_href = extract_href(loy_detail_html, "Xóa hồ sơ")
+        blocked_del_post = self.client.post(blocked_del_href)
+        self.assertEqual(blocked_del_post.status_code, 302)
+        self.assertEqual(blocked_del_post["Location"], loy_detail_href)
+
+        # Successful delete of a customer opened from loyalty list redirects to loyalty list page 2.
+        loy_del_detail_href = extract_href(loy_p2_html, deletable_from_loyalty.ho_ten)
+        loy_del_detail_html = self.client.get(loy_del_detail_href).content.decode("utf-8")
+        loy_del_href = extract_href(loy_del_detail_html, "Xóa hồ sơ")
+        loy_del_get = self.client.get(loy_del_href)
+        self.assertEqual(active_nav_slugs(loy_del_get), ["loyalty"])
+        loy_del_post = self.client.post(loy_del_href)
+        self.assertEqual(loy_del_post.status_code, 302)
+        self.assertEqual(urlparse(loy_del_post["Location"]).path, loyalty_url)
+        self.assertEqual(parse_qs(urlparse(loy_del_post["Location"]).query), expected_list_qs)
+
+        # --- 3. Loyalty list -> points directly -> paginate points to page 3 -> back to loyalty page 2 & jump to profile ---
+        row_match = re.search(
+            rf"<tr\b[^>]*>(?:(?!</tr)[\s\S])*?{re.escape(loyalty_page2_cust.pk)}(?:(?!</tr)[\s\S])*?</tr>",
+            loy_p2_html,
+        )
+        self.assertIsNotNone(row_match)
+        direct_pts_href = extract_href(row_match.group(0), "Lịch sử điểm")
+        direct_pts_res = self.client.get(direct_pts_href)
+        self.assertEqual(direct_pts_res.status_code, 200)
+        self.assertEqual(active_nav_slugs(direct_pts_res), ["loyalty"])
+        direct_pts_html = direct_pts_res.content.decode("utf-8")
+
+        # Has a way back to loyalty list page 2 AND link to profile keeping loyalty context.
+        pts_back_loy = extract_href(direct_pts_html, "Danh sách")
+        self.assertEqual(urlparse(pts_back_loy).path, loyalty_url)
+        self.assertEqual(parse_qs(urlparse(pts_back_loy).query), expected_list_qs)
+        self.assertEqual(extract_href(direct_pts_html, "Hồ sơ khách hàng"), loy_detail_href)
+
+        # Paginate points to page 3: loyalty back link STILL goes to loyalty page 2!
+        direct_pts_p3_href = extract_href(direct_pts_html, "3")
+        direct_pts_p3 = self.client.get(
+            f"{reverse('customers:points', args=[loyalty_page2_cust.pk])}{direct_pts_p3_href}"
+            if direct_pts_p3_href.startswith("?")
+            else direct_pts_p3_href
+        )
+        self.assertEqual(direct_pts_p3.status_code, 200)
+        self.assertEqual(direct_pts_p3.context["page_obj"].number, 3)
+        self.assertEqual(active_nav_slugs(direct_pts_p3), ["loyalty"])
+        direct_pts_p3_html = direct_pts_p3.content.decode("utf-8")
+        pts_p3_back_loy = extract_href(direct_pts_p3_html, "Danh sách")
+        self.assertEqual(urlparse(pts_p3_back_loy).path, loyalty_url)
+        self.assertEqual(parse_qs(urlparse(pts_p3_back_loy).query), expected_list_qs)
+        self.assertEqual(extract_href(direct_pts_p3_html, "Hồ sơ khách hàng"), loy_detail_href)
+
+        # --- 4. Direct open without context behaves as today; points page=2 does not leak into list_page ---
+        plain_detail_url = reverse("customers:detail", args=[loyalty_page2_cust.pk])
+        plain_pts_url = reverse("customers:points", args=[loyalty_page2_cust.pk])
+        direct_detail = self.client.get(plain_detail_url)
+        self.assertEqual(active_nav_slugs(direct_detail), ["customers"])
+        self.assertEqual(
+            extract_href(direct_detail.content.decode("utf-8"), "Danh sách"),
+            list_url,
+        )
+        direct_pts_page2 = self.client.get(plain_pts_url, {"page": "2"})
+        self.assertEqual(direct_pts_page2.status_code, 200)
+        self.assertEqual(direct_pts_page2.context["page_obj"].number, 2)
+        self.assertEqual(active_nav_slugs(direct_pts_page2), ["customers"])
+        direct_pts_p2_html = direct_pts_page2.content.decode("utf-8")
+        self.assertNotIn(">Danh sách</a>", direct_pts_p2_html)
+        self.assertEqual(extract_href(direct_pts_p2_html, "Hồ sơ khách hàng"), plain_detail_url)
+
+    def test_customer_navigation_drops_malicious_and_malformed_params(self):
+        import html as html_lib
+        import re
+
+        admin = _user("admin_mal_cust", ADMIN)
+        self.client.force_login(admin)
+        target = KhachHang.objects.create(ho_ten="Khách Kiểm Thử", so_dien_thoai="0907000001")
+
+        list_url = reverse("customers:list")
+        detail_url = reverse("customers:detail", args=[target.pk])
+        points_url = reverse("customers:points", args=[target.pk])
+        update_url = reverse("customers:update", args=[target.pk])
+        deactivate_url = reverse("customers:deactivate", args=[target.pk])
+        delete_url = reverse("customers:delete", args=[target.pk])
+
+        malicious = {
+            "source": "evil",
+            "from": "loyalty",
+            "next": "https://evil.example/steal",
+            "return_url": "//evil.example",
+            "trang_thai": "INVALID_STATUS",
+            "list_page": "9999999999999999999999999999",
+            "page": "not-a-number",
+            "q": "x" * 400,
+            "extra": "dropme",
+        }
+
+        for url, label, expected in (
+            (detail_url, "Danh sách", list_url),
+            (points_url, "Hồ sơ khách hàng", detail_url),
+            (update_url, "Hủy", detail_url),
+            (deactivate_url, "Hủy", detail_url),
+            (delete_url, "Hủy", detail_url),
+        ):
+            with self.subTest(url=url):
+                res = self.client.get(url, malicious)
+                self.assertEqual(res.status_code, 200)
+                body = res.content.decode("utf-8")
+                match = re.search(
+                    rf'<a[^>]*href="([^"]+)"[^>]*>{re.escape(label)}</a>', body
+                )
+                self.assertIsNotNone(match)
+                self.assertEqual(html_lib.unescape(match.group(1)), expected)
+                self.assertNotIn("evil.example", body)
+                self.assertNotIn("dropme", body)
+
+        # from=loyalty without source=loyalty is dropped and shows no loyalty list button.
+        orphan_from = self.client.get(points_url, {"from": "loyalty", "list_page": "-3"})
+        self.assertEqual(orphan_from.status_code, 200)
+        self.assertNotContains(orphan_from, ">Danh sách</a>")
+        self.assertContains(orphan_from, f'href="{detail_url}"')

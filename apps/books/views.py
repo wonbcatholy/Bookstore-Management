@@ -334,11 +334,20 @@ def _render_book_form_safe(
         )
 
 
-def _render_book_not_found(request, ma_sach: str, back_url: str):
+def _render_book_not_found(
+    request, ma_sach: str, back_url: str, *, from_manage: bool = False
+):
     return render(
         request,
         "books/book_not_found.html",
-        {"ma_sach": ma_sach, "back_url": back_url},
+        {
+            "ma_sach": ma_sach,
+            "back_url": back_url,
+            "section_title": "Quản lý sách" if from_manage else "Tra cứu sách",
+            "back_list_label": (
+                "danh sách quản lý sách" if from_manage else "danh sách tra cứu"
+            ),
+        },
         status=404,
     )
 
@@ -634,7 +643,7 @@ def book_update(request, ma_sach: str):
         )
 
     if book is None:
-        return _render_book_not_found(request, ma_sach, manage_list_url)
+        return _render_book_not_found(request, ma_sach, manage_list_url, from_manage=True)
 
     book_display = build_book_display(book)
     existing_author_pks = [author.pk for author in book.tac_gia.all()]
@@ -658,7 +667,7 @@ def book_update(request, ma_sach: str):
         try:
             refreshed = get_books_base_queryset().filter(pk=ma_sach).first()
             if refreshed is None:
-                return _render_book_not_found(request, ma_sach, manage_list_url)
+                return _render_book_not_found(request, ma_sach, manage_list_url, from_manage=True)
             fresh_token = compute_book_identity_token(refreshed.pk)
             fresh_form = BookForm(
                 instance=refreshed,
@@ -782,7 +791,7 @@ def book_update(request, ma_sach: str):
                         expected_token=expected_token,
                     )
             except Sach.DoesNotExist:
-                return _render_book_not_found(request, ma_sach, manage_list_url)
+                return _render_book_not_found(request, ma_sach, manage_list_url, from_manage=True)
             except BookDiscontinuedEditError as exc:
                 return _render_stale_update(str(exc))
             except BookStaleError:
@@ -839,7 +848,7 @@ def book_discontinue(request, ma_sach: str):
         )
 
     if book is None:
-        return _render_book_not_found(request, ma_sach, manage_list_url)
+        return _render_book_not_found(request, ma_sach, manage_list_url, from_manage=True)
 
     detail_url = _manage_detail_url(book.ma_sach)
     is_post = request.method == "POST"
@@ -868,7 +877,7 @@ def book_discontinue(request, ma_sach: str):
         try:
             refreshed = get_books_base_queryset().filter(pk=ma_sach).first()
             if refreshed is None:
-                return _render_book_not_found(request, ma_sach, manage_list_url)
+                return _render_book_not_found(request, ma_sach, manage_list_url, from_manage=True)
             refreshed_detail = _manage_detail_url(refreshed.ma_sach)
             if is_discontinued(refreshed):
                 return render(
@@ -926,7 +935,7 @@ def book_discontinue(request, ma_sach: str):
                     expected_token=expected_token,
                 )
             except Sach.DoesNotExist:
-                return _render_book_not_found(request, ma_sach, manage_list_url)
+                return _render_book_not_found(request, ma_sach, manage_list_url, from_manage=True)
             except BookStaleError:
                 return _render_stale_discontinue()
             except BookAlreadyDiscontinuedError:
@@ -1006,7 +1015,7 @@ def book_delete(request, ma_sach: str):
                 load_error=LOAD_ERROR_MESSAGE,
             )
         if state is None:
-            return _render_book_not_found(request, ma_sach, manage_list_url)
+            return _render_book_not_found(request, ma_sach, manage_list_url, from_manage=True)
         return render(
             request,
             "books/book_delete.html",
@@ -1031,7 +1040,7 @@ def book_delete(request, ma_sach: str):
     try:
         delete_book(Sach(pk=ma_sach), user=request.user, expected_token=expected_token)
     except Sach.DoesNotExist:
-        return _render_book_not_found(request, ma_sach, manage_list_url)
+        return _render_book_not_found(request, ma_sach, manage_list_url, from_manage=True)
     except BookDeleteStaleError as exc:
         failed_kind = "stale"
         messages.error(request, str(exc))
@@ -1058,7 +1067,7 @@ def book_delete(request, ma_sach: str):
             load_error="" if failed_kind == "db" else LOAD_ERROR_MESSAGE,
         )
     if state is None:
-        return _render_book_not_found(request, ma_sach, manage_list_url)
+        return _render_book_not_found(request, ma_sach, manage_list_url, from_manage=True)
 
     is_blocked = state["is_blocked"]
     show_inline_blocked = is_blocked
@@ -1106,6 +1115,7 @@ def book_detail(request, ma_sach: str):
     opened_from_manage = request.GET.get("source") == "manage"
     can_manage = has_manage_role and opened_from_manage
     can_delete = can_delete_books(user_roles) and opened_from_manage
+    section_title = "Quản lý sách" if can_manage else "Tra cứu sách"
 
     try:
         book = get_books_base_queryset().filter(pk=ma_sach).first()
@@ -1113,6 +1123,7 @@ def book_detail(request, ma_sach: str):
         context = {
             "book": None,
             "back_url": back_url,
+            "section_title": section_title,
             "can_manage": can_manage,
             "can_delete": can_delete,
             "edit_url": None,
@@ -1124,7 +1135,9 @@ def book_detail(request, ma_sach: str):
         return render(request, "books/book_detail.html", context)
 
     if book is None:
-        return _render_book_not_found(request, ma_sach, back_url)
+        return _render_book_not_found(
+            request, ma_sach, back_url, from_manage=can_manage
+        )
 
     discontinued = is_discontinued(book)
     if discontinued and not can_view_discontinued(user_roles):
@@ -1133,6 +1146,7 @@ def book_detail(request, ma_sach: str):
     context = {
         "book": build_book_display(book),
         "back_url": back_url,
+        "section_title": section_title,
         "can_manage": can_manage,
         "can_delete": can_delete,
         "edit_url": (

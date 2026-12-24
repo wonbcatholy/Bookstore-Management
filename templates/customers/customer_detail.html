@@ -12,8 +12,6 @@
 {% endblock %}
 
 {% block page_actions %}
-    {% url 'customers:list' as list_url %}
-    {% url 'customers:update' customer.ma_khach_hang as update_url %}
     {% include "components/button.html" with label="Danh sách" href=list_url variant="secondary" only %}
     {% include "components/button.html" with label="Cập nhật" href=update_url variant="primary" only %}
 {% endblock %}
@@ -80,7 +78,6 @@
             <p class="confirm-card__text">Chưa có lịch sử điểm.</p>
         {% endif %}
         <div class="card-actions">
-            {% url 'customers:points' customer.ma_khach_hang as points_url %}
             {% include "components/button.html" with label="Xem toàn bộ lịch sử điểm" href=points_url variant="link" only %}
         </div>
     </section>
@@ -105,7 +102,7 @@
                                     <td role="cell" class="list-table__primary"><a class="list-table__title invoice-code" href="{% url 'sales:invoice_detail' hoa_don.ma_hoa_don %}">{{ hoa_don.ma_hoa_don }}</a></td>
                                     <td role="cell" class="list-table__nowrap" data-label="Thời gian">{{ hoa_don.ngay_lap|date:"d/m/Y H:i" }}</td>
                                     <td role="cell" class="list-table__num list-table__nowrap" data-label="Tổng tiền">{{ hoa_don.tong_thanh_toan|vnd }}</td>
-                                    <td role="cell" class="list-table__status">{% include "sales/_payment_badge.html" with hoa_don=hoa_don only %}</td>
+                                    <td role="cell" class="list-table__status">{% include "sales/_status_badges.html" with hoa_don=hoa_don only %}</td>
                                 </tr>
                             {% endfor %}
                         </tbody>
@@ -123,16 +120,14 @@
             <h2 id="customer-admin-title" class="section-title">Quản lý trạng thái hồ sơ</h2>
             <div class="card-actions">
                 {% if customer.dang_hoat_dong %}
-                    {% url 'customers:deactivate' customer.ma_khach_hang as deactivate_url %}
                     {% include "components/button.html" with label="Ngừng hoạt động" href=deactivate_url variant="secondary" only %}
                 {% else %}
-                    <form method="post" action="{% url 'customers:reactivate' customer.ma_khach_hang %}"
+                    <form method="post" action="{{ reactivate_url }}"
                           onsubmit="return confirm('Kích hoạt lại hồ sơ {{ customer.ma_khach_hang }}?');">
                         {% csrf_token %}
                         {% include "components/button.html" with label="Kích hoạt lại" type="submit" variant="primary" only %}
                     </form>
                 {% endif %}
-                {% url 'customers:delete' customer.ma_khach_hang as delete_url %}
                 {% include "components/button.html" with label="Xóa hồ sơ" href=delete_url variant="danger-outline" only %}
             </div>
         </section>

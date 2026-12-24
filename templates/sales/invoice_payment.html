@@ -16,7 +16,7 @@
         <h2 id="payment-invoice-title" class="section-title">Hóa đơn {{ hoa_don.ma_hoa_don }}</h2>
         <dl class="customer-detail">
             <div class="customer-detail__row"><dt>Khách hàng</dt><dd>{% if hoa_don.khach_hang %}{{ hoa_don.khach_hang.ho_ten }} ({{ hoa_don.khach_hang.ma_khach_hang }}){% else %}Khách lẻ{% endif %}</dd></div>
-            <div class="customer-detail__row"><dt>Trạng thái</dt><dd>{% include "sales/_payment_badge.html" with hoa_don=hoa_don only %}</dd></div>
+            <div class="customer-detail__row"><dt>Trạng thái</dt><dd>{% include "sales/_status_badges.html" with hoa_don=hoa_don only %}</dd></div>
             <div class="customer-detail__row"><dt>Số tiền phải thanh toán</dt><dd><strong id="amount-due" data-amount="{{ hoa_don.tong_thanh_toan }}">{{ hoa_don.tong_thanh_toan|vnd }}</strong></dd></div>
         </dl>
     </section>
@@ -35,9 +35,9 @@
                 {% include "components/form_field.html" with field=form.da_xac_nhan_nhan_tien only %}
             </div>
             <div class="card-actions">
-                {% url 'sales:invoice_detail' hoa_don.ma_hoa_don as back_url %}
-                {% include "components/button.html" with label="Quay lại" href=back_url variant="secondary" only %}
                 {% include "components/button.html" with label="Xác nhận thanh toán" type="submit" variant="primary" id="payment-submit" only %}
+                {% url 'sales:invoice_detail' hoa_don.ma_hoa_don as default_back_url %}
+                {% include "components/button.html" with label="Quay lại" href=back_url|default:default_back_url variant="secondary" only %}
             </div>
         </form>
     </section>

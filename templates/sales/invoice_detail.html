@@ -12,14 +12,10 @@
 {% endblock %}
 
 {% block page_actions %}
-    {% url 'sales:invoice_list' as list_url %}
-    {% url 'sales:invoice_print' hoa_don.ma_hoa_don as print_url %}
-    {% url 'sales:invoice_export' hoa_don.ma_hoa_don as export_url %}
     {% include "components/button.html" with label="Danh sách" href=list_url variant="secondary" only %}
     {% include "components/button.html" with label="In hóa đơn" href=print_url variant="secondary" only %}
     {% include "components/button.html" with label="Xuất CSV" href=export_url variant="secondary" only %}
-    {% if can_pay %}
-        {% url 'sales:invoice_payment' hoa_don.ma_hoa_don as pay_url %}
+    {% if can_pay and pay_url %}
         {% include "components/button.html" with label="Chuyển thanh toán" href=pay_url variant="primary" only %}
     {% endif %}
 {% endblock %}
@@ -35,7 +31,7 @@
                 <dt>Khách hàng</dt>
                 <dd>{% if hoa_don.khach_hang %}{{ hoa_don.khach_hang.ho_ten }} ({{ hoa_don.khach_hang.ma_khach_hang }} · {{ hoa_don.khach_hang.so_dien_thoai }}){% else %}Khách lẻ{% endif %}</dd>
             </div>
-            <div class="customer-detail__row"><dt>Chứng từ</dt><dd>{{ hoa_don.get_trang_thai_chung_tu_display }}</dd></div>
+            <div class="customer-detail__row"><dt>Chứng từ</dt><dd>{% include "sales/_document_badge.html" with hoa_don=hoa_don only %}</dd></div>
             <div class="customer-detail__row"><dt>Thanh toán</dt><dd>{% include "sales/_payment_badge.html" with hoa_don=hoa_don only %}</dd></div>
         </dl>
     </section>
@@ -89,6 +85,12 @@
                     <div class="customer-detail__row"><dt>Điểm tích lũy</dt><dd>+{{ diem.so_diem_thay_doi }} điểm ({{ diem.diem_truoc }} → {{ diem.diem_sau }})</dd></div>
                 {% endif %}
             </dl>
+        {% elif hoa_don.da_thanh_toan %}
+            <p class="confirm-card__text">Hóa đơn đã được thanh toán nhưng chưa có thông tin chi tiết giao dịch thanh toán.</p>
+        {% elif hoa_don.trang_thai_chung_tu == "DA_HUY" %}
+            <p class="confirm-card__text">Hóa đơn đã hủy và chưa được thanh toán.</p>
+        {% elif hoa_don.trang_thai_chung_tu == "NHAP" %}
+            <p class="confirm-card__text">Hóa đơn đang ở trạng thái nháp và chưa được thanh toán.</p>
         {% else %}
             <p class="confirm-card__text">Hóa đơn chưa được thanh toán. Tồn kho chỉ giảm khi thanh toán thành công.</p>
         {% endif %}

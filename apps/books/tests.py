@@ -6099,14 +6099,39 @@ class BookUiRedesignTests(TestCase):
     def test_status_badges_dot_neutral_stock_zero_and_unknown_stock(self):
         self.client.force_login(self.admin_user)
 
-        # Lists: dot badges, neutral grey discontinued (not red), red "Hết hàng" for 0, no "Sắp hết".
+        from django.test.signals import template_rendered
+
+        # Lists: dot badges, neutral grey discontinued (not red), red "Hết hàng" via shared component, no "Sắp hết".
         for url_name in ("books:search", "books:manage_list"):
-            res = self.client.get(reverse(url_name))
+            badge_renders = []
+
+            def _record_badge(sender, template, context, **kwargs):
+                if template.name == "components/status_badge.html":
+                    badge_renders.append(
+                        (context.get("label"), context.get("variant"))
+                    )
+
+            template_rendered.connect(_record_badge)
+            try:
+                res = self.client.get(reverse(url_name))
+            finally:
+                template_rendered.disconnect(_record_badge)
+
+            # Out-of-stock books (UI-002 and UI-003) must render "Hết hàng" specifically via
+            # components/status_badge.html with variant="danger", not hand-written HTML.
+            self.assertEqual(
+                badge_renders.count(("Hết hàng", "danger")),
+                2,
+                f"{url_name} must render Hết hàng through components/status_badge.html (danger)",
+            )
             html = res.content.decode("utf-8")
             self.assertIn('<span class="badge badge--dot badge--success">Đang kinh doanh</span>', html)
             self.assertIn('<span class="badge badge--dot badge--neutral">Ngừng kinh doanh</span>', html)
             self.assertNotIn("badge--danger\">Ngừng kinh doanh", html)
-            self.assertIn('<span class="badge badge--dot badge--danger">Hết hàng</span>', html)
+            self.assertEqual(
+                html.count('<span class="badge badge--dot badge--danger">Hết hàng</span>'),
+                2,
+            )
             self.assertNotIn("Sắp hết", html)
             # Explicit ARIA table roles for mobile card screen-reader compatibility.
             self.assertIn('role="table"', html)
@@ -6253,6 +6278,103 @@ class BookUiRedesignTests(TestCase):
         self.assertIn('role="group"', disc_html)
         self.assertIn("data-error-summary-autofocus", disc_html)
         self.assertLessEqual(disc_html.count('role="alert"'), 1)
+
+    def test_book_detail_and_not_found_titles_and_copy_match_origin(self):
+        detail_url = reverse("books:detail", kwargs={"ma_sach": self.active_in_stock.pk})
+        missing_detail_url = reverse("books:detail", kwargs={"ma_sach": "KHONG-CO-404"})
+        manage_list_url = reverse("books:manage_list")
+        search_url = reverse("books:search")
+
+        # Admin opening from "Quản lý sách" gets "Quản lý sách" title and manage back-list copy.
+        self.client.force_login(self.admin_user)
+        manage_detail = self.client.get(f"{detail_url}?source=manage")
+        self.assertContains(
+            manage_detail,
+            f"<title>{self.active_in_stock.ten_sach} | Quản lý sách | Quản lý Nhà sách</title>",
+            html=True,
+        )
+        search_detail = self.client.get(detail_url)
+        self.assertContains(
+            search_detail,
+            f"<title>{self.active_in_stock.ten_sach} | Tra cứu sách | Quản lý Nhà sách</title>",
+            html=True,
+        )
+
+        # Missing book opened from manage flow -> title and description refer to manage list.
+        manage_missing = self.client.get(f"{missing_detail_url}?source=manage&q=test")
+        self.assertEqual(manage_missing.status_code, 404)
+        self.assertContains(
+            manage_missing,
+            "<title>Không tìm thấy sách | Quản lý sách | Quản lý Nhà sách</title>",
+            status_code=404,
+            html=True,
+        )
+        self.assertContains(manage_missing, "quay lại danh sách quản lý sách.", status_code=404)
+        self.assertNotContains(manage_missing, "danh sách tra cứu", status_code=404)
+        self.assertContains(manage_missing, f'href="{manage_list_url}?q=test"', status_code=404)
+
+        # Missing book on management routes (edit/discontinue/delete) also uses "Quản lý sách".
+        for route_name in ("books:update", "books:discontinue", "books:delete"):
+            with self.subTest(route_name=route_name):
+                res = self.client.get(reverse(route_name, kwargs={"ma_sach": "KHONG-CO-404"}))
+                self.assertEqual(res.status_code, 404)
+                self.assertContains(
+                    res,
+                    "<title>Không tìm thấy sách | Quản lý sách | Quản lý Nhà sách</title>",
+                    status_code=404,
+                    html=True,
+                )
+                self.assertContains(res, "quay lại danh sách quản lý sách.", status_code=404)
+                self.assertContains(res, f'href="{manage_list_url}"', status_code=404)
+
+        # Missing book opened from search flow -> title and description refer to search list.
+        search_missing = self.client.get(f"{missing_detail_url}?q=test")
+        self.assertEqual(search_missing.status_code, 404)
+        self.assertContains(
+            search_missing,
+            "<title>Không tìm thấy sách | Tra cứu sách | Quản lý Nhà sách</title>",
+            status_code=404,
+            html=True,
+        )
+        self.assertContains(search_missing, "quay lại danh sách tra cứu.", status_code=404)
+        self.assertContains(search_missing, f'href="{search_url}?q=test"', status_code=404)
+
+        # Inventory staff also sees "Quản lý sách" when opening from manage flow.
+        self.client.force_login(self.inv_user)
+        inv_detail = self.client.get(f"{detail_url}?source=manage")
+        self.assertContains(
+            inv_detail,
+            f"<title>{self.active_in_stock.ten_sach} | Quản lý sách | Quản lý Nhà sách</title>",
+            html=True,
+        )
+        inv_missing = self.client.get(f"{missing_detail_url}?source=manage")
+        self.assertEqual(inv_missing.status_code, 404)
+        self.assertContains(
+            inv_missing,
+            "<title>Không tìm thấy sách | Quản lý sách | Quản lý Nhà sách</title>",
+            status_code=404,
+            html=True,
+        )
+        self.assertContains(inv_missing, "quay lại danh sách quản lý sách.", status_code=404)
+
+        # Sales staff cannot open manage list: ?source=manage falls back to search list & title.
+        self.client.force_login(self.sales_user)
+        sales_detail = self.client.get(f"{detail_url}?source=manage")
+        self.assertContains(
+            sales_detail,
+            f"<title>{self.active_in_stock.ten_sach} | Tra cứu sách | Quản lý Nhà sách</title>",
+            html=True,
+        )
+        sales_missing = self.client.get(f"{missing_detail_url}?source=manage")
+        self.assertEqual(sales_missing.status_code, 404)
+        self.assertContains(
+            sales_missing,
+            "<title>Không tìm thấy sách | Tra cứu sách | Quản lý Nhà sách</title>",
+            status_code=404,
+            html=True,
+        )
+        self.assertContains(sales_missing, "quay lại danh sách tra cứu.", status_code=404)
+        self.assertContains(sales_missing, f'href="{search_url}"', status_code=404)
 
 
 

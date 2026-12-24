@@ -584,7 +584,7 @@ def _handle_catalog_status_change(
     success_message = (
         spec.discontinue_success_message if discontinue else spec.reactivate_success_message
     )
-    submit_variant = "danger" if discontinue else "primary"
+    submit_variant = "primary"
     mutator = discontinue_catalog_item if discontinue else reactivate_catalog_item
 
     def _base_context(**overrides):

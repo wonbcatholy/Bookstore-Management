@@ -12,7 +12,9 @@
 {% endblock %}
 
 {% block page_actions %}
-    {% url 'customers:detail' customer.ma_khach_hang as detail_url %}
+    {% if list_url %}
+        {% include "components/button.html" with label="Danh sách" href=list_url variant="secondary" only %}
+    {% endif %}
     {% include "components/button.html" with label="Hồ sơ khách hàng" href=detail_url variant="secondary" only %}
 {% endblock %}
 
@@ -59,6 +61,6 @@
             </table>
         </div>
 
-        {% include "components/pagination.html" with page_obj=page_obj label="Phân trang lịch sử điểm" only %}
+        {% include "components/pagination.html" with page_obj=page_obj query_string=query_string label="Phân trang lịch sử điểm" only %}
     </section>
 {% endblock %}

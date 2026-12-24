@@ -21,7 +21,15 @@
     <section class="card list-filter-card" aria-labelledby="invoice-search-title">
         <h2 id="invoice-search-title" class="sr-only">Tra cứu hóa đơn</h2>
         <form method="get" class="ui-form" role="search" novalidate>
-            {% include "components/error_summary.html" with form=search_form only %}
+            {% if search_form.non_field_errors %}
+                <div class="alert alert--error" role="alert">
+                    <div class="alert__body">
+                        {% for error in search_form.non_field_errors %}
+                            <p class="alert__text">{{ error }}</p>
+                        {% endfor %}
+                    </div>
+                </div>
+            {% endif %}
             <div class="list-filter-bar">
                 {% include "components/form_field.html" with field=search_form.q extra_class="list-filter-bar__keyword" only %}
                 {% include "components/form_field.html" with field=search_form.trang_thai extra_class="list-filter-bar__status" only %}
@@ -64,15 +72,19 @@
                     {% for hoa_don in invoices %}
                         <tr role="row">
                             <td role="cell" class="list-table__primary">
-                                <a class="list-table__title invoice-code" href="{% url 'sales:invoice_detail' hoa_don.ma_hoa_don %}">{{ hoa_don.ma_hoa_don }}</a>
+                                <a class="list-table__title invoice-code" href="{{ hoa_don.detail_url }}">{{ hoa_don.ma_hoa_don }}</a>
                                 <span class="list-table__meta">{{ hoa_don.ngay_lap|date:"d/m/Y H:i" }}</span>
                             </td>
                             <td role="cell" class="list-table__wrap" data-label="Nhân viên">{{ hoa_don.nguoi_lap.get_full_name|default:hoa_don.nguoi_lap.username }}</td>
                             <td role="cell" class="list-table__wrap" data-label="Khách hàng">
-                                {% if hoa_don.khach_hang %}{{ hoa_don.khach_hang.ho_ten }} <span class="list-table__code">{{ hoa_don.khach_hang.ma_khach_hang }}</span>{% else %}Khách lẻ{% endif %}
+                                {% if hoa_don.khach_hang %}
+                                    <span class="list-table__value">{{ hoa_don.khach_hang.ho_ten }} <span class="list-table__code">{{ hoa_don.khach_hang.ma_khach_hang }}</span></span>
+                                {% else %}
+                                    Khách lẻ
+                                {% endif %}
                             </td>
                             <td role="cell" class="list-table__num list-table__nowrap" data-label="Tổng tiền">{{ hoa_don.tong_thanh_toan|vnd }}</td>
-                            <td role="cell" class="list-table__status">{% include "sales/_payment_badge.html" with hoa_don=hoa_don only %}</td>
+                            <td role="cell" class="list-table__status">{% include "sales/_status_badges.html" with hoa_don=hoa_don only %}</td>
                         </tr>
                     {% empty %}
                         <tr role="row" class="list-table__empty-row">
