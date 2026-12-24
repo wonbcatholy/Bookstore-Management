@@ -35,14 +35,14 @@
                         {% for item in permission_items %}
                             <tr role="row">
                                 <td role="cell" class="list-table__primary"><span class="list-table__title">{{ item.title }}</span></td>
-                                <td role="cell" class="list-table__wrap">{{ item.description }}</td>
+                                <td role="cell" class="list-table__wrap list-table__stack" data-label="Mô tả quyền">{{ item.description }}</td>
                             </tr>
                         {% endfor %}
                     {% elif permissions %}
                         {% for code in permissions %}
                             <tr role="row">
                                 <td role="cell" class="list-table__primary"><span class="list-table__title">Quyền khác ({{ code }})</span></td>
-                                <td role="cell" class="list-table__wrap">Quyền được cấu hình bổ sung cho vai trò này.</td>
+                                <td role="cell" class="list-table__wrap list-table__stack" data-label="Mô tả quyền">Quyền được cấu hình bổ sung cho vai trò này.</td>
                             </tr>
                         {% endfor %}
                     {% else %}

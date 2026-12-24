@@ -18,7 +18,7 @@
 
 {% block content %}
     <section class="card list-filter-card" aria-label="Tìm kiếm tài khoản">
-        <form method="get" class="ui-form" role="search" novalidate>
+        <form method="get" action="{% url 'accounts:user_list' %}" class="ui-form" role="search" novalidate>
             <div class="list-filter-bar">
                 <div class="form-group list-filter-bar__keyword">
                     <label class="form-label" for="id_q">Tìm kiếm</label>
@@ -34,7 +34,7 @@
                 </div>
                 <div class="list-filter-bar__actions">
                     {% include "components/button.html" with label="Tìm kiếm" type="submit" variant="primary" only %}
-                    {% if q %}
+                    {% if is_filtered %}
                         {% url 'accounts:user_list' as list_url %}
                         {% include "components/button.html" with label="Xóa bộ lọc" href=list_url variant="secondary" only %}
                     {% endif %}
@@ -44,13 +44,15 @@
     </section>
 
     <section class="card list-results-card" aria-label="Danh sách tài khoản">
-        <p class="list-results-card__summary">
-            {% if q %}
-                Tìm thấy <strong>{{ user_rows|length }}</strong> tài khoản phù hợp.
-            {% else %}
-                Tổng số <strong>{{ user_rows|length }}</strong> tài khoản.
-            {% endif %}
-        </p>
+        {% if page_obj.paginator.count > 0 %}
+            <p class="list-results-card__summary">
+                {% if is_filtered %}
+                    Tìm thấy <strong>{{ page_obj.paginator.count }}</strong> tài khoản phù hợp (hiển thị {{ page_obj.start_index }}–{{ page_obj.end_index }}).
+                {% else %}
+                    Hiển thị <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> trong tổng số <strong>{{ page_obj.paginator.count }}</strong> tài khoản.
+                {% endif %}
+            </p>
+        {% endif %}
 
         <div class="table-responsive list-table-wrap" tabindex="0">
             <table class="data-table data-table--striped data-table--compact list-table list-table--dense list-table--cards user-table" role="table">
@@ -94,36 +96,21 @@
                             </td>
                             <td role="cell" class="list-table__actions user-table__actions">
                                 <div class="table-action-group">
-                                    {% url 'accounts:user_edit' row.user.pk as edit_url %}
-                                    {% include "components/button.html" with label="Sửa" href=edit_url variant="secondary" size="sm" only %}
+                                    {% include "components/button.html" with label="Sửa" href=row.edit_url variant="secondary" size="sm" only %}
 
                                     {% if row.user.is_active %}
-                                        {% if row.user.pk != request.user.pk %}
-                                            <details class="inline-disclosure">
+                                        {% if row.can_lock %}
+                                            <details class="inline-disclosure"{% if row.lock_open %} open{% endif %}>
                                                 <summary class="btn btn--danger-outline btn--sm inline-disclosure__summary">Khóa</summary>
-                                                <form method="post" action="{% url 'accounts:user_lock' row.user.pk %}" class="inline-disclosure__panel">
+                                                <form method="post" action="{{ row.lock_url }}" class="inline-disclosure__panel" novalidate>
                                                     {% csrf_token %}
-                                                    <div class="form-group">
-                                                        <label class="form-label" for="lock-reason-{{ row.user.pk }}">
-                                                            Lý do khóa<span class="form-required" aria-hidden="true"> *</span>
-                                                        </label>
-                                                        <div class="form-control-wrap">
-                                                            <input
-                                                                type="text"
-                                                                id="lock-reason-{{ row.user.pk }}"
-                                                                name="reason"
-                                                                required
-                                                                maxlength="255"
-                                                                placeholder="Nhập lý do khóa"
-                                                            >
-                                                        </div>
-                                                    </div>
-                                                    {% include "components/button.html" with label="Xác nhận khóa" type="submit" variant="danger" size="sm" only %}
+                                                    {% include "components/form_field.html" with field=row.lock_form.reason only %}
+                                                    {% include "components/button.html" with label="Xác nhận khóa" type="submit" variant="primary" size="sm" only %}
                                                 </form>
                                             </details>
                                         {% endif %}
                                     {% else %}
-                                        <form method="post" action="{% url 'accounts:user_unlock' row.user.pk %}" class="inline-action-form">
+                                        <form method="post" action="{{ row.unlock_url }}" class="inline-action-form">
                                             {% csrf_token %}
                                             {% include "components/button.html" with label="Mở khóa" type="submit" variant="secondary" size="sm" only %}
                                         </form>
@@ -134,7 +121,7 @@
                     {% empty %}
                         <tr role="row" class="list-table__empty-row">
                             <td role="cell" colspan="5" class="data-table__empty">
-                                {% if q %}
+                                {% if is_filtered %}
                                     Không tìm thấy tài khoản phù hợp với từ khóa "{{ q }}".
                                 {% else %}
                                     Chưa có tài khoản nào.
@@ -145,5 +132,7 @@
                 </tbody>
             </table>
         </div>
+
+        {% include "components/pagination.html" with page_obj=page_obj query_string=query_string page_items=page_items prev_page_url=prev_page_url next_page_url=next_page_url label="Phân trang danh sách tài khoản" only %}
     </section>
 {% endblock %}
