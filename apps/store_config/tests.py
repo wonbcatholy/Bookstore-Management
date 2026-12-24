@@ -86,3 +86,40 @@ class StoreSettingsTests(TestCase):
         self.assertContains(response, "Chưa lưu được cấu hình")
         self.assertEqual(StoreConfig.objects.get().revision, 0)
         self.assertFalse(StoreConfigChange.objects.exists())
+
+    def test_bad_inputs_and_pagination_never_500_and_keep_form_values(self):
+        for bad_page in ("abc", "-1", "0", "99999999999999999999", "9" * 5000):
+            with self.subTest(page=bad_page[:20]):
+                self.assertEqual(self.client.get(self.url, {"page": bad_page}).status_code, 200)
+
+        res = self.client.post(
+            self.url,
+            {**self.values, "name": "Nhà sách Giữ Giá Trị", "phone": "abc"},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "data-error-summary")
+        self.assertContains(res, 'value="Nhà sách Giữ Giá Trị"')
+        self.assertContains(res, 'value="abc"')
+
+        res_bad_rev = self.client.post(
+            self.url,
+            {**self.values, "revision": "not-a-number"},
+        )
+        self.assertEqual(res_bad_rev.status_code, 200)
+        self.assertTrue(res_bad_rev.context["form"].errors)
+        self.assertEqual(StoreConfig.objects.get().revision, 0)
+
+    def test_settings_page_uses_shared_components_and_mobile_cards(self):
+        self.client.post(self.url, self.values)
+        res = self.client.get(self.url)
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "list-table--cards")
+        self.assertContains(res, 'role="table"')
+        self.assertNotContains(res, "onsubmit=")
+        active_slugs = [
+            item["slug"]
+            for section in res.context["nav_sections"]
+            for item in section["items"]
+            if item["is_active"]
+        ]
+        self.assertEqual(active_slugs, ["store-settings"])
