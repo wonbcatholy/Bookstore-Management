@@ -1,12 +1,16 @@
-"""Namespaced URL routes cho hóa đơn (CN14) và thanh toán (CN16)."""
+"""Namespaced URL routes cho bán hàng tại quầy (CN15), hóa đơn (CN14) và thanh toán (CN16)."""
 
 from django.urls import path
 
-from . import views
+from . import pos_views, views
 
 app_name = "sales"
 
 urlpatterns = [
+    path("pos/manage/", pos_views.cart_list, name="cart_list"),
+    path("pos/", pos_views.pos, name="pos"),
+    path("pos/<int:cart_id>/", pos_views.pos, name="manage_cart"),
+    path("pos/<int:cart_id>/invoice-preview/", pos_views.invoice_preview, name="invoice_preview"),
     path("invoices/", views.invoice_list, name="invoice_list"),
     path("invoices/<str:ma_hoa_don>/", views.invoice_detail, name="invoice_detail"),
     path("invoices/<str:ma_hoa_don>/print/", views.invoice_print, name="invoice_print"),
