@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Giỏ hàng đang mở{% endblock %}
+{% block page_title %}Giỏ hàng đang mở{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/pos.css' %}">{% endblock %}
+{% block content %}
+    <section class="card card-section" aria-labelledby="active-carts-title">
+        <h2 id="active-carts-title">Giỏ theo nhân viên</h2>
+        {% if carts.object_list %}
+            <ul class="pos-results">
+                {% for cart in carts %}
+                    <li><a href="{% url 'sales:manage_cart' cart.pk %}">Giỏ #{{ cart.pk }} của {{ cart.owner.get_username }}</a> · {{ cart.created_at|date:"d/m/Y H:i" }}</li>
+                {% endfor %}
+            </ul>
+            {% include "components/pagination.html" with page_obj=carts only %}
+        {% else %}<p class="pos-empty">Chưa có giỏ hàng đang mở.</p>{% endif %}
+    </section>
+{% endblock %}
