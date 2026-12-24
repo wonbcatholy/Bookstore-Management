@@ -1291,6 +1291,174 @@ class AccountViewsTests(TestCase):
                     res_403 = self.client.get(unknown_url)
                     self.assertEqual(res_403.status_code, 403)
 
+    def test_user_edit_rejects_removing_admin_from_no_group_and_group_superusers(self):
+        from django.urls import reverse
+        from apps.common.models import AuditLog
 
+        expected_error = (
+            "Tài khoản quản trị hệ thống (superuser) luôn có vai trò Quản trị viên, không thể gỡ tại đây."
+        )
+        group_superuser = User.objects.create_superuser(
+            username="root_group_admin",
+            email="rootgroup@example.test",
+            password=self.PASSWORD,
+        )
+        group_superuser.groups.add(
+            Group.objects.get(name=ADMIN),
+            Group.objects.get(name=SALES),
+        )
 
+        # Another active admin exists (self.admin_user); superusers still cannot lose Admin.
+        self.client.force_login(self.admin_user)
+        cases = [
+            ("no_group_superuser", self.superuser, [], {ADMIN}),
+            ("group_superuser", group_superuser, [ADMIN, SALES], {ADMIN, SALES}),
+        ]
+        for label, target_user, expected_groups, expected_roles in cases:
+            edit_url = reverse("accounts:user_edit", kwargs={"pk": target_user.pk})
+            original_email = target_user.email
+            for submit_label, post_data in (
+                ("other_role_only", {"email": f"changed-{label}@example.test", "roles": [SALES]}),
+                ("empty_roles", {"email": f"empty-{label}@example.test"}),
+            ):
+                with self.subTest(case=label, submit=submit_label):
+                    res = self.client.post(edit_url, post_data)
+                    self.assertEqual(res.status_code, 200)
+                    self.assertContains(res, "data-error-summary")
+                    self.assertContains(res, 'href="#id_roles_0"')
+                    self.assertContains(res, 'id="id_roles_error"')
+                    self.assertContains(res, expected_error)
+                    self.assertContains(res, f'value="{post_data["email"]}"')
 
+                    html = res.content.decode("utf-8")
+                    err_list = html.split('id="id_roles_error"', 1)[1].split("</ul>", 1)[0]
+                    self.assertEqual(err_list.count("<li>"), 1)
+                    self.assertIn(expected_error, err_list)
+
+                    role_inputs = {
+                        inp["value"]: inp
+                        for form in self._parse_forms(res)
+                        for inp in form["inputs"]
+                        if inp.get("type") == "checkbox" and inp.get("name") == "roles"
+                    }
+                    self.assertNotIn("checked", role_inputs[ADMIN])
+                    if "roles" in post_data:
+                        self.assertIn("checked", role_inputs[SALES])
+                    else:
+                        self.assertNotIn("checked", role_inputs[SALES])
+
+                    self.assertEqual(list(res.context["messages"]), [])
+                    self.assertNotContains(res, "Đã cập nhật")
+
+                    target_user.refresh_from_db()
+                    self.assertEqual(target_user.email, original_email)
+                    self.assertTrue(target_user.is_superuser)
+                    self.assertEqual(
+                        sorted(target_user.groups.values_list("name", flat=True)),
+                        sorted(expected_groups),
+                    )
+                    self.assertEqual(get_user_roles(target_user), expected_roles)
+                    self.assertEqual(AuditLog.objects.filter(target=f"user:{target_user.pk}").count(), 0)
+
+        # Self-editing superuser unticking Admin also gets the superuser error (not self-role error).
+        self.client.force_login(self.superuser)
+        res_self = self.client.post(
+            reverse("accounts:user_edit", kwargs={"pk": self.superuser.pk}),
+            {"email": "self-remove@example.test", "roles": [SALES]},
+        )
+        self.assertEqual(res_self.status_code, 200)
+        self.assertContains(res_self, expected_error)
+        self.assertNotContains(res_self, "Bạn không thể tự thay đổi vai trò của chính mình.")
+        self.superuser.refresh_from_db()
+        self.assertEqual(self.superuser.email, "root@example.test")
+        self.assertTrue(self.superuser.is_superuser)
+        self.assertEqual(AuditLog.objects.filter(target=f"user:{self.superuser.pk}").count(), 0)
+
+        # Even when no other active admin exists, superuser gets the superuser error (not last-admin).
+        self.admin_user.is_active = False
+        self.admin_user.save(update_fields=["is_active"])
+        res_only_super = self.client.post(
+            reverse("accounts:user_edit", kwargs={"pk": self.superuser.pk}),
+            {"email": "only-super@example.test", "roles": [SALES]},
+        )
+        self.assertEqual(res_only_super.status_code, 200)
+        self.assertContains(res_only_super, expected_error)
+        self.assertNotContains(res_only_super, "Quản trị viên hoạt động cuối cùng")
+
+    def test_user_edit_superuser_with_admin_ticked_allows_email_and_other_roles(self):
+        from django.urls import reverse
+        from apps.common.models import AuditLog
+
+        self.client.force_login(self.admin_user)
+        edit_url = reverse("accounts:user_edit", kwargs={"pk": self.superuser.pk})
+
+        # Add Sales Staff and update email while keeping Admin ticked.
+        res_add = self.client.post(
+            edit_url,
+            {"email": "root-sales@example.test", "roles": [ADMIN, SALES]},
+            follow=True,
+        )
+        self.assertRedirects(res_add, reverse("accounts:user_list"))
+        self._assert_flash_message(res_add, "success", f"Đã cập nhật tài khoản {self.superuser.username}.")
+        self.superuser.refresh_from_db()
+        self.assertEqual(self.superuser.email, "root-sales@example.test")
+        self.assertTrue(self.superuser.is_superuser)
+        self.assertEqual(
+            sorted(self.superuser.groups.values_list("name", flat=True)),
+            sorted([ADMIN, SALES]),
+        )
+        self.assertEqual(get_user_roles(self.superuser), {ADMIN, SALES})
+        self.assertEqual(
+            AuditLog.objects.filter(action="account.update", target=f"user:{self.superuser.pk}").count(),
+            1,
+        )
+
+        # Remove Sales Staff and update email while keeping Admin ticked.
+        res_remove = self.client.post(
+            edit_url,
+            {"email": "root-only@example.test", "roles": [ADMIN]},
+            follow=True,
+        )
+        self.assertRedirects(res_remove, reverse("accounts:user_list"))
+        self._assert_flash_message(res_remove, "success", f"Đã cập nhật tài khoản {self.superuser.username}.")
+        self.superuser.refresh_from_db()
+        self.assertEqual(self.superuser.email, "root-only@example.test")
+        self.assertTrue(self.superuser.is_superuser)
+        self.assertEqual(list(self.superuser.groups.values_list("name", flat=True)), [ADMIN])
+        self.assertEqual(get_user_roles(self.superuser), {ADMIN})
+        self.assertEqual(
+            AuditLog.objects.filter(action="account.update", target=f"user:{self.superuser.pk}").count(),
+            2,
+        )
+
+        # Self-editing superuser keeping Admin ticked still cannot change their own other roles.
+        self.client.force_login(self.superuser)
+        res_get = self.client.get(edit_url)
+        self.assertContains(res_get, '<span class="form-required" aria-hidden="true"> *</span>', count=2)
+        res_self = self.client.post(
+            edit_url,
+            {"email": "self-keep@example.test", "roles": [ADMIN, INVENTORY]},
+        )
+        self.assertEqual(res_self.status_code, 200)
+        self.assertContains(res_self, "Bạn không thể tự thay đổi vai trò của chính mình.")
+        self.superuser.refresh_from_db()
+        self.assertEqual(self.superuser.email, "root-only@example.test")
+        self.assertEqual(get_user_roles(self.superuser), {ADMIN})
+
+    def test_user_edit_normal_admin_removal_still_works_when_other_admin_exists(self):
+        from django.urls import reverse
+
+        other_admin = self._make_user("other_admin", "otheradmin@example.test", roles=(ADMIN,))
+        self.client.force_login(self.admin_user)
+        res = self.client.post(
+            reverse("accounts:user_edit", kwargs={"pk": other_admin.pk}),
+            {"email": "demoted@example.test", "roles": [SALES]},
+            follow=True,
+        )
+        self.assertRedirects(res, reverse("accounts:user_list"))
+        self._assert_flash_message(res, "success", "Đã cập nhật tài khoản other_admin.")
+        other_admin.refresh_from_db()
+        self.assertEqual(other_admin.email, "demoted@example.test")
+        self.assertFalse(other_admin.is_superuser)
+        self.assertEqual(list(other_admin.groups.values_list("name", flat=True)), [SALES])
+        self.assertEqual(get_user_roles(other_admin), {SALES})
