@@ -1,6 +1,5 @@
 /* Styles for store configuration (CN-19) – builds on style.css and modules.css */
 
-.store-settings,
 .store-settings__grid {
     display: grid;
     gap: var(--space-4);

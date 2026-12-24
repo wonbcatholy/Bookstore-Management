@@ -52,28 +52,30 @@
         <div class="pos-picker">
             <section class="card pos-card" aria-labelledby="books-title">
                 <h2 id="books-title" class="section-title">Chọn sách</h2>
-                <form method="get" class="ui-form pos-search" role="search">
-                    <div class="form-group pos-search__field">
-                        <label class="form-label" for="book-q">Tên sách, ISBN hoặc mã sách</label>
-                        <div class="form-control-wrap">
-                            <input
-                                id="book-q"
-                                type="search"
-                                name="book_q"
-                                value="{{ book_q }}"
-                                maxlength="100"
-                                placeholder="Nhập tên sách (có hoặc không dấu), ISBN, mã sách..."
-                            >
+                <form method="get" class="pos-search-form" role="search">
+                    <div class="pos-search">
+                        <div class="form-group pos-search__field">
+                            <label class="form-label" for="book-q">Tên sách, ISBN hoặc mã sách</label>
+                            <div class="form-control-wrap">
+                                <input
+                                    id="book-q"
+                                    type="search"
+                                    name="book_q"
+                                    value="{{ book_q }}"
+                                    maxlength="100"
+                                    placeholder="Nhập tên sách (có hoặc không dấu), ISBN, mã sách..."
+                                >
+                            </div>
                         </div>
-                    </div>
-                    {% if customer_q %}
-                        <input type="hidden" name="customer_q" value="{{ customer_q }}">
-                    {% endif %}
-                    <div class="pos-search__actions">
-                        {% include "components/button.html" with label="Tìm sách" type="submit" variant="primary" size="sm" only %}
-                        {% if book_q %}
-                            {% include "components/button.html" with label="Xóa lọc" href=clear_book_url variant="secondary" size="sm" only %}
+                        {% if customer_q %}
+                            <input type="hidden" name="customer_q" value="{{ customer_q }}">
                         {% endif %}
+                        <div class="pos-search__actions">
+                            {% include "components/button.html" with label="Tìm sách" type="submit" variant="primary" only %}
+                            {% if book_q %}
+                                {% include "components/button.html" with label="Xóa lọc" href=clear_book_url variant="secondary" only %}
+                            {% endif %}
+                        </div>
                     </div>
                 </form>
 
@@ -93,6 +95,7 @@
                             </div>
                             <form method="post" class="pos-inline" novalidate>
                                 {% csrf_token %}
+                                <input type="hidden" name="cart_id" value="{% if cart %}{{ cart.pk }}{% endif %}">
                                 <input type="hidden" name="book" value="{{ result.item.pk }}">
                                 <input
                                     type="number"
@@ -137,32 +140,35 @@
                 {% if cart.customer %}
                     <form method="post" class="pos-retail-form">
                         {% csrf_token %}
+                        <input type="hidden" name="cart_id" value="{{ cart.pk }}">
                         {% include "components/button.html" with label="Chuyển sang khách lẻ" type="submit" name="action" value="retail" variant="secondary" size="sm" only %}
                     </form>
                 {% endif %}
 
-                <form method="get" class="ui-form pos-search" role="search">
-                    <div class="form-group pos-search__field">
-                        <label class="form-label" for="customer-q">Tên, số điện thoại hoặc mã khách</label>
-                        <div class="form-control-wrap">
-                            <input
-                                id="customer-q"
-                                type="search"
-                                name="customer_q"
-                                value="{{ customer_q }}"
-                                maxlength="100"
-                                placeholder="Nhập tên (có hoặc không dấu), SĐT, mã KH..."
-                            >
+                <form method="get" class="pos-search-form" role="search">
+                    <div class="pos-search">
+                        <div class="form-group pos-search__field">
+                            <label class="form-label" for="customer-q">Tên, số điện thoại hoặc mã khách</label>
+                            <div class="form-control-wrap">
+                                <input
+                                    id="customer-q"
+                                    type="search"
+                                    name="customer_q"
+                                    value="{{ customer_q }}"
+                                    maxlength="100"
+                                    placeholder="Nhập tên (có hoặc không dấu), SĐT, mã KH..."
+                                >
+                            </div>
                         </div>
-                    </div>
-                    {% if book_q %}
-                        <input type="hidden" name="book_q" value="{{ book_q }}">
-                    {% endif %}
-                    <div class="pos-search__actions">
-                        {% include "components/button.html" with label="Tìm khách" type="submit" variant="primary" size="sm" only %}
-                        {% if customer_q %}
-                            {% include "components/button.html" with label="Xóa lọc" href=clear_customer_url variant="secondary" size="sm" only %}
+                        {% if book_q %}
+                            <input type="hidden" name="book_q" value="{{ book_q }}">
                         {% endif %}
+                        <div class="pos-search__actions">
+                            {% include "components/button.html" with label="Tìm khách" type="submit" variant="primary" only %}
+                            {% if customer_q %}
+                                {% include "components/button.html" with label="Xóa lọc" href=clear_customer_url variant="secondary" only %}
+                            {% endif %}
+                        </div>
                     </div>
                 </form>
 
@@ -179,6 +185,7 @@
                                 </div>
                                 <form method="post" class="inline-action-form">
                                     {% csrf_token %}
+                                    <input type="hidden" name="cart_id" value="{% if cart %}{{ cart.pk }}{% endif %}">
                                     <input type="hidden" name="customer" value="{{ customer.pk }}">
                                     {% include "components/button.html" with label="Chọn" type="submit" name="action" value="choose_customer" variant="secondary" size="sm" only %}
                                 </form>
@@ -193,6 +200,7 @@
                     <summary>Thêm khách hàng mới</summary>
                     <form method="post" class="ui-form pos-customer-form" novalidate>
                         {% csrf_token %}
+                        <input type="hidden" name="cart_id" value="{% if cart %}{{ cart.pk }}{% endif %}">
                         {% include "components/error_summary.html" with form=customer_form summary_id="pos-customer-error-summary" autofocus=show_customer_form only %}
                         {% for field in customer_form %}
                             {% include "components/form_field.html" with field=field only %}
@@ -278,6 +286,7 @@
                                 <td role="cell" data-label="Số lượng">
                                     <form method="post" class="pos-inline pos-qty-form" novalidate>
                                         {% csrf_token %}
+                                        <input type="hidden" name="cart_id" value="{{ cart.pk }}">
                                         <input type="hidden" name="line" value="{{ row.line.pk }}">
                                         <input
                                             type="number"
@@ -296,6 +305,7 @@
                                         <summary class="btn btn--danger-outline btn--sm inline-disclosure__summary">Xóa</summary>
                                         <form method="post" class="inline-disclosure__panel">
                                             {% csrf_token %}
+                                            <input type="hidden" name="cart_id" value="{{ cart.pk }}">
                                             <input type="hidden" name="line" value="{{ row.line.pk }}">
                                             <input type="hidden" name="confirmed" value="1">
                                             <span class="pos-meta">Xóa dòng sách này khỏi giỏ?</span>
@@ -314,6 +324,7 @@
                     <summary class="btn btn--danger-outline inline-disclosure__summary">Làm rỗng giỏ</summary>
                     <form method="post" class="inline-disclosure__panel">
                         {% csrf_token %}
+                        <input type="hidden" name="cart_id" value="{{ cart.pk }}">
                         <input type="hidden" name="confirmed" value="1">
                         <span class="pos-meta">Xóa toàn bộ sách trong giỏ hàng này?</span>
                         {% include "components/button.html" with label="Xác nhận làm rỗng" type="submit" name="action" value="clear" variant="danger" size="sm" only %}
@@ -328,6 +339,7 @@
                     {% if not managing %}
                         <form method="post" class="inline-action-form">
                             {% csrf_token %}
+                            <input type="hidden" name="cart_id" value="{{ cart.pk }}">
                             {% include "components/button.html" with label="Chuyển lập hóa đơn" type="submit" name="action" value="checkout" variant="primary" disabled=problems only %}
                         </form>
                     {% endif %}
