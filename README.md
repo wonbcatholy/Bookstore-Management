@@ -180,6 +180,21 @@ python manage.py seed_invoices    # tạo hóa đơn mẫu nếu chưa có (yêu
 
 `db.sqlite3` không được commit nên dữ liệu không tự đồng bộ qua Git. Các lệnh seed đều chạy lại nhiều lần an toàn: `seed_data` chỉ thêm bản ghi còn thiếu và không sửa/xóa dữ liệu đã nhập; `seed_staff` yêu cầu đã chạy `seed_demo_users` trước để liên kết tài khoản demo và tạo dữ liệu nhân sự/chấm công mẫu một lần; `seed_imports` yêu cầu đã có sách, tài khoản demo và nhà cung cấp đang hợp tác, cộng tồn kho đúng một lần cho các phiếu đã xác nhận, và sẽ bỏ qua nếu dữ liệu phiếu nhập mẫu đã tồn tại.
 
+### Cấu hình cửa hàng (CN-19) và Bán hàng tại quầy (CN-15 → CN-14 → CN-16)
+
+1. **Thiết lập cấu hình cửa hàng lần đầu (bắt buộc trước khi bán hàng):**
+   - Đăng nhập bằng tài khoản có vai trò `Admin` (ví dụ `admin_demo` hoặc superuser).
+   - Truy cập mục **Cấu hình cửa hàng** (`/modules/store-settings/`), nhập tên cửa hàng, số điện thoại, địa chỉ, số tiền để tích 1 điểm, giờ bắt đầu/kết thúc chấm công và nội dung bổ sung trên mẫu in hóa đơn (tùy chọn), sau đó bấm **Lưu thay đổi**.
+   - Nếu cửa hàng chưa được lưu cấu hình lần đầu (`revision == 0`), màn hình bán hàng tại quầy sẽ hiển thị cảnh báo và từ chối tạo giỏ hàng mới. Mỗi thay đổi cấu hình đều được ghi vào lịch sử; các giỏ hàng đã tạo trước đó vẫn giữ nguyên bản chụp cấu hình tại thời điểm khởi tạo.
+2. **Bán hàng tại quầy (nhân viên bán hàng):**
+   - Đăng nhập bằng tài khoản có vai trò `Sales Staff` (ví dụ `sales_demo`) và mở mục **Bán hàng tại quầy** (`/sales/pos/`).
+   - Tìm sách (hỗ trợ không dấu tiếng Việt theo tên sách, ISBN hoặc mã sách), thêm vào giỏ, điều chỉnh số lượng, xóa dòng hoặc làm rỗng giỏ (có bước xác nhận).
+   - Giữ **Khách lẻ**, tìm và chọn khách hàng đang hoạt động (hỗ trợ không dấu), hoặc tạo nhanh hồ sơ khách hàng mới ngay tại quầy.
+   - Bấm **Chuyển lập hóa đơn** để mở màn hình **Xem trước hóa đơn** (`/sales/pos/<id>/invoice-preview/`). Nếu giá sách đã thay đổi từ lúc thêm vào giỏ, chọn giữ giá cũ hoặc dùng giá mới cho từng dòng.
+   - Bấm **Lập hóa đơn** để chốt hóa đơn qua `lap_hoa_don` và chuyển thẳng sang màn hình **Ghi nhận thanh toán** (`/sales/invoices/<mã>/payment/`). Tồn kho và điểm tích lũy chỉ cập nhật khi hoàn tất thanh toán.
+3. **Hỗ trợ giỏ hàng đang mở (Admin):**
+   - Tài khoản chỉ có vai trò `Admin` (không có `Sales Staff`) khi vào `/sales/pos/` sẽ được chuyển tới danh sách **Giỏ hàng đang mở** (`/sales/pos/manage/`) và chỉ được hỗ trợ điều chỉnh số lượng, xóa dòng hoặc làm rỗng giỏ (không lập hóa đơn thay thu ngân). Giỏ đã lập hóa đơn không thể chỉnh sửa nữa.
+
 ## 6. Quy tắc Git đề xuất cho nhóm
 
 ### Nhánh
@@ -298,15 +313,17 @@ Bộ khung cung cấp project Django chạy được, cấu hình cơ bản, tra
 
 ### Django Apps
 
-| App       | Responsibility                              |
-| --------- | ------------------------------------------- |
-| common    | Shared functionality                        |
-| accounts  | Account, employee and permission management |
-| books     | Book and catalog management                 |
-| inventory | Inventory and import management             |
-| customers | Customer and loyalty management             |
-| sales     | Sales and return management                 |
-| reports   | Reports and system configuration            |
+| App          | Responsibility                                         |
+| ------------ | ------------------------------------------------------ |
+| common       | Shared functionality, layout, navigation, audit log    |
+| accounts     | Account and role/permission management (CN01–CN03)     |
+| staff        | Employee and attendance management (CN04–CN05)         |
+| books        | Book and catalog management (CN06–CN08)                |
+| inventory    | Suppliers, import receipts, and stock (CN09–CN11)      |
+| customers    | Customer and loyalty point management (CN12–CN13)      |
+| sales        | Invoices, POS cart, and payment (CN14–CN16)            |
+| store_config | Store configuration and change history (CN19)          |
+| reports      | Reports (planned, CN18)                                |
 
 ### Database Configuration
 

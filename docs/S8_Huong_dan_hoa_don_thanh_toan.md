@@ -14,12 +14,14 @@ Người viết: Lê Anh Xuân – S8-T02 (hóa đơn), S8-T04 (tích hợp than
 
 `lich_su_diem` có thêm FK `ma_hoa_don` (NULL, PROTECT, migration `customers/0003`), được gán khi thanh toán cộng điểm.
 
-**Khi merge nhánh giỏ hàng (CN15):** `apps/sales` hai bên đều có migration `0001_*`. Chạy `python manage.py makemigrations sales --merge` sau khi rebase. Có thể đổi `HoaDon.ma_gio_hang` thành `ForeignKey(Cart, to_field=..., db_column="ma_gio_hang")` trong một migration riêng; tên cột giữ nguyên.
+**Tích hợp giỏ hàng (CN15) và cấu hình cửa hàng (CN19):** `apps/sales` đã có migration `0002_cart_models` tạo hai bảng `gio_hang` (`Cart`) và `chi_tiet_gio_hang` (`CartLine`); `apps/store_config` quản lý cấu hình cửa hàng (`cau_hinh_cua_hang`, `lich_su_cau_hinh_cua_hang`). `HoaDon.ma_gio_hang` giữ kiểu `CharField(unique=True)` để tương thích với dữ liệu hóa đơn/seed hiện có và lưu `str(cart.pk)` cho hóa đơn lập từ quầy.
 
-## 2. Lập hóa đơn từ giỏ hàng – `lap_hoa_don` (CN14 BF-01)
+## 2. Lập hóa đơn từ giỏ hàng – `lap_hoa_don` (CN14 BF-01 & CN15)
+
+Luồng bán tại quầy (`apps/sales/pos_services.py` → `chuyen_gio_hang_thanh_hoa_don`) bọc `lap_hoa_don` và đánh dấu `cart.converted_at` trong cùng một `giao_dich_ghi(HoaDon)` (khóa ghi SQLite trước mọi câu đọc, chống double-click và phát hiện thay đổi giỏ/giá sau khi mở xem trước):
 
 ```python
-from apps.sales import services as hoa_don_services
+from apps.sales import pos_services, services as hoa_don_services
 
 # Ở bước "Lập hóa đơn" (sau invoice_preview của CN15), POST:
 dong = [
@@ -29,17 +31,18 @@ dong = [
 try:
     hoa_don = hoa_don_services.lap_hoa_don(
         nguoi_lap=request.user,
-        ma_gio_hang=str(cart.pk),                     # mỗi giỏ tối đa 1 hóa đơn (AF-06)
+        ma_gio_hang=str(cart.pk),                                           # mỗi giỏ tối đa 1 hóa đơn (AF-06)
         dong_hang=dong,
-        ma_khach_hang=cart.customer_id,               # None = khách lẻ
-        tham_so_diem=cart.config_snapshot.get("..."),  # số tiền / 1 điểm chốt lúc tạo giỏ (CN19)
-        thong_tin_mau_in="Tên cửa hàng\nĐịa chỉ\nĐiện thoại",
+        ma_khach_hang=cart.customer_id,                                     # None = khách lẻ
+        tham_so_diem=cart.config_snapshot.get("amount_per_point"),          # số tiền / 1 điểm chốt lúc tạo giỏ (CN19)
+        thong_tin_mau_in=pos_services.format_invoice_print_info(cart.config_snapshot),
     )
-    cart.converted_at = timezone.now(); cart.save(update_fields=["converted_at"])
+    cart.converted_at = timezone.now()
+    cart.save(update_fields=["converted_at"])
     return redirect("sales:invoice_payment", ma_hoa_don=hoa_don.pk)  # "Chuyển thanh toán"
 except hoa_don_services.HoaDonDaTonTaiError as e:        # gửi lại
     messages.info(request, e.message)
-    return redirect("sales:invoice_detail", ma_hoa_don=e.hoa_don.pk)
+    return redirect("sales:invoice_payment" if e.hoa_don.cho_thanh_toan else "sales:invoice_detail", ma_hoa_don=e.hoa_don.pk)
 except hoa_don_services.GiaoDichKhongHopLeError as e:    # giỏ rỗng, SL ≤ 0, sách ngừng KD, vượt tồn, khách không hợp lệ
     for loi in e.loi:
         messages.error(request, loi)
