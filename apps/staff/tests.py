@@ -139,6 +139,19 @@ class StaffViewsTests(TestCase):
             )
         return matching
 
+    def _assert_flash_message(self, response, expected_level: str, expected_text: str):
+        msgs = list(response.context["messages"])
+        self.assertEqual(
+            [(m.level_tag, m.message) for m in msgs],
+            [(expected_level, expected_text)],
+        )
+        self.assertContains(response, f"alert--{expected_level}")
+        self.assertContains(
+            response,
+            f'<p class="alert__text">{expected_text}</p>',
+            html=True,
+        )
+
     def setUp(self):
         from apps.accounts.roles import INVENTORY
 
@@ -904,8 +917,9 @@ class StaffViewsTests(TestCase):
             follow=True,
         )
         self.assertRedirects(res_ok_linked, detail_url)
-        self.assertContains(
+        self._assert_flash_message(
             res_ok_linked,
+            "success",
             f"Đã ngừng hoạt động nhân viên {self.sales_emp.code} và khóa tài khoản liên kết {self.sales_user.username}.",
         )
 
@@ -916,7 +930,7 @@ class StaffViewsTests(TestCase):
             follow=True,
         )
         self.assertRedirects(res_already, detail_url)
-        self.assertContains(res_already, "Nhân viên này đã ngừng hoạt động.")
+        self._assert_flash_message(res_already, "error", "Nhân viên này đã ngừng hoạt động.")
 
         # 6. Success WITHOUT linked account -> does NOT claim an account was locked
         unlinked_emp = emp(20, full_name="Võ Không Tài Khoản", hire_date=date(2025, 1, 1))
@@ -929,9 +943,11 @@ class StaffViewsTests(TestCase):
             res_ok_unlinked,
             reverse("staff:employee_detail", kwargs={"pk": unlinked_emp.pk}),
         )
-        self.assertContains(res_ok_unlinked, f"Đã ngừng hoạt động nhân viên {unlinked_emp.code}.")
-        msgs_unlinked = [m.message for m in res_ok_unlinked.context["messages"]]
-        self.assertEqual(msgs_unlinked, [f"Đã ngừng hoạt động nhân viên {unlinked_emp.code}."])
+        self._assert_flash_message(
+            res_ok_unlinked,
+            "success",
+            f"Đã ngừng hoạt động nhân viên {unlinked_emp.code}.",
+        )
 
         # 7. Success WITH already-locked linked account -> does NOT claim an account was locked
         locked_linked_emp = emp(21, full_name="Đặng Tài Khoản Đã Khóa", hire_date=date(2025, 1, 1))
@@ -943,9 +959,10 @@ class StaffViewsTests(TestCase):
             {"reason": "Nghỉ việc", "stop_date": "2025-06-15"},
             follow=True,
         )
-        self.assertEqual(
-            [m.message for m in res_ok_locked.context["messages"]],
-            [f"Đã ngừng hoạt động nhân viên {locked_linked_emp.code}."],
+        self._assert_flash_message(
+            res_ok_locked,
+            "success",
+            f"Đã ngừng hoạt động nhân viên {locked_linked_emp.code}.",
         )
 
     def test_employee_list_pagination_query_count_and_context_round_trips(self):
@@ -959,7 +976,10 @@ class StaffViewsTests(TestCase):
 
         with CaptureQueriesContext(connection) as small_ctx:
             res_small = self.client.get(list_url)
+        small_query_count = len(small_ctx)
+        self.assertGreater(small_query_count, 0)
         self.assertEqual(res_small.status_code, 200)
+        self.assertEqual(len(res_small.context["emps"]), 3)
         self.assertContains(
             res_small,
             "Hiển thị <strong>1–3</strong> trong tổng số <strong>3</strong> nhân viên.",
@@ -973,10 +993,9 @@ class StaffViewsTests(TestCase):
                 emp(idx, full_name=f"Nguyễn Đạt {idx:02d}", hire_date=date(2025, 1, 1))
             )
 
-        with CaptureQueriesContext(connection) as large_ctx:
+        with self.assertNumQueries(small_query_count):
             res_p1 = self.client.get(list_url)
         self.assertEqual(res_p1.status_code, 200)
-        self.assertEqual(len(small_ctx), len(large_ctx))
         self.assertEqual(len(res_p1.context["emps"]), 20)
         self.assertContains(
             res_p1,
@@ -1030,7 +1049,11 @@ class StaffViewsTests(TestCase):
             follow=True,
         )
         self.assertRedirects(res_save, expected_detail)
-        self.assertContains(res_save, f"Đã cập nhật hồ sơ nhân viên {target.code}.")
+        self._assert_flash_message(
+            res_save,
+            "success",
+            f"Đã cập nhật hồ sơ nhân viên {target.code}.",
+        )
         self.assertContains(res_save, f'href="{expected_list_return.replace("&", "&amp;")}"')
 
         # Edit opened with "Sửa" directly from list -> Hủy & Quay lại go to list (with context); save still goes to detail
@@ -1167,16 +1190,19 @@ class StaffViewsTests(TestCase):
 
         fixed_today = date(2026, 12, 24)
         base_day = date(2026, 12, 1)
+        me_url = reverse("staff:attendance_me")
+        manage_url = reverse("staff:attendance_manage")
+        adjust_url = reverse("staff:attendance_adjust")
 
-        # Create 24 days of attendance for sales_emp (20 on page 1, 4 on page 2)
-        for day_offset in range(24):
+        # Seed only a few rows first (2 for sales_emp + 1 for inv_emp = 3 total)
+        # so few-row query counts can be compared against full 20-row pages.
+        for day_offset in range(2):
             Attendance.objects.create(
                 employee=self.sales_emp,
                 work_date=base_day + timedelta(days=day_offset),
                 check_in=time(8, 0),
                 check_out=time(17, 0),
             )
-        # Plus 1 record for inv_emp so unfiltered vs employee-filtered is distinct
         Attendance.objects.create(
             employee=self.inv_emp,
             work_date=date(2026, 12, 15),
@@ -1185,10 +1211,43 @@ class StaffViewsTests(TestCase):
         )
 
         with mock.patch("apps.staff.services.timezone.localdate", return_value=fixed_today):
-            # 1. Personal attendance pagination + non-ISO date re-encoded as ISO in links + query count
+            # Capture baseline query counts immediately when only a few rows are displayed
             self.client.force_login(self.sales_user)
-            me_url = reverse("staff:attendance_me")
-            with CaptureQueriesContext(connection) as me_p1_queries:
+            with CaptureQueriesContext(connection) as me_few_ctx:
+                res_me_few = self.client.get(me_url)
+            me_few_query_count = len(me_few_ctx)
+            self.assertGreater(me_few_query_count, 0)
+            self.assertEqual(res_me_few.status_code, 200)
+            self.assertEqual(len(res_me_few.context["records"]), 2)
+
+            self.client.force_login(self.admin)
+            with CaptureQueriesContext(connection) as manage_few_ctx:
+                res_manage_few = self.client.get(manage_url)
+            manage_few_query_count = len(manage_few_ctx)
+            self.assertGreater(manage_few_query_count, 0)
+            self.assertEqual(res_manage_few.status_code, 200)
+            self.assertEqual(len(res_manage_few.context["records"]), 3)
+
+            # Now expand to > 20 rows for sales_emp (24 total) and across employees (35 total)
+            for day_offset in range(2, 24):
+                Attendance.objects.create(
+                    employee=self.sales_emp,
+                    work_date=base_day + timedelta(days=day_offset),
+                    check_in=time(8, 0),
+                    check_out=time(17, 0),
+                )
+            extra_emp = emp(30, full_name="Phạm Query", hire_date=date(2025, 1, 1))
+            for day_offset in range(10):
+                Attendance.objects.create(
+                    employee=extra_emp,
+                    work_date=base_day + timedelta(days=day_offset),
+                    check_in=time(8, 0),
+                    check_out=time(17, 0),
+                )
+
+            # 1. Personal attendance: full 20-row page matches 2-row query count + pagination + non-ISO dates
+            self.client.force_login(self.sales_user)
+            with self.assertNumQueries(me_few_query_count):
                 res_me_p1 = self.client.get(me_url)
             self.assertEqual(res_me_p1.status_code, 200)
             self.assertEqual(len(res_me_p1.context["records"]), 20)
@@ -1223,25 +1282,9 @@ class StaffViewsTests(TestCase):
             self.assertContains(res_me_empty, "01/01/2024 – 31/01/2024")
             self.assertNotContains(res_me_empty, "0–0")
 
-            # Add more records and verify query count does not grow
-            extra_emp = emp(30, full_name="Phạm Query", hire_date=date(2025, 1, 1))
-            for day_offset in range(10):
-                Attendance.objects.create(
-                    employee=extra_emp,
-                    work_date=base_day + timedelta(days=day_offset),
-                    check_in=time(8, 0),
-                    check_out=time(17, 0),
-                )
-            with CaptureQueriesContext(connection) as me_after_queries:
-                self.client.get(me_url)
-            self.assertEqual(len(me_p1_queries), len(me_after_queries))
-
-            # 2. Attendance management pagination + query count + non-ISO dates + adjust context round trips
+            # 2. Attendance management: full 20-row page matches 3-row query count + non-ISO dates + adjust context
             self.client.force_login(self.admin)
-            manage_url = reverse("staff:attendance_manage")
-            adjust_url = reverse("staff:attendance_adjust")
-
-            with CaptureQueriesContext(connection) as manage_q1:
+            with self.assertNumQueries(manage_few_query_count):
                 res_m1 = self.client.get(manage_url)
             self.assertEqual(res_m1.status_code, 200)
             self.assertEqual(len(res_m1.context["records"]), 20)
@@ -1249,19 +1292,6 @@ class StaffViewsTests(TestCase):
                 res_m1,
                 "Hiển thị <strong>1–20</strong> trong tổng số <strong>35</strong> bản ghi chấm công.",
             )
-
-            # Adding more records does not increase query count
-            extra_emp2 = emp(31, full_name="Phạm Query 2", hire_date=date(2025, 1, 1))
-            for day_offset in range(10):
-                Attendance.objects.create(
-                    employee=extra_emp2,
-                    work_date=base_day + timedelta(days=day_offset),
-                    check_in=time(8, 0),
-                    check_out=time(17, 0),
-                )
-            with CaptureQueriesContext(connection) as manage_q2:
-                self.client.get(manage_url)
-            self.assertEqual(len(manage_q1), len(manage_q2))
 
             # Non-ISO dates + employee filter + page 2 on attendance_manage
             res_mf2 = self.client.get(
@@ -1323,8 +1353,11 @@ class StaffViewsTests(TestCase):
                 follow=True,
             )
             self.assertRedirects(res_adj_save, expected_return)
-            self.assertContains(res_adj_save, self.sales_emp.code)
-            self.assertContains(res_adj_save, "01/12/2026")
+            self._assert_flash_message(
+                res_adj_save,
+                "success",
+                f"Đã lưu chấm công cho nhân viên {self.sales_emp.code} ngày 01/12/2026 và ghi lịch sử điều chỉnh.",
+            )
 
             # Prefill employee WITHOUT list_employee does NOT leak into back_url
             res_prefill_only = self.client.get(

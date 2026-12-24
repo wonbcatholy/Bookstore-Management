@@ -309,6 +309,19 @@ class AccountViewsTests(TestCase):
             )
         return matching
 
+    def _assert_flash_message(self, response, expected_level: str, expected_text: str):
+        msgs = list(response.context["messages"])
+        self.assertEqual(
+            [(m.level_tag, m.message) for m in msgs],
+            [(expected_level, expected_text)],
+        )
+        self.assertContains(response, f"alert--{expected_level}")
+        self.assertContains(
+            response,
+            f'<p class="alert__text">{expected_text}</p>',
+            html=True,
+        )
+
     def setUp(self):
         from datetime import date
         from apps.staff.models import Employee
@@ -624,13 +637,13 @@ class AccountViewsTests(TestCase):
 
         res_lock = self.client.post(lock_url, {"reason": "Tạm nghỉ phép dài hạn"}, follow=True)
         self.assertRedirects(res_lock, reverse("accounts:user_list"))
-        self.assertContains(res_lock, f"Đã khóa tài khoản {self.sales_user.username}.")
+        self._assert_flash_message(res_lock, "success", f"Đã khóa tài khoản {self.sales_user.username}.")
         self.assertContains(res_lock, f'action="{unlock_url}"')
         self.assertNotContains(res_lock, f'action="{lock_url}"')
 
         res_unlock = self.client.post(unlock_url, follow=True)
         self.assertRedirects(res_unlock, reverse("accounts:user_list"))
-        self.assertContains(res_unlock, f"Đã mở khóa tài khoản {self.sales_user.username}.")
+        self._assert_flash_message(res_unlock, "success", f"Đã mở khóa tài khoản {self.sales_user.username}.")
         self.assertContains(res_unlock, f'action="{lock_url}"')
         self.assertNotContains(res_unlock, f'action="{unlock_url}"')
 
@@ -766,7 +779,11 @@ class AccountViewsTests(TestCase):
 
         res_unlock_unlinked = self.client.post(inv_unlock_url, follow=True)
         self.assertRedirects(res_unlock_unlinked, list_url)
-        self.assertContains(res_unlock_unlinked, f"Đã mở khóa tài khoản {self.inv_user.username}.")
+        self._assert_flash_message(
+            res_unlock_unlinked,
+            "success",
+            f"Đã mở khóa tài khoản {self.inv_user.username}.",
+        )
         self.inv_user.refresh_from_db()
         self.assertTrue(self.inv_user.is_active)
         unlock_log = AuditLog.objects.filter(
@@ -782,7 +799,11 @@ class AccountViewsTests(TestCase):
         sales_unlock_url = reverse("accounts:user_unlock", kwargs={"pk": self.sales_user.pk})
         res_unlock_working = self.client.post(sales_unlock_url, follow=True)
         self.assertRedirects(res_unlock_working, list_url)
-        self.assertContains(res_unlock_working, f"Đã mở khóa tài khoản {self.sales_user.username}.")
+        self._assert_flash_message(
+            res_unlock_working,
+            "success",
+            f"Đã mở khóa tài khoản {self.sales_user.username}.",
+        )
         self.sales_user.refresh_from_db()
         self.assertTrue(self.sales_user.is_active)
         self.assertTrue(
@@ -819,10 +840,11 @@ class AccountViewsTests(TestCase):
         ).count()
         res_active = self.client.post(sales_unlock_url, follow=True)
         self.assertRedirects(res_active, list_url)
-        self.assertContains(res_active, f"Tài khoản {self.sales_user.username} đang hoạt động.")
-        msgs = list(res_active.context["messages"])
-        self.assertEqual(len(msgs), 1)
-        self.assertEqual(msgs[0].level_tag, "warning")
+        self._assert_flash_message(
+            res_active,
+            "warning",
+            f"Tài khoản {self.sales_user.username} đang hoạt động.",
+        )
         self.sales_user.refresh_from_db()
         self.assertTrue(self.sales_user.is_active)
         self.assertEqual(
@@ -971,7 +993,7 @@ class AccountViewsTests(TestCase):
             follow=True,
         )
         self.assertRedirects(res_already, expected_list_url)
-        self.assertContains(res_already, "Tài khoản đã bị khóa từ trước.")
+        self._assert_flash_message(res_already, "error", "Tài khoản đã bị khóa từ trước.")
 
         # Own account
         res_self = self.client.post(
@@ -980,7 +1002,7 @@ class AccountViewsTests(TestCase):
             follow=True,
         )
         self.assertRedirects(res_self, expected_list_url)
-        self.assertContains(res_self, "Bạn không thể tự khóa tài khoản của chính mình.")
+        self._assert_flash_message(res_self, "error", "Bạn không thể tự khóa tài khoản của chính mình.")
 
         # Active other account NOT on that filtered page (sales_user doesn't match q="nhân-viên")
         res_offpage = self.client.post(
@@ -989,7 +1011,7 @@ class AccountViewsTests(TestCase):
             follow=True,
         )
         self.assertRedirects(res_offpage, expected_list_url)
-        self.assertContains(res_offpage, "Vui lòng nhập lý do khóa tài khoản.")
+        self._assert_flash_message(res_offpage, "error", "Vui lòng nhập lý do khóa tài khoản.")
 
         # 4. GET on lock URL stays 405
         self.assertEqual(
@@ -1059,7 +1081,10 @@ class AccountViewsTests(TestCase):
         # Measure baseline query count with small dataset (6 users)
         with CaptureQueriesContext(connection) as small_ctx:
             res_small = self.client.get(list_url)
+        small_query_count = len(small_ctx)
+        self.assertGreater(small_query_count, 0)
         self.assertEqual(res_small.status_code, 200)
+        self.assertEqual(len(res_small.context["user_rows"]), 6)
         self.assertContains(
             res_small,
             "Hiển thị <strong>1–6</strong> trong tổng số <strong>6</strong> tài khoản.",
@@ -1077,10 +1102,9 @@ class AccountViewsTests(TestCase):
                 )
             )
 
-        with CaptureQueriesContext(connection) as large_ctx:
+        with self.assertNumQueries(small_query_count):
             res_p1 = self.client.get(list_url)
         self.assertEqual(res_p1.status_code, 200)
-        self.assertEqual(len(small_ctx), len(large_ctx))
         self.assertEqual(len(res_p1.context["user_rows"]), 20)
         self.assertContains(
             res_p1,
@@ -1122,16 +1146,28 @@ class AccountViewsTests(TestCase):
             follow=True,
         )
         self.assertRedirects(res_edit_post, expected_return)
-        self.assertContains(res_edit_post, f"Đã cập nhật tài khoản {target_user.username}.")
+        self._assert_flash_message(
+            res_edit_post,
+            "success",
+            f"Đã cập nhật tài khoản {target_user.username}.",
+        )
 
         # Lock -> redirects back to filtered page 2; Unlock -> redirects back to filtered page 2
         res_lock = self.client.post(lock_url, {"reason": "Tạm khóa kiểm tra"}, follow=True)
         self.assertRedirects(res_lock, expected_return)
-        self.assertContains(res_lock, f"Đã khóa tài khoản {target_user.username}.")
+        self._assert_flash_message(
+            res_lock,
+            "success",
+            f"Đã khóa tài khoản {target_user.username}.",
+        )
 
         res_unlock = self.client.post(unlock_url, follow=True)
         self.assertRedirects(res_unlock, expected_return)
-        self.assertContains(res_unlock, f"Đã mở khóa tài khoản {target_user.username}.")
+        self._assert_flash_message(
+            res_unlock,
+            "success",
+            f"Đã mở khóa tài khoản {target_user.username}.",
+        )
 
         # Empty result has NO "0–0" range
         res_empty = self.client.get(list_url, {"q": "khong-ton-tai-999"})
@@ -1188,8 +1224,9 @@ class AccountViewsTests(TestCase):
             follow=True,
         )
         self.assertRedirects(res_create, reverse("accounts:user_list"))
-        self.assertContains(
+        self._assert_flash_message(
             res_create,
+            "success",
             f"Đã tạo tài khoản new_sales_u và liên kết hồ sơ nhân viên {self.free_emp.code}.",
         )
         created_user = User.objects.get(username="new_sales_u")
@@ -1207,7 +1244,7 @@ class AccountViewsTests(TestCase):
             follow=True,
         )
         self.assertRedirects(res_edit, reverse("accounts:user_list"))
-        self.assertContains(res_edit, "Đã cập nhật tài khoản new_sales_u.")
+        self._assert_flash_message(res_edit, "success", "Đã cập nhật tài khoản new_sales_u.")
         update_log = AuditLog.objects.get(action="account.update", target=f"user:{created_user.pk}")
         self.assertIn("Nhân viên bán hàng", update_log.detail)
         self.assertIn("Nhân viên kho", update_log.detail)
