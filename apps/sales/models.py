@@ -6,7 +6,8 @@ Bảng ``hoa_don``, ``chi_tiet_hoa_don``, ``thanh_toan``, ``gio_hang``,
 trực tiếp hóa đơn đã xác nhận (CN14 AF-08).
 
 ``HoaDon.ma_gio_hang`` lưu mã giao dịch nguồn (UNIQUE, với giỏ hàng tại quầy là
-``str(cart.pk)``) để chống lập hóa đơn trùng (CN14 AF-06).
+``POS-CART-<cart.pk>`` qua ``Cart.invoice_source_id`` để không trùng mã số thuần
+của hóa đơn có sẵn) để chống lập hóa đơn trùng (CN14 AF-06).
 """
 
 import re
@@ -21,6 +22,7 @@ from django.utils import timezone
 
 MA_HOA_DON_PREFIX = "HD"
 MA_HOA_DON_DO_DAI_SO = 4
+POS_CART_SOURCE_PREFIX = "POS-CART-"
 
 
 class TrangThaiChungTu(models.TextChoices):
@@ -264,6 +266,11 @@ class Cart(models.Model):
 
     def __str__(self):
         return f"Giỏ #{self.pk}"
+
+    @property
+    def invoice_source_id(self) -> str:
+        """Mã giao dịch nguồn lưu ở ``HoaDon.ma_gio_hang``, tách biệt với mã số thuần."""
+        return f"{POS_CART_SOURCE_PREFIX}{self.pk}"
 
 
 class CartLine(models.Model):

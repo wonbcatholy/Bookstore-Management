@@ -28,7 +28,7 @@ from apps.store_config.models import StoreConfig
 
 from . import services
 from .forms import MAX_CART_QUANTITY, QuantityForm, ThanhToanForm
-from .models import Cart, HoaDon
+from .models import POS_CART_SOURCE_PREFIX, Cart, HoaDon
 
 SELLING = TrangThaiKinhDoanh.DANG_KINH_DOANH
 MAX_SQLITE_INT = (1 << 63) - 1
@@ -57,12 +57,24 @@ class CartNotFoundError(PosCartError):
     """Giỏ hàng không tồn tại, đã hết phiên hoặc ngoài phạm vi người dùng."""
 
 
+class StaleCartTabError(PosCartError):
+    """Biểu mẫu được gửi từ tab hiển thị giỏ hàng cũ không còn là giỏ đang mở."""
+
+
 class CartProblemsError(PosCartError):
     """Giỏ hàng có vấn đề cần sửa ở màn hình POS trước khi lập hóa đơn."""
 
 
 class PreviewStaleError(PosCartError):
-    """Dữ liệu giỏ hàng hoặc giá bán đã thay đổi kể từ lúc hiển thị xem trước."""
+    """Dữ liệu giỏ hàng, tên sách hoặc giá bán đã thay đổi kể từ lúc hiển thị xem trước."""
+
+
+class PreviewPriceConfirmationError(PosCartError):
+    """Thu ngân vừa đổi đơn giá trên màn hình xem trước nên cần xác nhận lại tổng tiền mới."""
+
+
+class CartInvoiceConflictError(PosCartError):
+    """Mã nguồn giao dịch trùng với một hóa đơn không thuộc giỏ này; giữ nguyên giỏ."""
 
 
 class CartTotalExceededError(PosCartError):
@@ -73,6 +85,11 @@ class CartTotalExceededError(PosCartError):
 class KetQuaLapHoaDonTuGio:
     hoa_don: HoaDon
     created: bool
+
+
+def cart_invoice_source_id(cart_id: int) -> str:
+    """Sinh mã giao dịch nguồn cho hóa đơn lập từ giỏ hàng, không trùng mã số thuần."""
+    return f"{POS_CART_SOURCE_PREFIX}{cart_id}"
 
 
 def is_valid_db_int_id(value: int) -> bool:
@@ -161,18 +178,52 @@ def cart_problems(cart: Cart | None, lines: list) -> list[str]:
     return problems
 
 
-def compute_cart_state_token(cart: Cart, lines: list) -> str:
-    """Băm trạng thái giỏ hàng (khách + các dòng) để phát hiện thay đổi sau khi mở xem trước."""
+def _cart_preview_signature(cart: Cart, lines: list) -> str:
+    """Chữ ký dữ liệu giỏ và sách hiện hành (khách, dòng, tên sách hiện hành, SL, giá giỏ, giá hiện hành)."""
     payload = {
         "cart_id": cart.pk,
         "customer_id": cart.customer_id or "",
         "lines": [
-            [line.pk, line.book_id, line.quantity, line.unit_price]
+            [
+                line.pk,
+                line.book_id,
+                line.book.ten_sach,
+                line.quantity,
+                line.unit_price,
+                line.book.gia_ban_hien_hanh,
+            ]
             for line in lines
         ],
     }
     encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _preview_selection_signature(lines: list, displayed_prices: Mapping[int, int]) -> str:
+    """Chữ ký cho đơn giá đã hiển thị theo từng dòng và tổng tiền tương ứng trên màn hình."""
+    items = []
+    total = 0
+    for line in lines:
+        price = displayed_prices[line.pk]
+        total += price * line.quantity
+        items.append([line.pk, price])
+    payload = {"prices": items, "total": total}
+    encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def compute_cart_state_token(
+    cart: Cart,
+    lines: list,
+    displayed_prices: Mapping[int, int] | None = None,
+) -> str:
+    """Băm trạng thái xem trước đã hiển thị (giỏ + tên/giá sách hiện hành + lựa chọn giá + tổng tiền)."""
+    prices = (
+        {line.pk: displayed_prices[line.pk] for line in lines}
+        if displayed_prices is not None
+        else {line.pk: line.unit_price for line in lines}
+    )
+    return f"{_cart_preview_signature(cart, lines)}:{_preview_selection_signature(lines, prices)}"
 
 
 def format_invoice_print_info(config_snapshot) -> str:
@@ -188,6 +239,33 @@ def format_invoice_print_info(config_snapshot) -> str:
         if value:
             parts.append(value)
     return "\n".join(parts)
+
+
+def _validate_submitted_cart_target(cart: Cart | None, data: Mapping) -> None:
+    """Đảm bảo thao tác POS chỉ tác động lên đúng giỏ hàng đang hiển thị khi render."""
+    raw_cart_id = data.get("cart_id")
+    if raw_cart_id is None or not isinstance(raw_cart_id, str):
+        raise StaleCartTabError(
+            "Thiếu thông tin giỏ hàng trên biểu mẫu. Đã tải lại trạng thái giỏ hàng hiện tại."
+        )
+    raw_cart_id = raw_cart_id.strip()
+    if raw_cart_id == "":
+        if cart is not None:
+            raise StaleCartTabError(
+                "Một giỏ hàng khác đã được mở trong phiên này. "
+                "Đã tải lại giỏ hàng hiện tại; không có thay đổi nào được áp dụng."
+            )
+        return
+    if not raw_cart_id.isascii() or not raw_cart_id.isdigit() or len(raw_cart_id) > 18:
+        raise StaleCartTabError(
+            "Thông tin giỏ hàng trên biểu mẫu không hợp lệ. Đã tải lại giỏ hàng hiện tại."
+        )
+    expected_pk = int(raw_cart_id)
+    if expected_pk < 1 or cart is None or cart.pk != expected_pk:
+        raise StaleCartTabError(
+            "Giỏ hàng trên tab này không còn là giỏ đang mở. "
+            "Đã tải lại giỏ hàng hiện tại; không có thay đổi nào được áp dụng."
+        )
 
 
 def _check_book(book: Sach, quantity: int) -> None:
@@ -356,6 +434,7 @@ def thuc_hien_thao_tac_gio(
                     if session_key
                     else None
                 )
+                _validate_submitted_cart_target(cart, data)
 
             created_cart = False
             if cart is None:
@@ -416,12 +495,14 @@ def chuyen_gio_hang_thanh_hoa_don(
 ) -> KetQuaLapHoaDonTuGio:
     """Lập hóa đơn từ giỏ hàng và đánh dấu ``converted_at`` trong cùng một giao dịch ghi.
 
-    - Nếu giỏ đã chuyển đổi trước đó (double click / gửi lại): trả về hóa đơn đã có,
-      không tạo hóa đơn thứ hai.
-    - Nếu trạng thái giỏ hoặc giá bán thay đổi so với lúc hiển thị xem trước:
-      raise ``PreviewStaleError`` để cảnh báo và tải lại xem trước.
-    - Lỗi nghiệp vụ từ ``lap_hoa_don`` (hết tồn, sách ngừng KD, khách ngừng hoạt động, bận)
-      hoặc lỗi lưu DB đều hoàn tác toàn bộ, giữ nguyên giỏ hàng chưa chuyển đổi.
+    - Nếu giỏ đã chuyển đổi trước đó (double click / gửi lại): trả về hóa đơn của chính
+      giỏ hàng đó, không tạo hóa đơn thứ hai.
+    - Nếu trạng thái giỏ, tên sách hiện hành hoặc giá bán thay đổi so với lúc hiển thị
+      xem trước: raise ``PreviewStaleError`` để cảnh báo và tải lại xem trước.
+    - Nếu thu ngân vừa đổi lựa chọn giá trên form mà tổng tiền hiển thị chưa cập nhật:
+      raise ``PreviewPriceConfirmationError`` để hiển thị tổng mới và yêu cầu xác nhận lại.
+    - Nếu ``ma_gio_hang`` va chạm với một hóa đơn không liên quan khi giỏ chưa chuyển đổi:
+      raise ``CartInvoiceConflictError``, giữ nguyên giỏ chưa chuyển đổi.
     """
     if not is_valid_db_int_id(cart_id):
         raise CartNotFoundError("Không tìm thấy giỏ hàng.")
@@ -437,8 +518,13 @@ def chuyen_gio_hang_thanh_hoa_don(
             if cart is None:
                 raise CartNotFoundError("Không tìm thấy giỏ hàng.")
 
+            source_id = cart_invoice_source_id(cart.pk)
+
             if cart.converted_at is not None:
-                existing = HoaDon.objects.filter(ma_gio_hang=str(cart.pk)).first()
+                existing = HoaDon.objects.filter(
+                    ma_gio_hang=source_id,
+                    nguoi_lap=user,
+                ).first()
                 if existing is not None:
                     return KetQuaLapHoaDonTuGio(hoa_don=existing, created=False)
                 raise CartNotFoundError("Không tìm thấy giỏ hàng.")
@@ -455,22 +541,43 @@ def chuyen_gio_hang_thanh_hoa_don(
             if not lines:
                 raise CartProblemsError("Cần thêm ít nhất một sách trước khi lập hóa đơn.")
 
-            actual_state = compute_cart_state_token(cart, lines)
-            if not expected_cart_state or expected_cart_state != actual_state:
+            if ":" not in expected_cart_state:
                 raise PreviewStaleError(
                     "Giỏ hàng đã thay đổi kể từ khi mở xem trước. "
                     "Vui lòng kiểm tra lại thông tin trước khi lập hóa đơn."
                 )
+            expected_cart_sig, expected_selection_sig = expected_cart_state.split(":", 1)
+
+            # Kiểm tra giá hiện hành có thay đổi so với lúc hiển thị xem trước không.
+            price_changed_warnings: list[str] = []
+            for line in lines:
+                current = line.book.gia_ban_hien_hanh
+                seen = seen_current_prices.get(line.pk)
+                if seen is not None and seen != str(current):
+                    price_changed_warnings.append(
+                        f"Giá của {line.book.ten_sach} vừa thay đổi. Vui lòng kiểm tra và chọn lại."
+                    )
+            if price_changed_warnings:
+                raise PreviewStaleError(price_changed_warnings)
+
+            # Kiểm tra giỏ hàng, khách hàng, số lượng, tên sách hiện hành hoặc giá hiện hành.
+            actual_cart_sig = _cart_preview_signature(cart, lines)
+            if expected_cart_sig != actual_cart_sig:
+                raise PreviewStaleError(
+                    "Giỏ hàng hoặc thông tin sách đã thay đổi kể từ khi mở xem trước. "
+                    "Vui lòng kiểm tra lại thông tin trước khi lập hóa đơn."
+                )
 
             dong_hang: list[services.DongHoaDon] = []
-            price_warnings: list[str] = []
+            chosen_prices: dict[int, int] = {}
+            invalid_price_warnings: list[str] = []
             for line in lines:
                 current = line.book.gia_ban_hien_hanh
                 seen = seen_current_prices.get(line.pk)
                 submitted = submitted_prices.get(line.pk)
                 if seen != str(current):
-                    price_warnings.append(
-                        f"Giá của {line.book_title} vừa thay đổi. Vui lòng kiểm tra và chọn lại."
+                    invalid_price_warnings.append(
+                        f"Giá của {line.book.ten_sach} vừa thay đổi. Vui lòng kiểm tra và chọn lại."
                     )
                     continue
                 if submitted == "old":
@@ -480,20 +587,29 @@ def chuyen_gio_hang_thanh_hoa_don(
                 elif submitted == str(line.unit_price):
                     chosen_price = line.unit_price
                 else:
-                    price_warnings.append(
-                        f"Giá đã chọn cho {line.book_title} không còn hợp lệ. Vui lòng chọn lại."
+                    invalid_price_warnings.append(
+                        f"Giá đã chọn cho {line.book.ten_sach} không còn hợp lệ. Vui lòng chọn lại."
                     )
                     continue
+                chosen_prices[line.pk] = chosen_price
                 dong_hang.append(services.DongHoaDon(line.book_id, line.quantity, chosen_price))
 
-            if price_warnings:
-                raise PreviewStaleError(price_warnings)
+            if invalid_price_warnings:
+                raise PreviewStaleError(invalid_price_warnings)
 
             total = sum(d.so_luong * d.don_gia for d in dong_hang)
             if total > MAX_CART_TOTAL:
                 raise CartTotalExceededError(
                     f"Tổng tiền hóa đơn ({format_vnd(total)}) vượt mức tối đa có thể thanh toán "
                     f"({format_vnd(MAX_CART_TOTAL)}). Vui lòng giảm số lượng hoặc giữ giá thấp hơn."
+                )
+
+            # Chỉ lập hóa đơn khi đơn giá và tổng tiền khớp đúng những gì vừa hiển thị.
+            actual_selection_sig = _preview_selection_signature(lines, chosen_prices)
+            if expected_selection_sig != actual_selection_sig:
+                raise PreviewPriceConfirmationError(
+                    "Tổng tiền đã được cập nhật theo đơn giá bạn vừa chọn. "
+                    "Vui lòng kiểm tra lại tổng tiền mới rồi bấm Lập hóa đơn để xác nhận."
                 )
 
             snapshot = cart.config_snapshot if isinstance(cart.config_snapshot, dict) else {}
@@ -503,16 +619,17 @@ def chuyen_gio_hang_thanh_hoa_don(
             try:
                 hoa_don = services.lap_hoa_don(
                     nguoi_lap=user,
-                    ma_gio_hang=str(cart.pk),
+                    ma_gio_hang=source_id,
                     dong_hang=dong_hang,
                     ma_khach_hang=cart.customer_id,
                     tham_so_diem=tham_so_diem,
                     thong_tin_mau_in=thong_tin_mau_in,
                 )
             except services.HoaDonDaTonTaiError as exc:
-                cart.converted_at = timezone.now()
-                cart.save(update_fields=["converted_at"])
-                return KetQuaLapHoaDonTuGio(hoa_don=exc.hoa_don, created=False)
+                raise CartInvoiceConflictError(
+                    "Không thể lập hóa đơn do mã giao dịch nguồn đã tồn tại ở một hóa đơn khác. "
+                    "Giỏ hàng vẫn được giữ nguyên; vui lòng liên hệ Quản trị viên."
+                ) from exc
 
             cart.converted_at = timezone.now()
             cart.save(update_fields=["converted_at"])

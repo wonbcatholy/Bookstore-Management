@@ -93,6 +93,7 @@ def pos(request, cart_id=None):
     submitted_add_qty = ""
     submitted_line_id = ""
     submitted_line_qty = ""
+    show_customer_form = False
 
     if request.method == "POST":
         if managing and action not in EDIT_ACTIONS:
@@ -118,8 +119,18 @@ def pos(request, cart_id=None):
             if status == "redirect":
                 return redirect(route, *route_args)
             errors = action_errors
+            if action == "create_customer" and customer_form.errors:
+                show_customer_form = True
         except pos_services.CartNotFoundError as error:
             raise Http404(error.message) from error
+        except pos_services.StaleCartTabError as error:
+            errors = error.messages
+            submitted_book_id = ""
+            submitted_add_qty = ""
+            submitted_line_id = ""
+            submitted_line_qty = ""
+            customer_form = KhachHangForm()
+            show_customer_form = False
         except ValidationError as error:
             errors = error.messages
         except (TonKhoError, services.HoaDonError) as error:
@@ -214,7 +225,7 @@ def pos(request, cart_id=None):
             "customers": customers,
             "customer_q": customer_query,
             "customer_form": customer_form,
-            "show_customer_form": action == "create_customer",
+            "show_customer_form": show_customer_form,
         },
     )
 
@@ -288,10 +299,10 @@ def invoice_preview(request, cart_id):
             for msg in error.messages:
                 messages.error(request, msg)
             return redirect("sales:pos")
-        except pos_services.PreviewStaleError as error:
+        except (pos_services.PreviewStaleError, pos_services.PreviewPriceConfirmationError) as error:
             for msg in error.messages:
                 messages.warning(request, msg)
-        except pos_services.CartTotalExceededError as error:
+        except (pos_services.CartTotalExceededError, pos_services.CartInvoiceConflictError) as error:
             messages.error(request, error.message)
         except services.GiaoDichKhongHopLeError as error:
             for loi in error.loi:
@@ -320,7 +331,10 @@ def invoice_preview(request, cart_id):
         raise Http404("Không tìm thấy giỏ hàng.")
 
     if cart.converted_at is not None:
-        existing = HoaDon.objects.filter(ma_gio_hang=str(cart.pk)).first()
+        existing = HoaDon.objects.filter(
+            ma_gio_hang=pos_services.cart_invoice_source_id(cart.pk),
+            nguoi_lap=request.user,
+        ).first()
         if existing is not None:
             return _redirect_existing_invoice(request, existing)
         raise Http404("Không tìm thấy giỏ hàng.")
@@ -341,8 +355,10 @@ def invoice_preview(request, cart_id):
         return redirect("sales:pos")
 
     rows = []
+    displayed_prices: dict[int, int] = {}
     for line in lines:
         current = line.book.gia_ban_hien_hanh
+        current_title = line.book.ten_sach
         price = line.unit_price
         selected_choice = "old"
         if request.method == "POST":
@@ -357,7 +373,7 @@ def invoice_preview(request, cart_id):
                 ):
                     messages.warning(
                         request,
-                        f"Giá của {line.book_title} vừa thay đổi. Vui lòng chọn lại.",
+                        f"Giá của {current_title} vừa thay đổi. Vui lòng chọn lại.",
                     )
                 elif submitted == str(current) and current != line.unit_price:
                     price = current
@@ -365,9 +381,11 @@ def invoice_preview(request, cart_id):
             elif seen == str(current) and submitted == str(current) and current != line.unit_price:
                 price = current
                 selected_choice = "new"
+        displayed_prices[line.pk] = price
         rows.append(
             {
                 "line": line,
+                "book_title": current_title,
                 "current": current,
                 "price": price,
                 "subtotal": price * line.quantity,
@@ -394,7 +412,7 @@ def invoice_preview(request, cart_id):
             "total": total,
             "total_exceeded": total_exceeded,
             "has_price_changes": any(row["current"] != row["line"].unit_price for row in rows),
-            "cart_state": pos_services.compute_cart_state_token(cart, lines),
+            "cart_state": pos_services.compute_cart_state_token(cart, lines, displayed_prices),
             "store_print_info": pos_services.format_invoice_print_info(snapshot),
             "amount_per_point": snapshot.get("amount_per_point"),
         },

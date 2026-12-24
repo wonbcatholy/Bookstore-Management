@@ -93,7 +93,7 @@
                         {% for row in rows %}
                             <tr role="row">
                                 <td role="cell" class="list-table__primary">
-                                    <span class="list-table__title">{{ row.line.book_title }}</span>
+                                    <span class="list-table__title">{{ row.book_title }}</span>
                                     <span class="list-table__meta"><span class="list-table__code">{{ row.line.book_id }}</span></span>
                                 </td>
                                 <td role="cell" class="list-table__num" data-label="Số lượng">{{ row.line.quantity }}</td>
@@ -102,7 +102,7 @@
                                     {% if row.current != row.line.unit_price %}
                                         <div class="pos-price-choice">
                                             {% include "components/status_badge.html" with label="Giá đã thay đổi" variant="warning" only %}
-                                            <label class="sr-only" for="price-{{ row.line.pk }}">Chọn giá cho {{ row.line.book_title }}</label>
+                                            <label class="sr-only" for="price-{{ row.line.pk }}">Chọn giá cho {{ row.book_title }}</label>
                                             <select id="price-{{ row.line.pk }}" name="price_{{ row.line.pk }}" class="pos-price-select">
                                                 <option value="old"{% if row.selected_choice == "old" %} selected{% endif %}>Giữ giá cũ · {{ row.line.unit_price|vnd }}</option>
                                                 <option value="{{ row.current }}"{% if row.selected_choice == "new" %} selected{% endif %}>Dùng giá mới · {{ row.current|vnd }}</option>
