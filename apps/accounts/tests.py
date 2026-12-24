@@ -1375,15 +1375,40 @@ class AccountViewsTests(TestCase):
         self.assertEqual(AuditLog.objects.filter(target=f"user:{self.superuser.pk}").count(), 0)
 
         # Even when no other active admin exists, superuser gets the superuser error (not last-admin).
-        self.admin_user.is_active = False
-        self.admin_user.save(update_fields=["is_active"])
-        res_only_super = self.client.post(
-            reverse("accounts:user_edit", kwargs={"pk": self.superuser.pk}),
-            {"email": "only-super@example.test", "roles": [SALES]},
-        )
-        self.assertEqual(res_only_super.status_code, 200)
-        self.assertContains(res_only_super, expected_error)
-        self.assertNotContains(res_only_super, "Quản trị viên hoạt động cuối cùng")
+        all_admin_pks = [self.admin_user.pk, self.superuser.pk, group_superuser.pk]
+        for label, target_user, expected_groups, expected_roles in cases:
+            with self.subTest(sole_active_admin=label):
+                User.objects.filter(pk__in=all_admin_pks).update(is_active=False)
+                User.objects.filter(pk=target_user.pk).update(is_active=True)
+                target_user.refresh_from_db()
+                active_admin_pks = set(
+                    User.objects.filter(is_active=True, groups__name=ADMIN).values_list("pk", flat=True)
+                ) | set(
+                    User.objects.filter(is_active=True, is_superuser=True).values_list("pk", flat=True)
+                )
+                self.assertEqual(active_admin_pks, {target_user.pk})
+
+                self.client.force_login(target_user)
+                original_email = target_user.email
+                res_sole = self.client.post(
+                    reverse("accounts:user_edit", kwargs={"pk": target_user.pk}),
+                    {"email": f"sole-{label}@example.test", "roles": [SALES]},
+                )
+                self.assertEqual(res_sole.status_code, 200)
+                self.assertContains(res_sole, 'id="id_roles_error"')
+                self.assertContains(res_sole, expected_error)
+                self.assertNotContains(res_sole, "Quản trị viên hoạt động cuối cùng")
+                self.assertEqual(list(res_sole.context["messages"]), [])
+
+                target_user.refresh_from_db()
+                self.assertEqual(target_user.email, original_email)
+                self.assertTrue(target_user.is_superuser)
+                self.assertEqual(
+                    sorted(target_user.groups.values_list("name", flat=True)),
+                    sorted(expected_groups),
+                )
+                self.assertEqual(get_user_roles(target_user), expected_roles)
+                self.assertEqual(AuditLog.objects.filter(target=f"user:{target_user.pk}").count(), 0)
 
     def test_user_edit_superuser_with_admin_ticked_allows_email_and_other_roles(self):
         from django.urls import reverse
