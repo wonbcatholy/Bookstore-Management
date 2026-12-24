@@ -58,8 +58,9 @@ class PublicAndRedirectTests(TestCase):
     def test_anonymous_redirected_to_login_for_protected_urls(self):
         protected_urls = [
             reverse("dashboard"),
-            reverse("module_placeholder", kwargs={"slug": "catalog"}),
-            reverse("module_placeholder", kwargs={"slug": "pos"}),
+            reverse("module_placeholder", kwargs={"slug": "reports"}),
+            reverse("sales:pos"),
+            reverse("store_settings"),
             reverse("module_placeholder", kwargs={"slug": "nonexistent"}),
             reverse("ui_kit"),
         ]
@@ -154,6 +155,7 @@ class AuthenticationTests(TestCase):
 class RoleBasedNavigationTests(TestCase):
     EXPECTED_ADMIN_SLUGS = [
         "dashboard",
+        "pos",
         "invoices",
         "returns",
         "customers",
@@ -202,7 +204,7 @@ class RoleBasedNavigationTests(TestCase):
             _extract_nav_section_titles(response),
             ["Tổng quan", "Bán hàng", "Khách hàng", "Sách và kho", "Nhân sự", "Quản trị"],
         )
-        self.assertNotContains(response, "Bán hàng tại quầy")
+        self.assertContains(response, "Bán hàng tại quầy")
         self.assertNotContains(response, "Chấm công cá nhân")
 
     def test_sales_role_menu(self):
@@ -388,13 +390,13 @@ class RoleBasedNavigationTests(TestCase):
         self.assertEqual(len(group_queries), 1)
 
     def test_module_placeholder_queries_group_membership_only_once(self):
-        user = _create_user_with_roles("perf_sales", roles=(SALES,))
+        user = _create_user_with_roles("perf_admin", roles=(ADMIN,))
         self.client.force_login(user)
 
         # Same 3 queries: session, user, and one cached group-membership query.
         with self.assertNumQueries(3) as ctx:
             response = self.client.get(
-                reverse("module_placeholder", kwargs={"slug": "pos"})
+                reverse("module_placeholder", kwargs={"slug": "reports"})
             )
 
         self.assertEqual(response.status_code, 200)
@@ -410,24 +412,21 @@ class ModulePlaceholderTests(TestCase):
         self.no_role_user = _create_user_with_roles("p_none")
 
     def test_allowed_placeholder_returns_200_with_label_and_srs(self):
-        self.client.force_login(self.sales_user)
-        response = self.client.get(reverse("module_placeholder", kwargs={"slug": "pos"}))
+        self.client.force_login(self.admin_user)
+        response = self.client.get(reverse("module_placeholder", kwargs={"slug": "reports"}))
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "module_placeholder.html")
         self.assertContains(response, "Chức năng đang được phát triển")
-        self.assertContains(response, "Bán hàng tại quầy")
-        self.assertContains(response, "CN-15, CN-16")
+        self.assertContains(response, "Thống kê và báo cáo")
+        self.assertContains(response, "CN-18")
 
     def test_disallowed_placeholder_returns_403(self):
         cases = [
             (self.sales_user, "returns"),
-            (self.sales_user, "store-settings"),
             (self.sales_user, "reports"),
-            (self.admin_user, "pos"),
-            (self.inv_user, "store-settings"),
             (self.inv_user, "returns"),
+            (self.inv_user, "reports"),
             (self.no_role_user, "reports"),
-            (self.inv_user, "pos"),
             (self.no_role_user, "returns"),
         ]
         for user, slug in cases:
@@ -450,14 +449,16 @@ class ModulePlaceholderTests(TestCase):
         self.assertEqual(allowed.status_code, 200)
         self.assertContains(allowed, "CN-18")
 
-        disallowed = self.client.get(
-            reverse("module_placeholder", kwargs={"slug": "pos"})
-        )
+        disallowed = self.client.get(reverse("sales:invoice_preview", kwargs={"cart_id": 1}))
         self.assertEqual(disallowed.status_code, 403)
+        self.assertRedirects(
+            self.client.get(reverse("sales:pos")),
+            reverse("sales:cart_list"),
+        )
 
     def test_unknown_and_dashboard_slug_return_404(self):
         self.client.force_login(self.admin_user)
-        for slug in ("khong-ton-tai", "dashboard", "books"):
+        for slug in ("khong-ton-tai", "dashboard", "books", "pos"):
             with self.subTest(slug=slug):
                 response = self.client.get(
                     reverse("module_placeholder", kwargs={"slug": slug})
@@ -472,7 +473,7 @@ class ModulePlaceholderTests(TestCase):
             if item.url_name is not None
         ]
         self.assertTrue(
-            {"my-attendance", "attendance", "employees", "user-accounts", "roles"}.issubset(
+            {"pos", "store-settings", "my-attendance", "attendance", "employees", "user-accounts", "roles"}.issubset(
                 {item.slug for item in wired_items}
             )
         )
@@ -482,10 +483,14 @@ class ModulePlaceholderTests(TestCase):
                 self.assertNotIn(item.slug, PLACEHOLDER_ITEMS_BY_SLUG)
                 self.assertIsNone(get_placeholder_item(item.slug))
                 self.assertTrue(item.get_url().startswith("/"))
-                response = self.client.get(
-                    reverse("module_placeholder", kwargs={"slug": item.slug})
-                )
-                self.assertEqual(response.status_code, 404)
+                placeholder_url = reverse("module_placeholder", kwargs={"slug": item.slug})
+                response = self.client.get(placeholder_url)
+                if placeholder_url == item.get_url():
+                    # Route keeps /modules/<slug>/ directly for its real view (store-settings).
+                    self.assertEqual(response.status_code, 200)
+                    self.assertTemplateNotUsed(response, "module_placeholder.html")
+                else:
+                    self.assertEqual(response.status_code, 404)
 
 
 class UiKitAndComponentTests(TestCase):

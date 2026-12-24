@@ -1,0 +1,63 @@
+/* Styles for store configuration (CN-19) – builds on style.css and modules.css */
+
+.store-settings__grid {
+    display: grid;
+    gap: var(--space-4);
+}
+
+.store-settings__grid,
+.store-settings__fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.store-settings__section {
+    min-width: 0;
+}
+
+.store-settings__section--wide,
+.store-settings__field--wide {
+    grid-column: 1 / -1;
+}
+
+.store-settings__fields {
+    display: grid;
+    gap: var(--space-4);
+}
+
+.store-settings__section .form-group {
+    min-width: 0;
+    margin: 0;
+}
+
+.store-settings__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-3);
+}
+
+.store-settings__history {
+    scroll-margin-top: calc(var(--header-height) + var(--space-4));
+}
+
+@media (max-width: 900px) {
+    .store-settings__grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 639.98px) {
+    .store-settings__fields {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .store-settings__actions {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+
+    .store-settings__actions .btn {
+        width: 100%;
+    }
+}

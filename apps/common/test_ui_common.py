@@ -597,6 +597,30 @@ class Contextual404PageTests(TestCase):
                 "Quay lại danh sách hóa đơn",
             ),
             (
+                self.sales_user,
+                "/sales/pos/99999/invoice-preview/",
+                reverse("sales:pos"),
+                "Quay lại bán hàng tại quầy",
+            ),
+            (
+                self.sales_user,
+                "/sales/pos/khong-ton-tai/",
+                reverse("sales:pos"),
+                "Quay lại bán hàng tại quầy",
+            ),
+            (
+                self.admin_user,
+                "/sales/pos/99999/",
+                reverse("sales:pos"),
+                "Quay lại bán hàng tại quầy",
+            ),
+            (
+                self.admin_user,
+                "/modules/store-settings/khong-ton-tai/",
+                reverse("store_settings"),
+                "Quay lại cấu hình cửa hàng",
+            ),
+            (
                 self.admin_user,
                 "/employees/99999/",
                 reverse("staff:employee_list"),
@@ -639,6 +663,9 @@ class Contextual404PageTests(TestCase):
         disallowed_cases = [
             (self.inv_user, "/customers/khong-ton-tai/sub/", reverse("customers:list")),
             (self.inv_user, "/sales/invoices/khong-ton-tai/sub/", reverse("sales:invoice_list")),
+            (self.inv_user, "/sales/pos/khong-ton-tai/", reverse("sales:pos")),
+            (self.inv_user, "/modules/store-settings/khong-ton-tai/", reverse("store_settings")),
+            (self.sales_user, "/modules/store-settings/khong-ton-tai/", reverse("store_settings")),
             (self.inv_user, "/employees/khong-ton-tai/", reverse("staff:employee_list")),
             (self.inv_user, "/accounts/khong-ton-tai/", reverse("accounts:user_list")),
             (self.sales_user, "/employees/khong-ton-tai/", reverse("staff:employee_list")),
@@ -691,12 +718,12 @@ class Contextual404PageTests(TestCase):
         self.assertEqual(dash_404.status_code, 404)
         self.assertContains(dash_404, f'href="{dashboard_url}"', count=1, status_code=404)
 
-        self.client.force_login(self.sales_user)
-        pos_url = reverse("module_placeholder", kwargs={"slug": "pos"})
-        pos_404 = self.client.get("/modules/pos/khong-ton-tai/")
-        self.assertEqual(pos_404.status_code, 404)
-        self.assertNotContains(pos_404, f'href="{pos_url}"', status_code=404)
-        self.assertContains(pos_404, f'href="{dashboard_url}"', count=1, status_code=404)
+        self.client.force_login(self.admin_user)
+        reports_url = reverse("module_placeholder", kwargs={"slug": "reports"})
+        reports_404 = self.client.get("/modules/reports/khong-ton-tai/")
+        self.assertEqual(reports_404.status_code, 404)
+        self.assertNotContains(reports_404, f'href="{reports_url}"', status_code=404)
+        self.assertContains(reports_404, f'href="{dashboard_url}"', count=1, status_code=404)
 
     def test_404_never_raises_on_edge_requests_and_malformed_inputs(self):
         # Raw RequestFactory request without AuthenticationMiddleware / user attribute.

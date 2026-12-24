@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% load static sales_tags %}
+
+{% block title %}Giỏ hàng đang mở | Quản lý Nhà sách{% endblock %}
+{% block page_title %}Giỏ hàng đang mở{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">Theo dõi và hỗ trợ chỉnh sửa các giỏ hàng chưa chuyển hóa đơn theo từng nhân viên (CN-15).</p>
+{% endblock %}
+
+{% block extra_css %}
+    <link rel="stylesheet" href="{% static 'css/modules.css' %}">
+    <link rel="stylesheet" href="{% static 'css/pos.css' %}">
+{% endblock %}
+
+{% block page_actions %}
+    {% if can_sell %}
+        {% url 'sales:pos' as pos_url %}
+        {% include "components/button.html" with label="Bán hàng tại quầy" href=pos_url variant="primary" only %}
+    {% endif %}
+{% endblock %}
+
+{% block content %}
+    <section class="card list-results-card" aria-labelledby="active-carts-title">
+        <h2 id="active-carts-title" class="section-title">Giỏ theo nhân viên</h2>
+        {% if carts.paginator.count > 0 %}
+            <p class="list-results-card__summary">
+                Hiển thị <strong>{{ carts.start_index }}–{{ carts.end_index }}</strong> trong tổng số <strong>{{ carts.paginator.count }}</strong> giỏ hàng đang mở.
+            </p>
+        {% endif %}
+
+        <div class="table-responsive list-table-wrap" tabindex="0">
+            <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th scope="col" role="columnheader">Giỏ hàng</th>
+                        <th scope="col" role="columnheader">Nhân viên</th>
+                        <th scope="col" role="columnheader">Khách hàng</th>
+                        <th scope="col" role="columnheader" class="list-table__num">Số sách</th>
+                        <th scope="col" role="columnheader" class="list-table__num">Tạm tính</th>
+                        <th scope="col" role="columnheader">Thao tác</th>
+                    </tr>
+                </thead>
+                <tbody role="rowgroup">
+                    {% for cart in carts %}
+                        <tr role="row">
+                            <td role="cell" class="list-table__primary">
+                                <a class="list-table__link list-table__title" href="{% url 'sales:manage_cart' cart.pk %}">Giỏ #{{ cart.pk }}</a>
+                                <span class="list-table__meta">{{ cart.created_at|date:"d/m/Y H:i" }}</span>
+                            </td>
+                            <td role="cell" class="list-table__wrap" data-label="Nhân viên">
+                                <span class="list-table__value">{{ cart.owner_display }} <span class="list-table__code">{{ cart.owner.get_username }}</span></span>
+                            </td>
+                            <td role="cell" class="list-table__wrap" data-label="Khách hàng">
+                                {% if cart.customer %}
+                                    <span class="list-table__value">{{ cart.customer.ho_ten }} <span class="list-table__code">{{ cart.customer.ma_khach_hang }}</span></span>
+                                {% else %}
+                                    Khách lẻ
+                                {% endif %}
+                            </td>
+                            <td role="cell" class="list-table__num list-table__nowrap" data-label="Số sách">
+                                {{ cart.item_count }} cuốn ({{ cart.line_count }} dòng)
+                            </td>
+                            <td role="cell" class="list-table__num list-table__nowrap" data-label="Tạm tính">
+                                {{ cart.total_amount|vnd }}
+                            </td>
+                            <td role="cell" class="list-table__actions">
+                                {% url 'sales:manage_cart' cart.pk as manage_url %}
+                                {% include "components/button.html" with label="Mở giỏ" href=manage_url variant="secondary" size="sm" only %}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr role="row" class="list-table__empty-row">
+                            <td role="cell" colspan="6" class="data-table__empty">Chưa có giỏ hàng đang mở.</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        {% include "components/pagination.html" with page_obj=carts label="Phân trang danh sách giỏ hàng đang mở" only %}
+    </section>
+{% endblock %}

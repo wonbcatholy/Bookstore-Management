@@ -1,10 +1,27 @@
-"""Biểu mẫu tra cứu hóa đơn (CN14 BF-02) và ghi nhận thanh toán (CN16)."""
+"""Biểu mẫu bán hàng tại quầy (CN15), tra cứu hóa đơn (CN14 BF-02) và ghi nhận thanh toán (CN16)."""
 
 from django import forms
 
 from .models import PhuongThucThanhToan, TrangThaiThanhToan
 
 DATE_INPUT = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
+MAX_CART_QUANTITY = 2147483647
+
+
+class QuantityForm(forms.Form):
+    """Số lượng sách thêm hoặc cập nhật trong giỏ hàng tại quầy (CN15)."""
+
+    quantity = forms.IntegerField(
+        label="Số lượng",
+        min_value=1,
+        max_value=MAX_CART_QUANTITY,
+        error_messages={
+            "required": "Vui lòng nhập số lượng.",
+            "invalid": "Số lượng phải là số nguyên dương.",
+            "min_value": "Số lượng phải lớn hơn 0.",
+            "max_value": f"Số lượng tối đa là {MAX_CART_QUANTITY:,}.".replace(",", "."),
+        },
+    )
 
 
 class HoaDonSearchForm(forms.Form):

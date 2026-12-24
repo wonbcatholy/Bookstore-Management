@@ -1,0 +1,352 @@
+{% extends "base.html" %}
+{% load static sales_tags %}
+
+{% block title %}{% if managing %}Giỏ hàng #{{ cart.pk }}{% else %}Bán hàng tại quầy{% endif %} | Quản lý Nhà sách{% endblock %}
+{% block page_title %}{% if managing %}Giỏ hàng #{{ cart.pk }} của {{ cart_owner_name }}{% else %}Bán hàng tại quầy{% endif %}{% endblock %}
+
+{% block page_subtitle %}
+    <p class="page-head__subtitle">
+        {% if managing %}
+            Quản trị viên hỗ trợ điều chỉnh số lượng, xóa sách hoặc làm rỗng giỏ hàng đang mở (CN-15).
+        {% else %}
+            Chọn sách, gán khách hàng và chuyển sang xem trước để lập hóa đơn (CN-15).
+        {% endif %}
+    </p>
+{% endblock %}
+
+{% block extra_css %}
+    <link rel="stylesheet" href="{% static 'css/modules.css' %}">
+    <link rel="stylesheet" href="{% static 'css/pos.css' %}">
+{% endblock %}
+
+{% block page_actions %}
+    {% url 'sales:cart_list' as cart_list_url %}
+    {% if managing %}
+        {% include "components/button.html" with label="Danh sách giỏ đang mở" href=cart_list_url variant="secondary" only %}
+    {% elif can_manage %}
+        {% include "components/button.html" with label="Quản lý giỏ đang mở" href=cart_list_url variant="secondary" only %}
+    {% endif %}
+{% endblock %}
+
+{% block content %}
+    {% if not managing and not store_configured %}
+        <div class="alert alert--warning pos-config-banner" role="alert">
+            <div class="alert__body pos-config-banner__body">
+                <p class="alert__text">
+                    <strong>Cửa hàng chưa được cấu hình.</strong>
+                    Không thể tạo giỏ hàng mới cho đến khi Quản trị viên lưu cấu hình cửa hàng lần đầu.
+                </p>
+                {% if can_manage %}
+                    {% url 'store_settings' as store_settings_url %}
+                    {% include "components/button.html" with label="Đi tới cấu hình cửa hàng" href=store_settings_url variant="primary" size="sm" only %}
+                {% endif %}
+            </div>
+        </div>
+    {% endif %}
+
+    {% if errors %}
+        {% include "components/error_summary.html" with extra_errors=errors summary_id="pos-error-summary" only %}
+    {% endif %}
+
+    {% if not managing %}
+        <div class="pos-picker">
+            <section class="card pos-card" aria-labelledby="books-title">
+                <h2 id="books-title" class="section-title">Chọn sách</h2>
+                <form method="get" class="pos-search-form" role="search">
+                    <div class="pos-search">
+                        <div class="form-group pos-search__field">
+                            <label class="form-label" for="book-q">Tên sách, ISBN hoặc mã sách</label>
+                            <div class="form-control-wrap">
+                                <input
+                                    id="book-q"
+                                    type="search"
+                                    name="book_q"
+                                    value="{{ book_q }}"
+                                    maxlength="100"
+                                    placeholder="Nhập tên sách (có hoặc không dấu), ISBN, mã sách..."
+                                >
+                            </div>
+                        </div>
+                        {% if customer_q %}
+                            <input type="hidden" name="customer_q" value="{{ customer_q }}">
+                        {% endif %}
+                        <div class="pos-search__actions">
+                            {% include "components/button.html" with label="Tìm sách" type="submit" variant="primary" only %}
+                            {% if book_q %}
+                                {% include "components/button.html" with label="Xóa lọc" href=clear_book_url variant="secondary" only %}
+                            {% endif %}
+                        </div>
+                    </div>
+                </form>
+
+                <ul class="pos-results">
+                    {% for result in books %}
+                        <li class="pos-results__item">
+                            <div class="pos-results__info">
+                                <strong class="pos-results__title">{{ result.item.ten_sach }}</strong>
+                                <div class="pos-meta">
+                                    <span class="list-table__code">{{ result.item.pk }}</span>
+                                    &middot; {{ result.item.isbn }}
+                                    &middot; <strong class="pos-price">{{ result.item.gia_ban_hien_hanh|vnd }}</strong>
+                                </div>
+                                <div class="pos-results__badge">
+                                    {% include "components/status_badge.html" with label=result.stock_label variant=result.stock_variant only %}
+                                </div>
+                            </div>
+                            <form method="post" class="pos-inline" novalidate>
+                                {% csrf_token %}
+                                <input type="hidden" name="cart_id" value="{% if cart %}{{ cart.pk }}{% endif %}">
+                                <input type="hidden" name="book" value="{{ result.item.pk }}">
+                                <input
+                                    type="number"
+                                    name="quantity"
+                                    aria-label="Số lượng {{ result.item.ten_sach }}"
+                                    min="1"
+                                    {% if result.stock %}max="{{ result.stock }}"{% endif %}
+                                    value="{{ result.quantity_value }}"
+                                    {% if result.is_out_of_stock %}disabled{% endif %}
+                                >
+                                {% include "components/button.html" with label="Thêm" type="submit" name="action" value="add" variant="secondary" size="sm" disabled=result.is_out_of_stock only %}
+                            </form>
+                        </li>
+                    {% empty %}
+                        <li class="pos-empty">Không tìm thấy sách phù hợp.</li>
+                    {% endfor %}
+                </ul>
+
+                {% include "components/pagination.html" with page_obj=books query_string=query_string label="Phân trang danh sách sách" only %}
+            </section>
+
+            <section class="card pos-card" aria-labelledby="customer-title">
+                <h2 id="customer-title" class="section-title">Khách hàng</h2>
+                <div class="pos-selection">
+                    <span class="pos-selection__label">Khách đang chọn</span>
+                    {% if cart.customer %}
+                        <strong class="pos-selection__value">
+                            {{ cart.customer.ho_ten }}
+                            <span class="list-table__code">{{ cart.customer.ma_khach_hang }}</span>
+                        </strong>
+                        <span class="pos-meta">{{ cart.customer.so_dien_thoai }}</span>
+                        {% if not cart.customer.dang_hoat_dong %}
+                            <div>
+                                {% include "components/status_badge.html" with label="Ngừng hoạt động" variant="neutral" only %}
+                            </div>
+                        {% endif %}
+                    {% else %}
+                        <strong class="pos-selection__value">Khách lẻ</strong>
+                    {% endif %}
+                </div>
+
+                {% if cart.customer %}
+                    <form method="post" class="pos-retail-form">
+                        {% csrf_token %}
+                        <input type="hidden" name="cart_id" value="{{ cart.pk }}">
+                        {% include "components/button.html" with label="Chuyển sang khách lẻ" type="submit" name="action" value="retail" variant="secondary" size="sm" only %}
+                    </form>
+                {% endif %}
+
+                <form method="get" class="pos-search-form" role="search">
+                    <div class="pos-search">
+                        <div class="form-group pos-search__field">
+                            <label class="form-label" for="customer-q">Tên, số điện thoại hoặc mã khách</label>
+                            <div class="form-control-wrap">
+                                <input
+                                    id="customer-q"
+                                    type="search"
+                                    name="customer_q"
+                                    value="{{ customer_q }}"
+                                    maxlength="100"
+                                    placeholder="Nhập tên (có hoặc không dấu), SĐT, mã KH..."
+                                >
+                            </div>
+                        </div>
+                        {% if book_q %}
+                            <input type="hidden" name="book_q" value="{{ book_q }}">
+                        {% endif %}
+                        <div class="pos-search__actions">
+                            {% include "components/button.html" with label="Tìm khách" type="submit" variant="primary" only %}
+                            {% if customer_q %}
+                                {% include "components/button.html" with label="Xóa lọc" href=clear_customer_url variant="secondary" only %}
+                            {% endif %}
+                        </div>
+                    </div>
+                </form>
+
+                {% if customer_q %}
+                    <ul class="pos-results">
+                        {% for customer in customers %}
+                            <li class="pos-results__item">
+                                <div class="pos-results__info">
+                                    <strong class="pos-results__title">{{ customer.ho_ten }}</strong>
+                                    <div class="pos-meta">
+                                        <span class="list-table__code">{{ customer.ma_khach_hang }}</span>
+                                        &middot; {{ customer.so_dien_thoai }}
+                                    </div>
+                                </div>
+                                <form method="post" class="inline-action-form">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="cart_id" value="{% if cart %}{{ cart.pk }}{% endif %}">
+                                    <input type="hidden" name="customer" value="{{ customer.pk }}">
+                                    {% include "components/button.html" with label="Chọn" type="submit" name="action" value="choose_customer" variant="secondary" size="sm" only %}
+                                </form>
+                            </li>
+                        {% empty %}
+                            <li class="pos-empty">Không tìm thấy hồ sơ đang hoạt động.</li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+
+                <details class="pos-customer-details"{% if show_customer_form %} open{% endif %}>
+                    <summary>Thêm khách hàng mới</summary>
+                    <form method="post" class="ui-form pos-customer-form" novalidate>
+                        {% csrf_token %}
+                        <input type="hidden" name="cart_id" value="{% if cart %}{{ cart.pk }}{% endif %}">
+                        {% include "components/error_summary.html" with form=customer_form summary_id="pos-customer-error-summary" autofocus=show_customer_form only %}
+                        {% for field in customer_form %}
+                            {% include "components/form_field.html" with field=field only %}
+                        {% endfor %}
+                        <div class="card-actions">
+                            {% include "components/button.html" with label="Lưu và chọn khách" type="submit" name="action" value="create_customer" variant="primary" size="sm" only %}
+                        </div>
+                    </form>
+                </details>
+            </section>
+        </div>
+    {% endif %}
+
+    <section class="card pos-card" aria-labelledby="cart-title">
+        <div class="pos-cart-head">
+            <h2 id="cart-title" class="section-title">Giỏ hàng</h2>
+            {% if cart %}
+                <span class="badge badge--muted">Giỏ #{{ cart.pk }}</span>
+            {% endif %}
+        </div>
+
+        {% if managing and cart %}
+            <dl class="customer-detail pos-manage-meta">
+                <div class="customer-detail__row">
+                    <dt>Nhân viên</dt>
+                    <dd>{{ cart_owner_name }} ({{ cart.owner.get_username }})</dd>
+                </div>
+                <div class="customer-detail__row">
+                    <dt>Khách hàng</dt>
+                    <dd>{% if cart.customer %}{{ cart.customer.ho_ten }} ({{ cart.customer.ma_khach_hang }}){% else %}Khách lẻ{% endif %}</dd>
+                </div>
+                <div class="customer-detail__row">
+                    <dt>Thời gian tạo</dt>
+                    <dd>{{ cart.created_at|date:"d/m/Y H:i" }}</dd>
+                </div>
+            </dl>
+        {% endif %}
+
+        {% if problems %}
+            <div class="alert alert--warning pos-problems" role="alert">
+                <div class="alert__body">
+                    <p class="alert__text"><strong>Cần xử lý trước khi chuyển lập hóa đơn:</strong></p>
+                    <ul class="pos-problems__list">
+                        {% for problem in problems %}
+                            <li>{{ problem }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </div>
+        {% endif %}
+
+        {% if line_rows %}
+            <div class="table-responsive list-table-wrap" tabindex="0">
+                <table class="data-table data-table--striped list-table list-table--cards" role="table">
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col" role="columnheader">Sách</th>
+                            <th scope="col" role="columnheader">Số lượng</th>
+                            <th scope="col" role="columnheader" class="list-table__num">Đơn giá</th>
+                            <th scope="col" role="columnheader" class="list-table__num">Thành tiền</th>
+                            <th scope="col" role="columnheader">Thao tác</th>
+                        </tr>
+                    </thead>
+                    <tbody role="rowgroup">
+                        {% for row in line_rows %}
+                            <tr role="row">
+                                <td role="cell" class="list-table__primary">
+                                    <span class="list-table__title">{{ row.line.book_title }}</span>
+                                    <span class="list-table__meta">
+                                        <span class="list-table__code">{{ row.line.book_id }}</span>
+                                        &middot; Tồn hiện tại: {{ row.stock }}
+                                    </span>
+                                    {% if row.is_discontinued %}
+                                        <div class="pos-line-badge">
+                                            {% include "components/status_badge.html" with label="Ngừng kinh doanh" variant="neutral" only %}
+                                        </div>
+                                    {% elif row.line.quantity > row.stock %}
+                                        <div class="pos-line-badge">
+                                            {% include "components/status_badge.html" with label="Vượt tồn kho" variant="danger" only %}
+                                        </div>
+                                    {% endif %}
+                                </td>
+                                <td role="cell" data-label="Số lượng">
+                                    <form method="post" class="pos-inline pos-qty-form" novalidate>
+                                        {% csrf_token %}
+                                        <input type="hidden" name="cart_id" value="{{ cart.pk }}">
+                                        <input type="hidden" name="line" value="{{ row.line.pk }}">
+                                        <input
+                                            type="number"
+                                            name="quantity"
+                                            aria-label="Số lượng {{ row.line.book_title }}"
+                                            value="{{ row.quantity_value }}"
+                                            min="1"
+                                        >
+                                        {% include "components/button.html" with label="Cập nhật" type="submit" name="action" value="quantity" variant="secondary" size="sm" only %}
+                                    </form>
+                                </td>
+                                <td role="cell" class="list-table__num list-table__nowrap" data-label="Đơn giá">{{ row.line.unit_price|vnd }}</td>
+                                <td role="cell" class="list-table__num list-table__nowrap" data-label="Thành tiền">{{ row.line.subtotal|vnd }}</td>
+                                <td role="cell" class="list-table__actions">
+                                    <details class="inline-disclosure">
+                                        <summary class="btn btn--danger-outline btn--sm inline-disclosure__summary">Xóa</summary>
+                                        <form method="post" class="inline-disclosure__panel">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="cart_id" value="{{ cart.pk }}">
+                                            <input type="hidden" name="line" value="{{ row.line.pk }}">
+                                            <input type="hidden" name="confirmed" value="1">
+                                            <span class="pos-meta">Xóa dòng sách này khỏi giỏ?</span>
+                                            {% include "components/button.html" with label="Xác nhận xóa" type="submit" name="action" value="remove" variant="danger" size="sm" aria_label="Xác nhận xóa "|add:row.line.book_title only %}
+                                        </form>
+                                    </details>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="pos-actions">
+                <details class="inline-disclosure pos-clear-disclosure">
+                    <summary class="btn btn--danger-outline inline-disclosure__summary">Làm rỗng giỏ</summary>
+                    <form method="post" class="inline-disclosure__panel">
+                        {% csrf_token %}
+                        <input type="hidden" name="cart_id" value="{{ cart.pk }}">
+                        <input type="hidden" name="confirmed" value="1">
+                        <span class="pos-meta">Xóa toàn bộ sách trong giỏ hàng này?</span>
+                        {% include "components/button.html" with label="Xác nhận làm rỗng" type="submit" name="action" value="clear" variant="danger" size="sm" only %}
+                    </form>
+                </details>
+
+                <div class="pos-actions__checkout">
+                    <p class="pos-total">
+                        <span>Tạm tính</span>
+                        <strong>{{ total|vnd }}</strong>
+                    </p>
+                    {% if not managing %}
+                        <form method="post" class="inline-action-form">
+                            {% csrf_token %}
+                            <input type="hidden" name="cart_id" value="{{ cart.pk }}">
+                            {% include "components/button.html" with label="Chuyển lập hóa đơn" type="submit" name="action" value="checkout" variant="primary" disabled=problems only %}
+                        </form>
+                    {% endif %}
+                </div>
+            </div>
+        {% else %}
+            <p class="pos-empty">Giỏ hàng chưa có sách.</p>
+        {% endif %}
+    </section>
+{% endblock %}

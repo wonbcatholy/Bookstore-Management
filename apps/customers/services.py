@@ -6,7 +6,7 @@
 - Chống trùng bằng ``ma_khoa_chong_trung`` (UNIQUE): gọi lại với cùng khóa thì
   bỏ qua và trả về bản ghi cũ (AF-05).
 
-Tỷ lệ quy đổi điểm do Admin cấu hình ở CN19 (chưa có): nơi gọi truyền vào
+Tỷ lệ quy đổi điểm do Admin cấu hình ở CN19 (``apps.store_config``): nơi gọi truyền vào
 ``so_tien_moi_diem``. Hướng dẫn tích hợp: ``docs/S7_Huong_dan_tich_hop_ton_kho_diem.md``.
 """
 

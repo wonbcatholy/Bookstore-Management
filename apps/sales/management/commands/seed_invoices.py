@@ -13,7 +13,7 @@ from apps.sales import services
 from apps.sales.models import HoaDon, PhuongThucThanhToan
 
 SALES_USERNAME = "sales_demo"
-THAM_SO_DIEM_MAU = 10000  # 10.000 ₫ = 1 điểm (CN19 chưa merge)
+THAM_SO_DIEM_MAU = 10000  # 10.000 ₫ = 1 điểm (giá trị mẫu cố định cho dữ liệu seed)
 # (mã giao dịch, mã khách hàng hoặc None, [(vị trí sách, số lượng)], thanh toán)
 GIAO_DICH_MAU = [
     ("SEED-GH-01", "KH0001", [(0, 2), (1, 1)], PhuongThucThanhToan.TIEN_MAT),
