@@ -55,13 +55,15 @@
     </section>
 
     <section class="card list-results-card" aria-label="Danh sách nhân viên">
-        <p class="list-results-card__summary">
-            {% if is_filtered %}
-                Tìm thấy <strong>{{ emps|length }}</strong> nhân viên phù hợp.
-            {% else %}
-                Tổng số <strong>{{ emps|length }}</strong> nhân viên.
-            {% endif %}
-        </p>
+        {% if page_obj.paginator.count > 0 %}
+            <p class="list-results-card__summary">
+                {% if is_filtered %}
+                    Tìm thấy <strong>{{ page_obj.paginator.count }}</strong> nhân viên phù hợp (hiển thị {{ page_obj.start_index }}–{{ page_obj.end_index }}).
+                {% else %}
+                    Hiển thị <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> trong tổng số <strong>{{ page_obj.paginator.count }}</strong> nhân viên.
+                {% endif %}
+            </p>
+        {% endif %}
 
         <div class="table-responsive list-table-wrap" tabindex="0">
             <table class="data-table data-table--striped list-table list-table--cards" role="table">
@@ -79,7 +81,7 @@
                     {% for e in emps %}
                         <tr role="row">
                             <td role="cell" class="list-table__primary">
-                                <a href="{% url 'staff:employee_detail' e.pk %}" class="list-table__link list-table__title">{{ e.full_name }}</a>
+                                <a href="{{ e.detail_url }}" class="list-table__link list-table__title">{{ e.full_name }}</a>
                                 <span class="list-table__meta"><span class="list-table__code">{{ e.code }}</span></span>
                             </td>
                             <td role="cell" class="list-table__nowrap" data-label="SĐT">{{ e.phone }}</td>
@@ -101,10 +103,8 @@
                             </td>
                             <td role="cell" class="list-table__actions">
                                 <div class="list-table__action-group">
-                                    {% url 'staff:employee_detail' e.pk as detail_url %}
-                                    {% url 'staff:employee_edit' e.pk as edit_url %}
-                                    {% include "components/button.html" with label="Chi tiết" href=detail_url variant="link" size="sm" only %}
-                                    {% include "components/button.html" with label="Sửa" href=edit_url variant="secondary" size="sm" only %}
+                                    {% include "components/button.html" with label="Chi tiết" href=e.detail_url variant="link" size="sm" only %}
+                                    {% include "components/button.html" with label="Sửa" href=e.edit_url variant="secondary" size="sm" only %}
                                 </div>
                             </td>
                         </tr>
@@ -122,5 +122,7 @@
                 </tbody>
             </table>
         </div>
+
+        {% include "components/pagination.html" with page_obj=page_obj query_string=query_string label="Phân trang danh sách nhân viên" only %}
     </section>
 {% endblock %}

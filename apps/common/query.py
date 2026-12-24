@@ -12,15 +12,21 @@ def append_query(url: str, query_string: str) -> str:
     return f"{url}?{query_string}" if query_string else url
 
 
+def clean_positive_int(raw_value, *, max_digits: int = _MAX_PAGE_DIGITS) -> str:
+    """Return a positive ASCII integer (> 0) as string, or ``""`` when absent/invalid."""
+    if not isinstance(raw_value, str):
+        return ""
+    value = raw_value.strip()
+    if not value.isascii() or not value.isdigit() or len(value) > max_digits:
+        return ""
+    num = int(value)
+    return str(num) if num > 0 else ""
+
+
 def clean_positive_page(raw_page) -> str:
     """Return a positive page number (> 1) as string, or ``""`` when absent/invalid."""
-    if not isinstance(raw_page, str):
-        return ""
-    value = raw_page.strip()
-    if not value.isascii() or not value.isdigit() or len(value) > _MAX_PAGE_DIGITS:
-        return ""
-    page_num = int(value)
-    return str(page_num) if page_num > 1 else ""
+    value = clean_positive_int(raw_page, max_digits=_MAX_PAGE_DIGITS)
+    return value if value and int(value) > 1 else ""
 
 
 def clean_search_text(raw_value, *, max_length: int) -> str:

@@ -139,6 +139,19 @@ class StaffViewsTests(TestCase):
             )
         return matching
 
+    def _assert_flash_message(self, response, expected_level: str, expected_text: str):
+        msgs = list(response.context["messages"])
+        self.assertEqual(
+            [(m.level_tag, m.message) for m in msgs],
+            [(expected_level, expected_text)],
+        )
+        self.assertContains(response, f"alert--{expected_level}")
+        self.assertContains(
+            response,
+            f'<p class="alert__text">{expected_text}</p>',
+            html=True,
+        )
+
     def setUp(self):
         from apps.accounts.roles import INVENTORY
 
@@ -464,7 +477,8 @@ class StaffViewsTests(TestCase):
         self.assertContains(res, "05/03/2025")
         self.assertContains(
             res,
-            f'href="{adjust_url}?employee={self.sales_emp.pk}&amp;work_date=2025-03-05"',
+            f'href="{adjust_url}?employee={self.sales_emp.pk}&amp;work_date=2025-03-05'
+            f'&amp;list_employee={self.sales_emp.pk}&amp;list_date_from=2025-03-01&amp;list_date_to=2025-03-31"',
         )
         self.assertNotContains(res, "work_date=05/03/2025")
         self.assertContains(res, "Xóa bộ lọc")
@@ -833,6 +847,652 @@ class StaffViewsTests(TestCase):
             adj_html,
             r'<td[^>]*data-label="Giờ cũ → Giờ mới"[^>]*>\s*<span class="list-table__nowrap-chunk">08:00:00 – —</span>\s*<span class="list-table__nowrap-chunk">&rarr; 08:00:00 – 17:00:00</span>\s*</td>',
         )
+
+    def test_stop_employee_invalid_post_rerenders_bound_form_and_handles_already_stopped_and_messages(self):
+        from urllib.parse import quote
+        from django.urls import reverse
+
+        self.client.force_login(self.admin)
+        kw = "Trần"
+        ctx_query = f"q={quote(kw)}&status=working&page=2"
+        stop_url = f"{reverse('staff:employee_stop', kwargs={'pk': self.sales_emp.pk})}?{ctx_query}"
+        detail_url = f"{reverse('staff:employee_detail', kwargs={'pk': self.sales_emp.pk})}?{ctx_query}"
+
+        # 1. GET stays 405
+        self.assertEqual(self.client.get(stop_url).status_code, 405)
+
+        # 2. Missing / invalid fields -> HTTP 200 re-render, typed values kept, field errors & summary, no flash message
+        res_invalid = self.client.post(
+            stop_url,
+            {"reason": "   ", "stop_date": "not-a-date"},
+        )
+        self.assertEqual(res_invalid.status_code, 200)
+        self.assertTemplateUsed(res_invalid, "staff/employee_detail.html")
+        self.assertContains(res_invalid, "data-error-summary")
+        self.assertContains(res_invalid, 'id="id_reason_error"')
+        self.assertContains(res_invalid, 'id="id_stop_date_error"')
+        self.assertContains(res_invalid, 'value="   "')
+        self.assertContains(res_invalid, 'value="not-a-date"')
+        self.assertEqual(list(res_invalid.context["messages"]), [])
+        # Context survives on re-rendered error page
+        self.assertContains(res_invalid, f'href="{reverse("staff:employee_list")}?{ctx_query.replace("&", "&amp;")}"')
+        self.assertContains(res_invalid, f'action="{stop_url.replace("&", "&amp;")}"')
+        # Stop button keeps solid red danger variant
+        self.assertContains(res_invalid, "btn--danger")
+
+        # 3. Business error (stop_date < hire_date) -> HTTP 200 re-render, typed reason & date kept, error in summary, no flash message
+        res_biz = self.client.post(
+            stop_url,
+            {"reason": "Nghỉ trước ngày vào làm", "stop_date": "2024-01-01"},
+        )
+        self.assertEqual(res_biz.status_code, 200)
+        self.assertContains(res_biz, "data-error-summary")
+        self.assertContains(
+            res_biz,
+            '<p class="error-summary__text">Ngày nghỉ không được trước ngày vào làm.</p>',
+            html=True,
+        )
+        self.assertContains(res_biz, 'value="Nghỉ trước ngày vào làm"')
+        self.assertContains(res_biz, 'value="2024-01-01"')
+        self.assertEqual(list(res_biz.context["messages"]), [])
+
+        # 3b. Business error from linked account lock (stopping own admin employee) rolls back & shows in summary
+        res_self_stop = self.client.post(
+            reverse("staff:employee_stop", kwargs={"pk": self.admin_emp.pk}),
+            {"reason": "Tự ngừng", "stop_date": "2025-06-10"},
+        )
+        self.assertEqual(res_self_stop.status_code, 200)
+        self.assertContains(res_self_stop, "data-error-summary")
+        self.assertContains(res_self_stop, "Bạn không thể tự khóa tài khoản của chính mình.")
+        self.assertContains(res_self_stop, 'value="Tự ngừng"')
+        self.assertContains(res_self_stop, 'value="2025-06-10"')
+        self.assertEqual(list(res_self_stop.context["messages"]), [])
+        self.admin_emp.refresh_from_db()
+        self.assertEqual(self.admin_emp.status, Employee.WORKING)
+
+        # 4. Success WITH active linked account -> redirects to detail with context & names code + username
+        res_ok_linked = self.client.post(
+            stop_url,
+            {"reason": "Chuyển công tác", "stop_date": "2025-06-10"},
+            follow=True,
+        )
+        self.assertRedirects(res_ok_linked, detail_url)
+        self._assert_flash_message(
+            res_ok_linked,
+            "success",
+            f"Đã ngừng hoạt động nhân viên {self.sales_emp.code} và khóa tài khoản liên kết {self.sales_user.username}.",
+        )
+
+        # 5. Already stopped employee -> error message is still visible (never lost silently)
+        res_already = self.client.post(
+            stop_url,
+            {"reason": "Thử lại", "stop_date": "2025-06-12"},
+            follow=True,
+        )
+        self.assertRedirects(res_already, detail_url)
+        self._assert_flash_message(res_already, "error", "Nhân viên này đã ngừng hoạt động.")
+
+        # 6. Success WITHOUT linked account -> does NOT claim an account was locked
+        unlinked_emp = emp(20, full_name="Võ Không Tài Khoản", hire_date=date(2025, 1, 1))
+        res_ok_unlinked = self.client.post(
+            reverse("staff:employee_stop", kwargs={"pk": unlinked_emp.pk}),
+            {"reason": "Hết hợp đồng", "stop_date": "2025-06-15"},
+            follow=True,
+        )
+        self.assertRedirects(
+            res_ok_unlinked,
+            reverse("staff:employee_detail", kwargs={"pk": unlinked_emp.pk}),
+        )
+        self._assert_flash_message(
+            res_ok_unlinked,
+            "success",
+            f"Đã ngừng hoạt động nhân viên {unlinked_emp.code}.",
+        )
+
+        # 7. Success WITH already-locked linked account -> does NOT claim an account was locked
+        locked_linked_emp = emp(21, full_name="Đặng Tài Khoản Đã Khóa", hire_date=date(2025, 1, 1))
+        locked_u = account(locked_linked_emp, "already_locked_u", SALES)
+        locked_u.is_active = False
+        locked_u.save(update_fields=["is_active"])
+        res_ok_locked = self.client.post(
+            reverse("staff:employee_stop", kwargs={"pk": locked_linked_emp.pk}),
+            {"reason": "Nghỉ việc", "stop_date": "2025-06-15"},
+            follow=True,
+        )
+        self._assert_flash_message(
+            res_ok_locked,
+            "success",
+            f"Đã ngừng hoạt động nhân viên {locked_linked_emp.code}.",
+        )
+
+    def test_employee_list_pagination_query_count_and_context_round_trips(self):
+        from urllib.parse import quote_plus
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.urls import reverse
+
+        self.client.force_login(self.admin)
+        list_url = reverse("staff:employee_list")
+
+        with CaptureQueriesContext(connection) as small_ctx:
+            res_small = self.client.get(list_url)
+        small_query_count = len(small_ctx)
+        self.assertGreater(small_query_count, 0)
+        self.assertEqual(res_small.status_code, 200)
+        self.assertEqual(len(res_small.context["emps"]), 3)
+        self.assertContains(
+            res_small,
+            "Hiển thị <strong>1–3</strong> trong tổng số <strong>3</strong> nhân viên.",
+            html=True,
+        )
+
+        # Create 25 Vietnamese employees -> 28 total
+        extra_emps = []
+        for idx in range(10, 35):
+            extra_emps.append(
+                emp(idx, full_name=f"Nguyễn Đạt {idx:02d}", hire_date=date(2025, 1, 1))
+            )
+
+        with self.assertNumQueries(small_query_count):
+            res_p1 = self.client.get(list_url)
+        self.assertEqual(res_p1.status_code, 200)
+        self.assertEqual(len(res_p1.context["emps"]), 20)
+        self.assertContains(
+            res_p1,
+            "Hiển thị <strong>1–20</strong> trong tổng số <strong>28</strong> nhân viên.",
+            html=True,
+        )
+        self.assertContains(res_p1, 'href="?page=2"')
+
+        # Filtered Vietnamese keyword + status + page 2
+        kw = "Nguyễn Đạt"
+        encoded_kw = quote_plus(kw)
+        res_f2 = self.client.get(list_url, {"q": kw, "status": Employee.WORKING, "page": "2"})
+        self.assertEqual(res_f2.status_code, 200)
+        self.assertEqual(len(res_f2.context["emps"]), 5)
+        self.assertContains(
+            res_f2,
+            "Tìm thấy <strong>25</strong> nhân viên phù hợp (hiển thị 21–25).",
+            html=True,
+        )
+        self.assertContains(res_f2, f'href="?q={encoded_kw}&amp;status=working&amp;page=1"')
+
+        target = extra_emps[-1]
+        expected_list_return = f"{list_url}?q={encoded_kw}&status=working&page=2"
+        expected_detail = f"{reverse('staff:employee_detail', kwargs={'pk': target.pk})}?q={encoded_kw}&status=working&page=2"
+        edit_from_list = f"{reverse('staff:employee_edit', kwargs={'pk': target.pk})}?q={encoded_kw}&status=working&page=2"
+        edit_from_detail = f"{edit_from_list}&from=detail"
+
+        # List links carry context: Chi tiết -> detail, Sửa -> edit without from=detail
+        self.assertContains(res_f2, f'href="{expected_detail.replace("&", "&amp;")}"')
+        self.assertContains(res_f2, f'href="{edit_from_list.replace("&", "&amp;")}"')
+
+        # Detail -> Danh sách returns to filtered list page 2; Cập nhật carries from=detail
+        res_detail = self.client.get(expected_detail)
+        self.assertEqual(res_detail.status_code, 200)
+        self.assertContains(res_detail, f'href="{expected_list_return.replace("&", "&amp;")}"')
+        self.assertContains(res_detail, f'href="{edit_from_detail.replace("&", "&amp;")}"')
+
+        # Edit opened from detail -> Hủy & Quay lại go to detail (with context); save goes to detail (with context)
+        res_edit_detail = self.client.get(edit_from_detail)
+        self.assertEqual(res_edit_detail.status_code, 200)
+        self.assertContains(res_edit_detail, f'href="{expected_detail.replace("&", "&amp;")}"', count=2)
+
+        res_save = self.client.post(
+            edit_from_detail,
+            {
+                "full_name": target.full_name,
+                "phone": target.phone,
+                "hire_date": "2025-02-01",
+                "email": "dat@nhasach.vn",
+            },
+            follow=True,
+        )
+        self.assertRedirects(res_save, expected_detail)
+        self._assert_flash_message(
+            res_save,
+            "success",
+            f"Đã cập nhật hồ sơ nhân viên {target.code}.",
+        )
+        self.assertContains(res_save, f'href="{expected_list_return.replace("&", "&amp;")}"')
+
+        # Edit opened with "Sửa" directly from list -> Hủy & Quay lại go to list (with context); save still goes to detail
+        res_edit_list = self.client.get(edit_from_list)
+        self.assertEqual(res_edit_list.status_code, 200)
+        self.assertContains(res_edit_list, f'href="{expected_list_return.replace("&", "&amp;")}"', count=2)
+        res_save_list = self.client.post(
+            edit_from_list,
+            {
+                "full_name": target.full_name,
+                "phone": target.phone,
+                "hire_date": "2025-02-02",
+            },
+        )
+        self.assertRedirects(res_save_list, expected_detail)
+
+        # Empty result has NO "0–0"
+        res_empty = self.client.get(list_url, {"q": "KhongCoAi999"})
+        self.assertEqual(res_empty.status_code, 200)
+        self.assertNotContains(res_empty, "0–0")
+        self.assertNotContains(res_empty, "list-results-card__summary")
+
+        # Invalid/malicious params never 500 and never open-redirect
+        for bad_params in (
+            {"page": "abc"},
+            {"page": "0"},
+            {"page": "-3"},
+            {"page": "9999999999999999"},
+            {"page": "\x00"},
+            {"page": "١٢"},
+            {"q": "a\x00b"},
+            {"q": "a" * 300},
+            {"status": "bogus"},
+        ):
+            with self.subTest(bad_params=bad_params):
+                self.assertEqual(self.client.get(list_url, bad_params).status_code, 200)
+
+        res_evil = self.client.get(
+            reverse("staff:employee_detail", kwargs={"pk": target.pk}),
+            {"next": "https://evil.example", "q": "x\x00y", "status": "bad", "page": "١٢"},
+        )
+        self.assertEqual(res_evil.status_code, 200)
+        self.assertNotContains(res_evil, "evil.example")
+        self.assertContains(res_evil, f'href="{list_url}"')
+
+    def test_attendance_filters_validation_invalid_state_and_alert_roles(self):
+        from datetime import timedelta
+        from unittest import mock
+        from django.urls import reverse
+
+        fixed_today = date(2026, 12, 24)  # default period: 2026-12-01 .. 2026-12-24
+        Attendance.objects.create(
+            employee=self.sales_emp,
+            work_date=date(2026, 12, 10),
+            check_in=time(8, 0),
+            check_out=time(17, 0),
+        )
+
+        # Personal attendance blocking warnings use role="alert"
+        self.client.force_login(self.unlinked_sales)
+        res_unlinked = self.client.get(reverse("staff:attendance_me"))
+        self.assertContains(res_unlinked, '<div class="alert alert--warning" role="alert">')
+        self.assertNotContains(res_unlinked, 'class="alert alert--warning" role="status"')
+
+        self.inv_emp.status = Employee.STOPPED
+        self.inv_emp.save(update_fields=["status"])
+        self.client.force_login(self.inv_user)
+        res_stopped = self.client.get(reverse("staff:attendance_me"))
+        self.assertContains(res_stopped, '<div class="alert alert--warning" role="alert">')
+        self.assertNotContains(res_stopped, 'class="alert alert--warning" role="status"')
+
+        # Test invalid filter states on BOTH attendance_me and attendance_manage
+        invalid_cases = [
+            # Explicit reversed range
+            ("explicit_reversed", {"date_from": "2026-12-20", "date_to": "2026-12-10"}, "Đến ngày phải sau hoặc bằng Từ ngày."),
+            # Only date_from after default_to (today) -> effective range would be reversed
+            ("only_from_after_today", {"date_from": "2026-12-31"}, "Đến ngày phải sau hoặc bằng Từ ngày."),
+            # Only date_to before default_from (first day of month) -> effective range would be reversed
+            ("only_to_before_month_start", {"date_to": "2026-11-15"}, "Đến ngày phải sau hoặc bằng Từ ngày."),
+            # Syntax invalid date
+            ("syntax_invalid", {"date_from": "not-a-date"}, None),
+        ]
+
+        with mock.patch("apps.staff.services.timezone.localdate", return_value=fixed_today):
+            for user, url_name in (
+                (self.sales_user, "staff:attendance_me"),
+                (self.admin, "staff:attendance_manage"),
+            ):
+                self.client.force_login(user)
+                url = reverse(url_name)
+                for case_name, params, expected_date_to_err in invalid_cases:
+                    with self.subTest(view=url_name, case=case_name):
+                        res = self.client.get(url, params)
+                        self.assertEqual(res.status_code, 200)
+                        # No records, no "Kỳ hiển thị", no focus-stealing error summary
+                        self.assertEqual(res.context["records"], [])
+                        self.assertNotContains(res, "Kỳ hiển thị")
+                        self.assertNotContains(res, "10/12/2026")
+                        self.assertNotContains(res, "data-error-summary")
+                        # Empty-state tells user to fix filter, typed values & Xóa bộ lọc kept
+                        self.assertContains(res, "Bộ lọc chưa hợp lệ")
+                        self.assertContains(res, "Xóa bộ lọc")
+                        for val in params.values():
+                            self.assertContains(res, f'value="{val}"')
+                        if expected_date_to_err:
+                            self.assertContains(res, 'id="id_date_to_error"')
+                            self.assertContains(res, expected_date_to_err)
+                        # Personal page today card still works even with invalid filter
+                        if url_name == "staff:attendance_me":
+                            self.assertContains(res, "Chấm công hôm nay")
+                            self.assertContains(res, f'action="{reverse("staff:check_in")}"')
+
+            # Today's check-in POST still works on personal page
+            self.client.force_login(self.sales_user)
+            res_ci = self.client.post(reverse("staff:check_in"))
+            self.assertRedirects(res_ci, reverse("staff:attendance_me"))
+
+            # Malformed employee filter values on attendance_manage never 500
+            self.client.force_login(self.admin)
+            manage_url = reverse("staff:attendance_manage")
+            for bad_emp in ("999999999999999999999999999", "١٢٣", "\x00", "abc"):
+                with self.subTest(bad_emp=bad_emp):
+                    res_bad = self.client.get(manage_url, {"employee": bad_emp})
+                    self.assertEqual(res_bad.status_code, 200)
+                    self.assertEqual(res_bad.context["records"], [])
+                    self.assertNotContains(res_bad, "Kỳ hiển thị")
+
+    def test_attendance_pagination_query_count_non_iso_dates_and_adjust_context(self):
+        from datetime import timedelta
+        from unittest import mock
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.urls import reverse
+
+        fixed_today = date(2026, 12, 24)
+        base_day = date(2026, 12, 1)
+        me_url = reverse("staff:attendance_me")
+        manage_url = reverse("staff:attendance_manage")
+        adjust_url = reverse("staff:attendance_adjust")
+
+        # Seed only a few rows first (2 for sales_emp + 1 for inv_emp = 3 total)
+        # so few-row query counts can be compared against full 20-row pages.
+        for day_offset in range(2):
+            Attendance.objects.create(
+                employee=self.sales_emp,
+                work_date=base_day + timedelta(days=day_offset),
+                check_in=time(8, 0),
+                check_out=time(17, 0),
+            )
+        Attendance.objects.create(
+            employee=self.inv_emp,
+            work_date=date(2026, 12, 15),
+            check_in=time(8, 5),
+            check_out=time(17, 5),
+        )
+
+        with mock.patch("apps.staff.services.timezone.localdate", return_value=fixed_today):
+            # Capture baseline query counts immediately when only a few rows are displayed
+            self.client.force_login(self.sales_user)
+            with CaptureQueriesContext(connection) as me_few_ctx:
+                res_me_few = self.client.get(me_url)
+            me_few_query_count = len(me_few_ctx)
+            self.assertGreater(me_few_query_count, 0)
+            self.assertEqual(res_me_few.status_code, 200)
+            self.assertEqual(len(res_me_few.context["records"]), 2)
+
+            self.client.force_login(self.admin)
+            with CaptureQueriesContext(connection) as manage_few_ctx:
+                res_manage_few = self.client.get(manage_url)
+            manage_few_query_count = len(manage_few_ctx)
+            self.assertGreater(manage_few_query_count, 0)
+            self.assertEqual(res_manage_few.status_code, 200)
+            self.assertEqual(len(res_manage_few.context["records"]), 3)
+
+            # Now expand to > 20 rows for sales_emp (24 total) and across employees (35 total)
+            for day_offset in range(2, 24):
+                Attendance.objects.create(
+                    employee=self.sales_emp,
+                    work_date=base_day + timedelta(days=day_offset),
+                    check_in=time(8, 0),
+                    check_out=time(17, 0),
+                )
+            extra_emp = emp(30, full_name="Phạm Query", hire_date=date(2025, 1, 1))
+            for day_offset in range(10):
+                Attendance.objects.create(
+                    employee=extra_emp,
+                    work_date=base_day + timedelta(days=day_offset),
+                    check_in=time(8, 0),
+                    check_out=time(17, 0),
+                )
+
+            # 1. Personal attendance: full 20-row page matches 2-row query count + pagination + non-ISO dates
+            self.client.force_login(self.sales_user)
+            with self.assertNumQueries(me_few_query_count):
+                res_me_p1 = self.client.get(me_url)
+            self.assertEqual(res_me_p1.status_code, 200)
+            self.assertEqual(len(res_me_p1.context["records"]), 20)
+            self.assertContains(
+                res_me_p1,
+                "Hiển thị <strong>1–20</strong> trong tổng số <strong>24</strong> bản ghi chấm công.",
+            )
+            self.assertContains(res_me_p1, "01/12/2026 – 24/12/2026")
+            self.assertContains(res_me_p1, 'href="?page=2"')
+
+            res_me_p2 = self.client.get(me_url, {"page": "2"})
+            self.assertEqual(len(res_me_p2.context["records"]), 4)
+            self.assertContains(
+                res_me_p2,
+                "Hiển thị <strong>21–24</strong> trong tổng số <strong>24</strong> bản ghi chấm công.",
+            )
+
+            # Non-ISO valid dates survive as ISO in personal attendance pagination links
+            res_me_non_iso = self.client.get(
+                me_url, {"date_from": "12/01/2026", "date_to": "12/24/2026"}
+            )
+            self.assertEqual(res_me_non_iso.status_code, 200)
+            self.assertContains(
+                res_me_non_iso,
+                "Tìm thấy <strong>24</strong> bản ghi chấm công phù hợp (hiển thị 1–20).",
+            )
+            self.assertContains(res_me_non_iso, 'href="?date_from=2026-12-01&amp;date_to=2026-12-24&amp;page=2"')
+
+            # Valid empty result keeps "Kỳ hiển thị" and has NO "0–0"
+            res_me_empty = self.client.get(me_url, {"date_from": "2024-01-01", "date_to": "2024-01-31"})
+            self.assertEqual(res_me_empty.status_code, 200)
+            self.assertContains(res_me_empty, "01/01/2024 – 31/01/2024")
+            self.assertNotContains(res_me_empty, "0–0")
+
+            # 2. Attendance management: full 20-row page matches 3-row query count + non-ISO dates + adjust context
+            self.client.force_login(self.admin)
+            with self.assertNumQueries(manage_few_query_count):
+                res_m1 = self.client.get(manage_url)
+            self.assertEqual(res_m1.status_code, 200)
+            self.assertEqual(len(res_m1.context["records"]), 20)
+            self.assertContains(
+                res_m1,
+                "Hiển thị <strong>1–20</strong> trong tổng số <strong>35</strong> bản ghi chấm công.",
+            )
+
+            # Non-ISO dates + employee filter + page 2 on attendance_manage
+            res_mf2 = self.client.get(
+                manage_url,
+                {
+                    "employee": str(self.sales_emp.pk),
+                    "date_from": "12/01/2026",
+                    "date_to": "12/24/2026",
+                    "page": "2",
+                },
+            )
+            self.assertEqual(res_mf2.status_code, 200)
+            self.assertEqual(len(res_mf2.context["records"]), 4)
+            self.assertContains(
+                res_mf2,
+                "Tìm thấy <strong>24</strong> bản ghi chấm công phù hợp (hiển thị 21–24).",
+            )
+            self.assertContains(
+                res_mf2,
+                f'href="?employee={self.sales_emp.pk}&amp;date_from=2026-12-01&amp;date_to=2026-12-24&amp;page=1"',
+            )
+
+            expected_return = (
+                f"{manage_url}?employee={self.sales_emp.pk}&date_from=2026-12-01&date_to=2026-12-24&page=2"
+            )
+            top_adjust_href = (
+                f"{adjust_url}?list_employee={self.sales_emp.pk}"
+                "&list_date_from=2026-12-01&list_date_to=2026-12-24&list_page=2"
+            )
+            row_adjust_href = (
+                f"{adjust_url}?employee={self.sales_emp.pk}&work_date=2026-12-01"
+                f"&list_employee={self.sales_emp.pk}&list_date_from=2026-12-01&list_date_to=2026-12-24&list_page=2"
+            )
+            self.assertContains(res_mf2, f'href="{top_adjust_href.replace("&", "&amp;")}"')
+            self.assertContains(res_mf2, f'href="{row_adjust_href.replace("&", "&amp;")}"')
+
+            # "Bổ sung / điều chỉnh" does NOT prefill employee from list_employee, and Quay lại/Hủy return to filtered page 2
+            res_top_adj = self.client.get(top_adjust_href)
+            self.assertEqual(res_top_adj.status_code, 200)
+            self.assertNotContains(res_top_adj, f'value="{self.sales_emp.pk}" selected')
+            self.assertContains(res_top_adj, f'href="{expected_return.replace("&", "&amp;")}"', count=2)
+
+            # "Điều chỉnh" prefills employee & work_date, and save returns to filtered page 2 with message naming code & dd/mm/yyyy
+            res_row_adj = self.client.get(row_adjust_href)
+            self.assertEqual(res_row_adj.status_code, 200)
+            self.assertContains(res_row_adj, f'value="{self.sales_emp.pk}" selected')
+            self.assertContains(res_row_adj, 'value="2026-12-01"')
+            self.assertContains(res_row_adj, f'href="{expected_return.replace("&", "&amp;")}"', count=2)
+
+            res_adj_save = self.client.post(
+                row_adjust_href,
+                {
+                    "employee": str(self.sales_emp.pk),
+                    "work_date": "2026-12-01",
+                    "check_in": "08:10:00",
+                    "check_out": "17:15:00",
+                    "reason": "Điều chỉnh giờ chuẩn",
+                },
+                follow=True,
+            )
+            self.assertRedirects(res_adj_save, expected_return)
+            self._assert_flash_message(
+                res_adj_save,
+                "success",
+                f"Đã lưu chấm công cho nhân viên {self.sales_emp.code} ngày 01/12/2026 và ghi lịch sử điều chỉnh.",
+            )
+
+            # Prefill employee WITHOUT list_employee does NOT leak into back_url
+            res_prefill_only = self.client.get(
+                adjust_url,
+                {"employee": str(self.sales_emp.pk), "work_date": "2026-12-01"},
+            )
+            self.assertContains(res_prefill_only, f'value="{self.sales_emp.pk}" selected')
+            self.assertEqual(res_prefill_only.context["back_url"], manage_url)
+            self.assertContains(res_prefill_only, f'href="{manage_url}"', count=3)
+
+            # Unfiltered manage (only date filter) -> Điều chỉnh on row does NOT add employee to return URL
+            res_date_only = self.client.get(
+                manage_url, {"date_from": "2026-12-15", "date_to": "2026-12-15"}
+            )
+            row_date_only_href = (
+                f"{adjust_url}?employee={self.inv_emp.pk}&work_date=2026-12-15"
+                "&list_date_from=2026-12-15&list_date_to=2026-12-15"
+            )
+            self.assertContains(res_date_only, f'href="{row_date_only_href.replace("&", "&amp;")}"')
+            res_adj_date_only = self.client.get(row_date_only_href)
+            self.assertContains(
+                res_adj_date_only,
+                f'href="{manage_url}?date_from=2026-12-15&amp;date_to=2026-12-15"',
+                count=2,
+            )
+
+            # Malformed return params on attendance_adjust are dropped and never cause 500 or open redirect
+            res_mal = self.client.get(
+                adjust_url,
+                {
+                    "next": "https://evil.example",
+                    "list_employee": "١٢٣",
+                    "list_date_from": "2026-12-20",
+                    "list_date_to": "2026-12-10",
+                    "list_page": "999999999999999",
+                },
+            )
+            self.assertEqual(res_mal.status_code, 200)
+            self.assertNotContains(res_mal, "evil.example")
+            self.assertEqual(res_mal.context["back_url"], manage_url)
+            self.assertContains(res_mal, f'href="{manage_url}"', count=3)
+
+            # Invalid page params on both attendance pages never 500
+            for bad_page in ("abc", "0", "-1", "999999999999999", "\x00", "١٢"):
+                self.assertEqual(self.client.get(manage_url, {"page": bad_page}).status_code, 200)
+                self.client.force_login(self.sales_user)
+                self.assertEqual(self.client.get(me_url, {"page": bad_page}).status_code, 200)
+                self.client.force_login(self.admin)
+
+    def test_employee_and_attendance_audit_logs_are_readable_vietnamese(self):
+        from django.urls import reverse
+        from apps.common.models import AuditLog
+
+        # 1. employee.update with changes uses Vietnamese labels, dd/mm/yyyy, "(trống)", arrow
+        target = emp(40, full_name="Lê Audit", hire_date=date(2025, 1, 1))
+        services.update_employee(
+            self.admin,
+            target,
+            {
+                "full_name": "Lê Audit",
+                "phone": target.phone,
+                "hire_date": date(2025, 2, 15),
+                "citizen_id": "012345678901",
+                "email": "a@b.vn",
+                "address": "",
+            },
+        )
+        upd_log = AuditLog.objects.filter(
+            action="employee.update", target=f"employee:{target.pk}"
+        ).first()
+        self.assertIsNotNone(upd_log)
+        self.assertIn("Ngày vào làm: 01/01/2025 → 15/02/2025", upd_log.detail)
+        self.assertIn("Email: (trống) → a@b.vn", upd_log.detail)
+        self.assertIn("CCCD: (trống) → 012345678901", upd_log.detail)
+        for forbidden in ("hire_date", "citizen_id", "datetime.date", "None", "'"):
+            self.assertNotIn(forbidden, upd_log.detail)
+
+        # 2. employee.update with no changes logs "Không có thay đổi" (never empty)
+        before_count = AuditLog.objects.filter(
+            action="employee.update", target=f"employee:{target.pk}"
+        ).count()
+        services.update_employee(
+            self.admin,
+            target,
+            {
+                "full_name": "Lê Audit",
+                "phone": target.phone,
+                "hire_date": date(2025, 2, 15),
+                "citizen_id": "012345678901",
+                "email": "a@b.vn",
+                "address": "",
+            },
+        )
+        self.assertEqual(
+            AuditLog.objects.filter(
+                action="employee.update", target=f"employee:{target.pk}"
+            ).count(),
+            before_count + 1,
+        )
+        noop_log = AuditLog.objects.filter(
+            action="employee.update", target=f"employee:{target.pk}"
+        ).first()
+        self.assertEqual(noop_log.detail, "Không có thay đổi")
+
+        # 3. employee.stop prints dd/mm/yyyy
+        services.stop_employee(self.admin, target, "Nghỉ hưu", date(2025, 6, 5))
+        stop_log = AuditLog.objects.filter(
+            action="employee.stop", target=f"employee:{target.pk}"
+        ).first()
+        self.assertIn("05/06/2025", stop_log.detail)
+        self.assertNotIn("2025-06-05", stop_log.detail)
+
+        # 4. Detail page renders these readable Vietnamese logs
+        self.client.force_login(self.admin)
+        detail_res = self.client.get(reverse("staff:employee_detail", kwargs={"pk": target.pk}))
+        self.assertContains(detail_res, "Ngày vào làm: 01/01/2025 → 15/02/2025")
+        self.assertContains(detail_res, "Không có thay đổi")
+        self.assertContains(detail_res, "05/06/2025")
+
+        # 5. attendance.adjust uses dd/mm/yyyy and "(trống)" instead of None
+        att = services.adjust_attendance(
+            self.admin,
+            self.sales_emp,
+            date(2025, 4, 9),
+            time(8, 0, 0),
+            time(17, 0, 0),
+            "Bổ sung mới",
+        )
+        adj_log = AuditLog.objects.filter(
+            action="attendance.adjust", target=f"attendance:{att.pk}"
+        ).first()
+        self.assertIn("09/04/2025", adj_log.detail)
+        self.assertIn("(trống)", adj_log.detail)
+        self.assertNotIn("None", adj_log.detail)
+        self.assertNotIn("2025-04-09", adj_log.detail)
 
 
 

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static form_tags %}
+{% load static %}
 
 {% block title %}{{ title }} | Quản lý Nhà sách{% endblock %}
 
@@ -8,30 +8,21 @@
 {% block page_title %}{{ title }}{% endblock %}
 
 {% block page_actions %}
-    {% url 'accounts:user_list' as list_url %}
-    {% include "components/button.html" with label="Quay lại" href=list_url variant="secondary" only %}
+    {% url 'accounts:user_list' as default_list_url %}
+    {% with list_url=back_url|default:default_list_url %}
+        {% include "components/button.html" with label="Quay lại" href=list_url variant="secondary" only %}
+    {% endwith %}
 {% endblock %}
 
 {% block content %}
     <section class="card customer-form-card" aria-label="{{ title }}">
-        {% url 'accounts:user_list' as cancel_url %}
-        {% if form.roles %}
-            {% with hidden_errors=form|hidden_field_errors %}
+        {% url 'accounts:user_list' as default_cancel_url %}
+        {% with cancel_url=back_url|default:default_cancel_url %}
+            {% if form.roles %}
                 <form method="post" class="ui-form" novalidate>
                     {% csrf_token %}
 
-                    {% if form.non_field_errors or hidden_errors %}
-                        <div class="alert alert--error" role="alert">
-                            <div class="alert__body">
-                                {% for error in form.non_field_errors %}
-                                    <p class="alert__text">{{ error }}</p>
-                                {% endfor %}
-                                {% for err in hidden_errors %}
-                                    <p class="alert__text">{{ err.label }}: {{ err.message }}</p>
-                                {% endfor %}
-                            </div>
-                        </div>
-                    {% endif %}
+                    {% include "components/error_summary.html" with form=form only %}
 
                     {% for hidden in form.hidden_fields %}
                         {{ hidden }}
@@ -52,9 +43,9 @@
                         {% include "components/button.html" with label="Hủy" href=cancel_url variant="secondary" only %}
                     </div>
                 </form>
-            {% endwith %}
-        {% else %}
-            {% include "components/form.html" with form=form submit_label="Lưu" cancel_href=cancel_url cancel_label="Hủy" novalidate=True %}
-        {% endif %}
+            {% else %}
+                {% include "components/form.html" with form=form submit_label="Lưu" cancel_href=cancel_url cancel_label="Hủy" novalidate=True %}
+            {% endif %}
+        {% endwith %}
     </section>
 {% endblock %}

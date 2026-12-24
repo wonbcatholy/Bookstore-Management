@@ -55,6 +55,7 @@ class AccountEditForm(forms.Form):
         label='Vai trò',
         choices=ROLE_CHOICES,
         widget=forms.CheckboxSelectMultiple,
+        error_messages={'required': 'Tài khoản phải có ít nhất một vai trò.'},
     )
     def __init__(self,*args,user=None,**kwargs):
         self.user=user
@@ -67,4 +68,12 @@ class AccountEditForm(forms.Form):
         return value
 
 class ReasonForm(forms.Form):
-    reason=forms.CharField(label='Lý do', max_length=255)
+    reason = forms.CharField(
+        label='Lý do khóa',
+        max_length=255,
+        widget=forms.TextInput(attrs={'placeholder': 'Nhập lý do khóa'}),
+        error_messages={
+            'required': 'Vui lòng nhập lý do khóa tài khoản.',
+            'max_length': 'Lý do khóa không được vượt quá 255 ký tự.',
+        },
+    )

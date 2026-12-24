@@ -12,8 +12,10 @@
 {% endblock %}
 
 {% block page_actions %}
-    {% url 'staff:attendance_adjust' as adjust_url %}
-    {% include "components/button.html" with label="Bổ sung / điều chỉnh" href=adjust_url variant="primary" only %}
+    {% url 'staff:attendance_adjust' as default_adjust_url %}
+    {% with resolved_adjust_url=adjust_url|default:default_adjust_url %}
+        {% include "components/button.html" with label="Bổ sung / điều chỉnh" href=resolved_adjust_url variant="primary" only %}
+    {% endwith %}
 {% endblock %}
 
 {% block content %}
@@ -35,9 +37,19 @@
     </section>
 
     <section class="card list-results-card" aria-label="Danh sách chấm công">
-        {% if df and dt %}
+        {% if not filter_invalid and df and dt %}
             <p class="list-results-card__summary">
-                Kỳ hiển thị: <strong>{{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}</strong> ({{ records|length }} bản ghi).
+                {% if page_obj.paginator.count > 0 %}
+                    {% if is_filtered %}
+                        Kỳ hiển thị: <strong>{{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}</strong> ·
+                        Tìm thấy <strong>{{ page_obj.paginator.count }}</strong> bản ghi chấm công phù hợp (hiển thị {{ page_obj.start_index }}–{{ page_obj.end_index }}).
+                    {% else %}
+                        Kỳ hiển thị: <strong>{{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}</strong> ·
+                        Hiển thị <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> trong tổng số <strong>{{ page_obj.paginator.count }}</strong> bản ghi chấm công.
+                    {% endif %}
+                {% else %}
+                    Kỳ hiển thị: <strong>{{ df|date:"d/m/Y" }} – {{ dt|date:"d/m/Y" }}</strong>.
+                {% endif %}
             </p>
         {% endif %}
 
@@ -68,18 +80,25 @@
                             </td>
                             <td role="cell" class="list-table__actions">
                                 <div class="list-table__action-group">
-                                    {% url 'staff:attendance_adjust' as adjust_url %}
-                                    <a class="btn btn--secondary btn--sm" href="{{ adjust_url }}?employee={{ rec.employee_id }}&amp;work_date={{ rec.work_date|date:'Y-m-d' }}">Điều chỉnh</a>
+                                    <a class="btn btn--secondary btn--sm" href="{{ rec.adjust_url }}">Điều chỉnh</a>
                                 </div>
                             </td>
                         </tr>
                     {% empty %}
                         <tr role="row" class="list-table__empty-row">
-                            <td role="cell" colspan="6" class="data-table__empty">Không có dữ liệu chấm công phù hợp.</td>
+                            <td role="cell" colspan="6" class="data-table__empty">
+                                {% if filter_invalid %}
+                                    Bộ lọc chưa hợp lệ. Vui lòng kiểm tra lại điều kiện lọc và thử lại.
+                                {% else %}
+                                    Không có dữ liệu chấm công phù hợp.
+                                {% endif %}
+                            </td>
                         </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
+
+        {% include "components/pagination.html" with page_obj=page_obj query_string=query_string label="Phân trang danh sách chấm công" only %}
     </section>
 {% endblock %}

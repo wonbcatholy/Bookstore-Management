@@ -309,6 +309,19 @@ class AccountViewsTests(TestCase):
             )
         return matching
 
+    def _assert_flash_message(self, response, expected_level: str, expected_text: str):
+        msgs = list(response.context["messages"])
+        self.assertEqual(
+            [(m.level_tag, m.message) for m in msgs],
+            [(expected_level, expected_text)],
+        )
+        self.assertContains(response, f"alert--{expected_level}")
+        self.assertContains(
+            response,
+            f'<p class="alert__text">{expected_text}</p>',
+            html=True,
+        )
+
     def setUp(self):
         from datetime import date
         from apps.staff.models import Employee
@@ -609,11 +622,11 @@ class AccountViewsTests(TestCase):
             self.assertEqual(res_empty.status_code, 200)
             self.assertContains(res_empty, "Vai trò này chưa có quyền nào được gán.")
 
-        # Unknown role name returns 403
+        # Unknown role name returns 404
         res_bad_role = self.client.get(
             reverse("accounts:role_permissions", kwargs={"role_name": "InvalidRole"})
         )
-        self.assertEqual(res_bad_role.status_code, 403)
+        self.assertEqual(res_bad_role.status_code, 404)
 
     def test_user_lock_and_unlock_post_flow_updates_list_controls(self):
         from django.urls import reverse
@@ -624,13 +637,13 @@ class AccountViewsTests(TestCase):
 
         res_lock = self.client.post(lock_url, {"reason": "Tạm nghỉ phép dài hạn"}, follow=True)
         self.assertRedirects(res_lock, reverse("accounts:user_list"))
-        self.assertContains(res_lock, "Đã khóa tài khoản.")
+        self._assert_flash_message(res_lock, "success", f"Đã khóa tài khoản {self.sales_user.username}.")
         self.assertContains(res_lock, f'action="{unlock_url}"')
         self.assertNotContains(res_lock, f'action="{lock_url}"')
 
         res_unlock = self.client.post(unlock_url, follow=True)
         self.assertRedirects(res_unlock, reverse("accounts:user_list"))
-        self.assertContains(res_unlock, "Đã mở khóa tài khoản.")
+        self._assert_flash_message(res_unlock, "success", f"Đã mở khóa tài khoản {self.sales_user.username}.")
         self.assertContains(res_unlock, f'action="{lock_url}"')
         self.assertNotContains(res_unlock, f'action="{unlock_url}"')
 
@@ -766,7 +779,11 @@ class AccountViewsTests(TestCase):
 
         res_unlock_unlinked = self.client.post(inv_unlock_url, follow=True)
         self.assertRedirects(res_unlock_unlinked, list_url)
-        self.assertContains(res_unlock_unlinked, "Đã mở khóa tài khoản.")
+        self._assert_flash_message(
+            res_unlock_unlinked,
+            "success",
+            f"Đã mở khóa tài khoản {self.inv_user.username}.",
+        )
         self.inv_user.refresh_from_db()
         self.assertTrue(self.inv_user.is_active)
         unlock_log = AuditLog.objects.filter(
@@ -782,7 +799,11 @@ class AccountViewsTests(TestCase):
         sales_unlock_url = reverse("accounts:user_unlock", kwargs={"pk": self.sales_user.pk})
         res_unlock_working = self.client.post(sales_unlock_url, follow=True)
         self.assertRedirects(res_unlock_working, list_url)
-        self.assertContains(res_unlock_working, "Đã mở khóa tài khoản.")
+        self._assert_flash_message(
+            res_unlock_working,
+            "success",
+            f"Đã mở khóa tài khoản {self.sales_user.username}.",
+        )
         self.sales_user.refresh_from_db()
         self.assertTrue(self.sales_user.is_active)
         self.assertTrue(
@@ -819,7 +840,11 @@ class AccountViewsTests(TestCase):
         ).count()
         res_active = self.client.post(sales_unlock_url, follow=True)
         self.assertRedirects(res_active, list_url)
-        self.assertContains(res_active, "Tài khoản đang hoạt động.")
+        self._assert_flash_message(
+            res_active,
+            "warning",
+            f"Tài khoản {self.sales_user.username} đang hoạt động.",
+        )
         self.sales_user.refresh_from_db()
         self.assertTrue(self.sales_user.is_active)
         self.assertEqual(
@@ -859,14 +884,18 @@ class AccountViewsTests(TestCase):
         self.assertIn('<span class="badge badge--role">Quản trị viên</span>', html)
         self.assertIn('<span class="badge badge--muted">Chưa gán vai trò</span>', html)
 
-        # Lock disclosure trigger is outlined; only final "Xác nhận khóa" submit is solid red.
+        # Lock disclosure trigger is outlined; reversible "Xác nhận khóa" uses primary (never solid red).
         self.assertIn(
             '<summary class="btn btn--danger-outline btn--sm inline-disclosure__summary">Khóa</summary>',
             html,
         )
         solid_danger_matches = re.findall(r'<[^>]*class="[^"]*\bbtn--danger\b(?!-outline)[^"]*"[^>]*>([^<]+)<', html)
-        self.assertTrue(solid_danger_matches)
-        self.assertTrue(all(label.strip() == "Xác nhận khóa" for label in solid_danger_matches))
+        self.assertEqual(solid_danger_matches, [])
+        primary_confirm_matches = re.findall(
+            r'<button[^>]*class="[^"]*\bbtn--primary\b[^"]*"[^>]*>\s*Xác nhận khóa\s*</button>',
+            html,
+        )
+        self.assertTrue(primary_confirm_matches)
 
         # Whitespace-only query counts as not filtered.
         self.assertNotContains(self.client.get(user_url, {"q": "   "}), "Xóa bộ lọc")
@@ -884,6 +913,383 @@ class AccountViewsTests(TestCase):
         self.assertIn("list-results-card", perm_html)
         self.assertIn("list-table--cards", perm_html)
         self.assertIn('<span class="badge badge--muted">Chỉ xem</span>', perm_html)
+        self.assertIn('data-label="Mô tả quyền"', perm_html)
+
+    def test_account_lock_invalid_and_business_errors_rerender_open_panel_and_fallback_message(self):
+        from unittest.mock import patch
+        from urllib.parse import quote
+        from django.urls import reverse
+        from apps.common.exceptions import BusinessError
+
+        self.client.force_login(self.admin_user)
+        # Create 22 Vietnamese-email users so page 2 exists for keyword "nhân-viên"
+        extra_users = []
+        for idx in range(1, 23):
+            extra_users.append(
+                self._make_user(
+                    f"nv_lock_{idx:02d}",
+                    f"nv{idx:02d}@nhân-viên.test",
+                    roles=(SALES,),
+                )
+            )
+        target_p2 = extra_users[-1]  # nv_lock_22 -> on page 2
+        other_p2 = extra_users[-2]  # nv_lock_21 -> also on page 2
+        keyword = "nhân-viên"
+        encoded_q = quote(keyword)
+
+        # 1. Empty, whitespace, and >255 chars re-render HTTP 200 on same keyword & page 2
+        for bad_reason in ("", "   ", "x" * 256):
+            with self.subTest(bad_reason_len=len(bad_reason)):
+                res = self.client.post(
+                    f"{reverse('accounts:user_lock', kwargs={'pk': target_p2.pk})}?q={encoded_q}&page=2",
+                    {"reason": bad_reason},
+                )
+                self.assertEqual(res.status_code, 200)
+                self.assertTemplateUsed(res, "accounts/user_list.html")
+                html = res.content.decode("utf-8")
+                self.assertIn(f'value="{keyword}"', html)
+                self.assertEqual(res.context["page_obj"].number, 2)
+                # Only target row's disclosure is open
+                self.assertEqual(html.count('<details class="inline-disclosure" open>'), 1)
+                self.assertIn(f'id="lock-reason-{target_p2.pk}"', html)
+                self.assertIn(f'aria-describedby="lock-reason-{target_p2.pk}_error"', html)
+                self.assertIn('aria-invalid="true"', html)
+                self.assertIn(f'id="lock-reason-{target_p2.pk}_error"', html)
+                if bad_reason:
+                    self.assertIn(f'value="{bad_reason}"', html)
+                # Other row on same page is unaffected (no error, no aria-invalid)
+                self.assertNotIn(f'id="lock-reason-{other_p2.pk}_error"', html)
+                # No duplicate flash message
+                self.assertEqual(list(res.context["messages"]), [])
+                # Search form and pagination links point back to /accounts/ (never 405 on POST URL)
+                self.assertIn(f'action="{reverse("accounts:user_list")}"', html)
+                self.assertIn(f'href="{reverse("accounts:user_list")}?q={encoded_q}&amp;page=1"', html)
+
+        # 2. Business error on an active visible row keeps HTML-escaped reason next to field
+        other_admin = self._make_user("sole_admin", "sole@example.test", roles=(ADMIN,))
+        xss_reason = '<script>alert("lock")</script>'
+        with patch(
+            "apps.accounts.views.lock_account",
+            side_effect=BusinessError("Đây là Admin hoạt động cuối cùng, không thể khóa."),
+        ):
+            res_biz = self.client.post(
+                f"{reverse('accounts:user_lock', kwargs={'pk': other_admin.pk})}?q=sole",
+                {"reason": xss_reason},
+            )
+        self.assertEqual(res_biz.status_code, 200)
+        self.assertContains(res_biz, '<details class="inline-disclosure" open>')
+        self.assertContains(res_biz, "Đây là Admin hoạt động cuối cùng, không thể khóa.")
+        self.assertNotContains(res_biz, xss_reason)
+        self.assertContains(res_biz, "&lt;script&gt;alert(&quot;lock&quot;)&lt;/script&gt;")
+        self.assertContains(res_biz, f'aria-describedby="lock-reason-{other_admin.pk}_error"')
+        self.assertEqual(list(res_biz.context["messages"]), [])
+
+        # 3. Lock form cannot be shown: already locked, own account, or row not on that page -> message shown
+        expected_list_url = f"{reverse('accounts:user_list')}?q={encoded_q}&page=2"
+        # Already locked
+        res_already = self.client.post(
+            f"{reverse('accounts:user_lock', kwargs={'pk': self.locked_user.pk})}?q={encoded_q}&page=2",
+            {"reason": "Thử khóa lại"},
+            follow=True,
+        )
+        self.assertRedirects(res_already, expected_list_url)
+        self._assert_flash_message(res_already, "error", "Tài khoản đã bị khóa từ trước.")
+
+        # Own account
+        res_self = self.client.post(
+            f"{reverse('accounts:user_lock', kwargs={'pk': self.admin_user.pk})}?q={encoded_q}&page=2",
+            {"reason": "Tự khóa"},
+            follow=True,
+        )
+        self.assertRedirects(res_self, expected_list_url)
+        self._assert_flash_message(res_self, "error", "Bạn không thể tự khóa tài khoản của chính mình.")
+
+        # Active other account NOT on that filtered page (sales_user doesn't match q="nhân-viên")
+        res_offpage = self.client.post(
+            f"{reverse('accounts:user_lock', kwargs={'pk': self.sales_user.pk})}?q={encoded_q}&page=2",
+            {"reason": ""},
+            follow=True,
+        )
+        self.assertRedirects(res_offpage, expected_list_url)
+        self._assert_flash_message(res_offpage, "error", "Vui lòng nhập lý do khóa tài khoản.")
+
+        # 4. GET on lock URL stays 405
+        self.assertEqual(
+            self.client.get(reverse("accounts:user_lock", kwargs={"pk": self.sales_user.pk})).status_code,
+            405,
+        )
+
+    def test_account_edit_error_summary_focus_target_and_single_vietnamese_role_error(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        edit_url = reverse("accounts:user_edit", kwargs={"pk": self.sales_user.pk})
+
+        # 1. None selected -> shared error summary with working link #id_roles_0, ONE Vietnamese message
+        res_none = self.client.post(edit_url, {"email": "kept-email@example.test"})
+        self.assertEqual(res_none.status_code, 200)
+        self.assertContains(res_none, "data-error-summary")
+        self.assertContains(res_none, "data-error-summary-autofocus")
+        self.assertContains(res_none, 'href="#id_roles_0"')
+        self.assertContains(res_none, 'id="id_roles_0"')
+        self.assertContains(res_none, 'value="kept-email@example.test"')
+        # Exactly one message inside id_roles_error (not two!)
+        html_none = res_none.content.decode("utf-8")
+        err_list_match = html_none.split('id="id_roles_error"', 1)[1].split("</ul>", 1)[0]
+        self.assertEqual(err_list_match.count("<li>"), 1)
+        self.assertIn("Tài khoản phải có ít nhất một vai trò.", err_list_match)
+        self.assertNotIn("Trường này là bắt buộc.", html_none)
+
+        # 2. Removing last admin -> error summary at top with #id_roles_0 link, submitted email & role kept
+        self.superuser.is_active = False
+        self.superuser.save(update_fields=["is_active"])
+        self_edit_url = reverse("accounts:user_edit", kwargs={"pk": self.admin_user.pk})
+        res_last = self.client.post(
+            self_edit_url,
+            {"email": "new-admin@example.test", "roles": [SALES]},
+        )
+        self.assertEqual(res_last.status_code, 200)
+        self.assertContains(res_last, "data-error-summary")
+        self.assertContains(res_last, 'href="#id_roles_0"')
+        self.assertContains(res_last, "Không thể gỡ vai trò Quản trị viên của Quản trị viên hoạt động cuối cùng.")
+        self.assertContains(res_last, 'value="new-admin@example.test"')
+        self.assertContains(res_last, 'value="Sales Staff" id="id_roles_1" aria-invalid="true" checked', html=False)
+
+        # 3. Changing own roles (another active admin exists) -> error summary + kept choices
+        self.superuser.is_active = True
+        self.superuser.save(update_fields=["is_active"])
+        res_self = self.client.post(
+            self_edit_url,
+            {"email": "self-keep@example.test", "roles": [ADMIN, INVENTORY]},
+        )
+        self.assertEqual(res_self.status_code, 200)
+        self.assertContains(res_self, "data-error-summary")
+        self.assertContains(res_self, 'href="#id_roles_0"')
+        self.assertContains(res_self, "Bạn không thể tự thay đổi vai trò của chính mình.")
+        self.assertContains(res_self, 'value="self-keep@example.test"')
+        self.assertIn('value="Inventory Staff"', res_self.content.decode("utf-8"))
+
+    def test_account_list_pagination_summary_query_count_and_context_round_trips(self):
+        from urllib.parse import quote
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        list_url = reverse("accounts:user_list")
+
+        # Measure baseline query count with small dataset (6 users)
+        with CaptureQueriesContext(connection) as small_ctx:
+            res_small = self.client.get(list_url)
+        small_query_count = len(small_ctx)
+        self.assertGreater(small_query_count, 0)
+        self.assertEqual(res_small.status_code, 200)
+        self.assertEqual(len(res_small.context["user_rows"]), 6)
+        self.assertContains(
+            res_small,
+            "Hiển thị <strong>1–6</strong> trong tổng số <strong>6</strong> tài khoản.",
+            html=True,
+        )
+
+        # Add 25 more users (31 total -> 2 pages: 20 + 11) with Vietnamese keyword in email
+        created_vn = []
+        for idx in range(1, 26):
+            created_vn.append(
+                self._make_user(
+                    f"acc_vn_{idx:02d}",
+                    f"user{idx:02d}@nhà-sách.vn",
+                    roles=(SALES,),
+                )
+            )
+
+        with self.assertNumQueries(small_query_count):
+            res_p1 = self.client.get(list_url)
+        self.assertEqual(res_p1.status_code, 200)
+        self.assertEqual(len(res_p1.context["user_rows"]), 20)
+        self.assertContains(
+            res_p1,
+            "Hiển thị <strong>1–20</strong> trong tổng số <strong>31</strong> tài khoản.",
+            html=True,
+        )
+        self.assertContains(res_p1, 'aria-current="page"')
+        self.assertContains(res_p1, 'href="?page=2"')
+
+        # Filtered Vietnamese keyword + page 2 round trips
+        kw = "nhà-sách"
+        encoded_kw = quote(kw)
+        res_f2 = self.client.get(list_url, {"q": kw, "page": "2"})
+        self.assertEqual(res_f2.status_code, 200)
+        self.assertEqual(len(res_f2.context["user_rows"]), 5)
+        self.assertContains(
+            res_f2,
+            "Tìm thấy <strong>25</strong> tài khoản phù hợp (hiển thị 21–25).",
+            html=True,
+        )
+        self.assertContains(res_f2, f'href="?q={encoded_kw}&amp;page=1"')
+
+        target_user = created_vn[-1]  # acc_vn_25 on page 2
+        expected_return = f"{list_url}?q={encoded_kw}&page=2"
+        edit_url = f"{reverse('accounts:user_edit', kwargs={'pk': target_user.pk})}?q={encoded_kw}&page=2"
+        lock_url = f"{reverse('accounts:user_lock', kwargs={'pk': target_user.pk})}?q={encoded_kw}&page=2"
+        unlock_url = f"{reverse('accounts:user_unlock', kwargs={'pk': target_user.pk})}?q={encoded_kw}&page=2"
+
+        self.assertContains(res_f2, f'href="{edit_url.replace("&", "&amp;")}"')
+        self.assertContains(res_f2, f'action="{lock_url.replace("&", "&amp;")}"')
+
+        # Edit GET keeps "Quay lại" & "Hủy" back to filtered page 2; POST redirects there
+        res_edit_get = self.client.get(edit_url)
+        self.assertEqual(res_edit_get.status_code, 200)
+        self.assertContains(res_edit_get, f'href="{expected_return.replace("&", "&amp;")}"', count=2)
+        res_edit_post = self.client.post(
+            edit_url,
+            {"email": f"updated25@{kw}.vn", "roles": [SALES, INVENTORY]},
+            follow=True,
+        )
+        self.assertRedirects(res_edit_post, expected_return)
+        self._assert_flash_message(
+            res_edit_post,
+            "success",
+            f"Đã cập nhật tài khoản {target_user.username}.",
+        )
+
+        # Lock -> redirects back to filtered page 2; Unlock -> redirects back to filtered page 2
+        res_lock = self.client.post(lock_url, {"reason": "Tạm khóa kiểm tra"}, follow=True)
+        self.assertRedirects(res_lock, expected_return)
+        self._assert_flash_message(
+            res_lock,
+            "success",
+            f"Đã khóa tài khoản {target_user.username}.",
+        )
+
+        res_unlock = self.client.post(unlock_url, follow=True)
+        self.assertRedirects(res_unlock, expected_return)
+        self._assert_flash_message(
+            res_unlock,
+            "success",
+            f"Đã mở khóa tài khoản {target_user.username}.",
+        )
+
+        # Empty result has NO "0–0" range
+        res_empty = self.client.get(list_url, {"q": "khong-ton-tai-999"})
+        self.assertEqual(res_empty.status_code, 200)
+        self.assertNotContains(res_empty, "0–0")
+        self.assertNotContains(res_empty, "list-results-card__summary")
+
+        # Invalid/out-of-range page and malformed context params never 500 and never open-redirect
+        for bad_params in (
+            {"page": "abc"},
+            {"page": "0"},
+            {"page": "-5"},
+            {"page": "999999999999999999"},
+            {"page": "\x00"},
+            {"page": "١٢"},
+            {"q": "bad\x00query"},
+            {"q": "x" * 300},
+        ):
+            with self.subTest(bad_params=bad_params):
+                self.assertEqual(self.client.get(list_url, bad_params).status_code, 200)
+
+        res_malicious = self.client.get(
+            reverse("accounts:user_edit", kwargs={"pk": self.sales_user.pk}),
+            {
+                "next": "https://evil.example/phish",
+                "q": "bad\x00null",
+                "page": "١٢",
+                "unknown": "dropme",
+            },
+        )
+        self.assertEqual(res_malicious.status_code, 200)
+        self.assertNotContains(res_malicious, "evil.example")
+        self.assertNotContains(res_malicious, "dropme")
+        self.assertEqual(res_malicious.context["back_url"], list_url)
+        # Sidebar link + "Quay lại" + "Hủy" all point to plain list_url
+        self.assertContains(res_malicious, f'href="{list_url}"', count=3)
+
+    def test_account_create_and_update_audit_logs_and_messages_use_vietnamese_role_labels(self):
+        from django.urls import reverse
+        from apps.common.models import AuditLog
+
+        self.client.force_login(self.admin_user)
+
+        # Create account
+        res_create = self.client.post(
+            reverse("accounts:user_create"),
+            {
+                "username": "new_sales_u",
+                "email": "newsales@example.test",
+                "password": self.PASSWORD,
+                "employee": str(self.free_emp.pk),
+                "role": SALES,
+            },
+            follow=True,
+        )
+        self.assertRedirects(res_create, reverse("accounts:user_list"))
+        self._assert_flash_message(
+            res_create,
+            "success",
+            f"Đã tạo tài khoản new_sales_u và liên kết hồ sơ nhân viên {self.free_emp.code}.",
+        )
+        created_user = User.objects.get(username="new_sales_u")
+        create_log = AuditLog.objects.get(action="account.create", target=f"user:{created_user.pk}")
+        self.assertIn("Nhân viên bán hàng", create_log.detail)
+        self.assertIn(self.free_emp.code, create_log.detail)
+        self.assertNotIn("Sales Staff", create_log.detail)
+        self.assertNotIn("employee:", create_log.detail)
+        self.assertNotIn("role:", create_log.detail)
+
+        # Update account
+        res_edit = self.client.post(
+            reverse("accounts:user_edit", kwargs={"pk": created_user.pk}),
+            {"email": "updated-sales@example.test", "roles": [SALES, INVENTORY]},
+            follow=True,
+        )
+        self.assertRedirects(res_edit, reverse("accounts:user_list"))
+        self._assert_flash_message(res_edit, "success", "Đã cập nhật tài khoản new_sales_u.")
+        update_log = AuditLog.objects.get(action="account.update", target=f"user:{created_user.pk}")
+        self.assertIn("Nhân viên bán hàng", update_log.detail)
+        self.assertIn("Nhân viên kho", update_log.detail)
+        self.assertIn("updated-sales@example.test", update_log.detail)
+        self.assertNotIn("Sales Staff", update_log.detail)
+        self.assertNotIn("Inventory Staff", update_log.detail)
+        self.assertNotIn("updated to", update_log.detail)
+        self.assertNotIn("roles", update_log.detail)
+
+    def test_role_permissions_mobile_data_label_for_both_variants_and_404_vs_403(self):
+        from django.template.loader import render_to_string
+        from django.urls import reverse
+
+        # Both row variants in role_permissions.html have data-label="Mô tả quyền"
+        fallback_html = render_to_string(
+            "accounts/role_permissions.html",
+            {
+                "role": SALES,
+                "role_label": ROLE_LABELS[SALES],
+                "permissions": ["FUTURE_PERM"],
+                "permission_items": [],
+                "user": self.admin_user,
+            },
+        )
+        self.assertIn('data-label="Mô tả quyền"', fallback_html)
+        self.assertIn("FUTURE_PERM", fallback_html)
+
+        # Unknown role name returns project's 404 page with back link to /roles/ for CN03 users,
+        # and still returns 403 for users without CN03.
+        unknown_url = reverse("accounts:role_permissions", kwargs={"role_name": "UnknownRole"})
+        role_list_url = reverse("accounts:role_list")
+
+        with override_settings(DEBUG=False, ALLOWED_HOSTS=["testserver"]):
+            self.client.force_login(self.admin_user)
+            res_404 = self.client.get(unknown_url)
+            self.assertEqual(res_404.status_code, 404)
+            self.assertTemplateUsed(res_404, "404.html")
+            self.assertContains(res_404, f'href="{role_list_url}"', status_code=404)
+            self.assertContains(res_404, "Quay lại vai trò và phân quyền", status_code=404)
+
+            for forbidden_user in (self.sales_user, self.inv_user, self.no_role_user):
+                self.client.force_login(forbidden_user)
+                with self.subTest(user=forbidden_user.username):
+                    res_403 = self.client.get(unknown_url)
+                    self.assertEqual(res_403.status_code, 403)
 
 
 

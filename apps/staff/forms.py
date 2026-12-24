@@ -1,9 +1,32 @@
 from django import forms
 
+from . import services
 from .models import Employee
 
 DATE = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
 TIME = forms.TimeInput(attrs={"type": "time", "step": "1"}, format="%H:%M:%S")
+
+
+class _SafeModelChoiceField(forms.ModelChoiceField):
+    def to_python(self, value):
+        if value in self.empty_values:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped.isascii() or not stripped.isdigit() or len(stripped) > 18:
+                raise forms.ValidationError(
+                    self.error_messages["invalid_choice"],
+                    code="invalid_choice",
+                    params={"value": value},
+                )
+        try:
+            return super().to_python(value)
+        except OverflowError:
+            raise forms.ValidationError(
+                self.error_messages["invalid_choice"],
+                code="invalid_choice",
+                params={"value": value},
+            )
 
 
 class EmployeeForm(forms.Form):
@@ -37,24 +60,48 @@ class StopForm(forms.Form):
     stop_date = forms.DateField(label="Ngày nghỉ", widget=DATE)
 
 
-class AttendanceFilterForm(forms.Form):
-    employee = forms.ModelChoiceField(
+class DateRangeForm(forms.Form):
+    date_from = forms.DateField(label="Từ ngày", widget=DATE, required=False)
+    date_to = forms.DateField(label="Đến ngày", widget=DATE, required=False)
+
+    def __init__(self, *args, default_from=None, default_to=None, **kwargs):
+        self.default_from = default_from
+        self.default_to = default_to
+        super().__init__(*args, **kwargs)
+
+    def clean(self):
+        cleaned = super().clean()
+        if "date_from" in self.errors or "date_to" in self.errors:
+            return cleaned
+        date_from = cleaned.get("date_from")
+        date_to = cleaned.get("date_to")
+        if date_from or date_to:
+            default_from, default_to = self.default_from, self.default_to
+            if default_from is None or default_to is None:
+                fallback_from, fallback_to = services.default_range()
+                if default_from is None:
+                    default_from = fallback_from
+                if default_to is None:
+                    default_to = fallback_to
+            effective_from = date_from or default_from
+            effective_to = date_to or default_to
+            if effective_from and effective_to and effective_from > effective_to:
+                self.add_error("date_to", "Đến ngày phải sau hoặc bằng Từ ngày.")
+        return cleaned
+
+
+class AttendanceFilterForm(DateRangeForm):
+    employee = _SafeModelChoiceField(
         label="Nhân viên",
         queryset=Employee.objects.all(),
         required=False,
         empty_label="Tất cả nhân viên",
     )
-    date_from = forms.DateField(label="Từ ngày", widget=DATE, required=False)
-    date_to = forms.DateField(label="Đến ngày", widget=DATE, required=False)
-
-
-class DateRangeForm(forms.Form):
-    date_from = forms.DateField(label="Từ ngày", widget=DATE, required=False)
-    date_to = forms.DateField(label="Đến ngày", widget=DATE, required=False)
+    field_order = ["employee", "date_from", "date_to"]
 
 
 class AdjustForm(forms.Form):
-    employee = forms.ModelChoiceField(
+    employee = _SafeModelChoiceField(
         label="Nhân viên",
         queryset=Employee.objects.all(),
         empty_label="— Chọn nhân viên —",

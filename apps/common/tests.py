@@ -1181,3 +1181,17 @@ class AuditLogModelAndAdminTests(TestCase):
         self.assertFalse(model_admin.has_add_permission(request))
         self.assertFalse(model_admin.has_change_permission(request))
         self.assertFalse(model_admin.has_delete_permission(request))
+
+
+class QueryHelperTests(TestCase):
+    def test_clean_positive_int_and_page(self):
+        from apps.common.query import clean_positive_int, clean_positive_page
+
+        self.assertEqual(clean_positive_int("1"), "1")
+        self.assertEqual(clean_positive_int(" 42 "), "42")
+        for bad in (None, "", "0", "-1", "abc", "١٢٣", "1\x00", "9999999999"):
+            self.assertEqual(clean_positive_int(bad), "")
+
+        self.assertEqual(clean_positive_page("1"), "")
+        self.assertEqual(clean_positive_page("2"), "2")
+        self.assertEqual(clean_positive_page("١٢"), "")
