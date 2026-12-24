@@ -2,14 +2,16 @@
 
 from datetime import time, timedelta
 from io import StringIO
+import re
 from unittest import mock, skipUnless
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.db import DatabaseError, connection
-from django.test import Client, TestCase, TransactionTestCase, override_settings
+from django.test import Client, TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -21,7 +23,7 @@ from apps.inventory.models import TonKho
 from apps.store_config.models import StoreConfig
 
 from . import pos_services, services
-from .models import Cart, CartLine, HoaDon, ThanhToan, TrangThaiThanhToan
+from .models import Cart, CartLine, ChiTietHoaDon, HoaDon, ThanhToan, TrangThaiThanhToan
 
 User = get_user_model()
 PASSWORD = "Password@123"
@@ -96,11 +98,33 @@ class POSBaseTestCase(TestCase):
         self.url = reverse("sales:pos")
         self.client.force_login(self.cashier)
 
-    def add(self, quantity=1, book=None, client=None):
+    def _current_cart_id(self, client=None) -> str:
         c = client or self.client
-        return c.post(
-            self.url,
+        session_key = c.session.session_key
+        if not session_key:
+            return ""
+        cart = (
+            pos_services.active_carts()
+            .filter(session_id=session_key)
+            .only("pk")
+            .first()
+        )
+        return str(cart.pk) if cart else ""
+
+    def post_pos(self, payload, *, client=None, cart_id=None):
+        c = client or self.client
+        data = dict(payload)
+        if cart_id is None:
+            data.setdefault("cart_id", self._current_cart_id(c))
+        else:
+            data["cart_id"] = cart_id
+        return c.post(self.url, data)
+
+    def add(self, quantity=1, book=None, client=None, cart_id=None):
+        return self.post_pos(
             {"action": "add", "book": (book or self.book).pk, "quantity": quantity},
+            client=client,
+            cart_id=cart_id,
         )
 
     def preview_post_payload(self, preview_response, *, action="create_invoice", price_overrides=None):
@@ -170,7 +194,6 @@ class POSNavigationAndAccessTests(POSBaseTestCase):
         self.assertEqual(admin_client.get(preview_url).status_code, 403)
         self.assertEqual(admin_client.post(preview_url, {"action": "create_invoice"}).status_code, 403)
 
-        # Admin sees active cart in list and can open manage page.
         list_res = admin_client.get(reverse("sales:cart_list"))
         self.assertEqual(list_res.status_code, 200)
         self.assertContains(list_res, f"Giỏ #{cart.pk}")
@@ -180,7 +203,6 @@ class POSNavigationAndAccessTests(POSBaseTestCase):
         self.assertContains(manage_res, self.book.ten_sach)
         self.assertNotContains(manage_res, "Chuyển lập hóa đơn")
 
-        # Forbidden actions for Admin on manage_cart.
         for forbidden_action in ("checkout", "add", "choose_customer", "create_customer", "retail"):
             with self.subTest(action=forbidden_action):
                 self.assertEqual(
@@ -188,7 +210,6 @@ class POSNavigationAndAccessTests(POSBaseTestCase):
                     403,
                 )
 
-        # Admin removes a line with confirmation; without confirmation is refused.
         self.assertContains(
             admin_client.post(manage_url, {"action": "remove", "line": line.pk}),
             "Vui lòng xác nhận",
@@ -212,7 +233,10 @@ class POSNavigationAndAccessTests(POSBaseTestCase):
         coworker.force_login(self.other)
 
         self.assertEqual(coworker.get(reverse("sales:invoice_preview", args=[cart.pk])).status_code, 404)
-        self.assertEqual(coworker.post(reverse("sales:invoice_preview", args=[cart.pk]), {"action": "create_invoice"}).status_code, 404)
+        self.assertEqual(
+            coworker.post(reverse("sales:invoice_preview", args=[cart.pk]), {"action": "create_invoice"}).status_code,
+            404,
+        )
         self.assertEqual(coworker.get(reverse("sales:manage_cart", args=[cart.pk])).status_code, 403)
         self.assertEqual(coworker.get(reverse("sales:cart_list")).status_code, 403)
 
@@ -226,7 +250,6 @@ class POSNavigationAndAccessTests(POSBaseTestCase):
         cart2 = Cart.objects.exclude(pk=cart1.pk).get()
         self.assertEqual(cart1.lines.get().book_id, self.book.pk)
         self.assertEqual(cart2.lines.get().book_id, self.book2.pk)
-        # First browser cannot preview second session's cart.
         self.assertEqual(
             self.client.get(reverse("sales:invoice_preview", args=[cart2.pk])).status_code,
             404,
@@ -242,7 +265,6 @@ class POSNavigationAndAccessTests(POSBaseTestCase):
             ["pos"],
         )
 
-        # Admin+Sales sees pos active on cart_list & manage_cart too.
         lead = Client()
         lead.force_login(self.admin_sales)
         self.assertEqual(_active_nav_slugs(lead.get(reverse("sales:pos"))), ["pos"])
@@ -253,7 +275,6 @@ class POSNavigationAndAccessTests(POSBaseTestCase):
         )
         self.assertEqual(_active_nav_slugs(lead.get(reverse("store_settings"))), ["store-settings"])
 
-        # Invoice pages still highlight "invoices".
         hoa_don = services.lap_hoa_don(
             nguoi_lap=self.cashier,
             ma_gio_hang="MENU-TEST-01",
@@ -284,89 +305,81 @@ class POSCartOperationTests(POSBaseTestCase):
         self.assertEqual(TonKho.objects.get(sach=self.book).so_luong_ton, 5)
 
     def test_rejects_invalid_requests_and_requires_confirmation(self):
-        self.assertContains(self.client.post(self.url, {"action": "checkout"}), "Cần thêm ít nhất một sách")
+        self.assertContains(self.post_pos({"action": "checkout"}), "Cần thêm ít nhất một sách")
         self.assertContains(self.add(0), "Số lượng phải lớn hơn 0")
         self.assertFalse(Cart.objects.exists())
 
         self.add(1)
         line = Cart.objects.get().lines.get()
-        response = self.client.post(self.url, {"action": "remove", "line": line.pk})
+        response = self.post_pos({"action": "remove", "line": line.pk})
         self.assertContains(response, "Vui lòng xác nhận")
         self.assertRedirects(
-            self.client.post(self.url, {"action": "remove", "line": line.pk, "confirmed": "1"}),
+            self.post_pos({"action": "remove", "line": line.pk, "confirmed": "1"}),
             self.url,
         )
         self.assertFalse(Cart.objects.get().lines.exists())
 
         self.add(1)
-        response = self.client.post(self.url, {"action": "clear"})
+        response = self.post_pos({"action": "clear"})
         self.assertContains(response, "Vui lòng xác nhận")
         self.assertRedirects(
-            self.client.post(self.url, {"action": "clear", "confirmed": "1"}),
+            self.post_pos({"action": "clear", "confirmed": "1"}),
             self.url,
         )
         self.assertFalse(Cart.objects.get().lines.exists())
 
     def test_create_choose_retail_customer_and_keep_input_on_error(self):
         self.add(1)
-        # Invalid customer creation keeps input and leaves form open.
-        bad_res = self.client.post(
-            self.url,
+        bad_res = self.post_pos(
             {
                 "action": "create_customer",
                 "ho_ten": "Trần Văn Bình",
                 "so_dien_thoai": "123",
                 "email": "bad-email",
-            },
+            }
         )
         self.assertEqual(bad_res.status_code, 200)
         self.assertTrue(bad_res.context["show_customer_form"])
         self.assertContains(bad_res, 'value="Trần Văn Bình"')
         self.assertContains(bad_res, 'value="123"')
 
-        # Valid customer creation assigns it to cart.
-        response = self.client.post(
-            self.url,
+        response = self.post_pos(
             {
                 "action": "create_customer",
                 "ho_ten": "Nguyễn Văn An",
                 "so_dien_thoai": "0987654321",
                 "email": "",
-            },
+            }
         )
         self.assertRedirects(response, self.url)
         cart = Cart.objects.get()
         self.assertEqual(cart.customer.ho_ten, "Nguyễn Văn An")
 
-        # Deactivated customer cannot be chosen.
         inactive = KhachHang.objects.create(
             ho_ten="Khách ngừng",
             so_dien_thoai="0901234567",
             trang_thai=TrangThaiKhachHang.NGUNG_HOAT_DONG,
         )
         self.assertContains(
-            self.client.post(self.url, {"action": "choose_customer", "customer": inactive.pk}),
+            self.post_pos({"action": "choose_customer", "customer": inactive.pk}),
             "Hồ sơ khách hàng đã ngừng hoạt động",
         )
         self.assertEqual(Cart.objects.get().customer_id, cart.customer_id)
 
-        # Switch back to retail customer.
-        self.assertRedirects(self.client.post(self.url, {"action": "retail"}), self.url)
+        self.assertRedirects(self.post_pos({"action": "retail"}), self.url)
         self.assertIsNone(Cart.objects.get().customer_id)
 
-        # Choose active customer.
         active = KhachHang.objects.create(ho_ten="Đào Thị Bình", so_dien_thoai="0912345678")
         self.assertRedirects(
-            self.client.post(self.url, {"action": "choose_customer", "customer": active.pk}),
+            self.post_pos({"action": "choose_customer", "customer": active.pk}),
             self.url,
         )
         self.assertEqual(Cart.objects.get().customer_id, active.pk)
 
-        # If chosen customer is later deactivated, POS reports it and blocks checkout.
         KhachHang.objects.filter(pk=active.pk).update(trang_thai=TrangThaiKhachHang.NGUNG_HOAT_DONG)
         self.assertContains(self.client.get(self.url), "Khách hàng đã ngừng hoạt động")
         self.assertContains(
-            self.client.post(self.url, {"action": "checkout"}),
+            self.post_pos({"action": "checkout"}),
             "Khách hàng đã ngừng hoạt động",
         )
 
@@ -379,25 +392,126 @@ class POSCartOperationTests(POSBaseTestCase):
         )
         self.assertContains(self.client.get(self.url), "đã ngừng kinh doanh")
         self.assertContains(
-            self.client.post(self.url, {"action": "quantity", "line": line.pk, "quantity": 3}),
+            self.post_pos({"action": "quantity", "line": line.pk, "quantity": 3}),
             "đã ngừng kinh doanh",
         )
         self.assertContains(
-            self.client.post(self.url, {"action": "checkout"}),
+            self.post_pos({"action": "checkout"}),
             "đã ngừng kinh doanh",
         )
         self.assertEqual(CartLine.objects.get(pk=line.pk).quantity, 2)
 
+    def test_stale_tab_cannot_modify_next_cart_or_create_customer(self):
+        """Regression test (finding 2): stale tab targeting cart 1 never acts on cart 2."""
+        customer1 = KhachHang.objects.create(ho_ten="Khách Giỏ 2", so_dien_thoai="0901000001")
+        customer2 = KhachHang.objects.create(ho_ten="Khách Khác", so_dien_thoai="0901000002")
+
+        # Tab A opens cart 1 and renders all cart forms pointing to cart 1.
+        self.assertRedirects(self.add(2, book=self.book), self.url)
+        cart1 = Cart.objects.get()
+        tab_a_page = self.client.get(self.url)
+        self.assertContains(tab_a_page, f'<input type="hidden" name="cart_id" value="{cart1.pk}">')
+
+        # Cart 1 is invoiced (e.g. in Tab B).
+        preview_url = reverse("sales:invoice_preview", args=[cart1.pk])
+        preview_res = self.client.get(preview_url)
+        _, inv_payload = self.preview_post_payload(preview_res, action="create_invoice")
+        self.assertEqual(self.client.post(preview_url, inv_payload).status_code, 302)
+        self.assertEqual(HoaDon.objects.count(), 1)
+
+        # Next sale (Cart 2) starts in the same session.
+        self.assertRedirects(self.add(1, book=self.book2), self.url)
+        cart2 = Cart.objects.filter(converted_at__isnull=True).get()
+        self.assertNotEqual(cart2.pk, cart1.pk)
+        self.assertRedirects(
+            self.post_pos({"action": "choose_customer", "customer": customer1.pk}),
+            self.url,
+        )
+        line2 = cart2.lines.get()
+
+        # Submitting EVERY form from stale Tab A (cart_id=cart1.pk) must be refused.
+        stale_actions = [
+            {"action": "add", "book": self.book.pk, "quantity": "1"},
+            {"action": "quantity", "line": str(line2.pk), "quantity": "5"},
+            {"action": "remove", "line": str(line2.pk), "confirmed": "1"},
+            {"action": "clear", "confirmed": "1"},
+            {"action": "retail"},
+            {"action": "choose_customer", "customer": customer2.pk},
+            {
+                "action": "create_customer",
+                "ho_ten": "Khách Tab Cũ",
+                "so_dien_thoai": "0909888777",
+                "email": "",
+            },
+            {"action": "checkout"},
+        ]
+        for payload in stale_actions:
+            with self.subTest(action=payload["action"]):
+                res = self.post_pos(payload, cart_id=str(cart1.pk))
+                self.assertEqual(res.status_code, 200)
+                self.assertContains(res, "không còn là giỏ đang mở")
+                self.assertContains(res, f"Giỏ #{cart2.pk}")
+                self.assertEqual(res.context["cart"].pk, cart2.pk)
+
+        # Verify database state: Cart 2 and customers are completely untouched.
+        cart2.refresh_from_db()
+        self.assertEqual(cart2.customer_id, customer1.pk)
+        self.assertIsNone(cart2.converted_at)
+        self.assertEqual(
+            list(cart2.lines.values_list("book_id", "quantity")),
+            [(self.book2.pk, 1)],
+        )
+        self.assertFalse(KhachHang.objects.filter(so_dien_thoai="0909888777").exists())
+        self.assertEqual(HoaDon.objects.count(), 1)
+
+    def test_empty_tab_cannot_silently_modify_cart_opened_meanwhile(self):
+        """Regression test (finding 2): empty-rendered page starts first sale, refuses if cart already opened."""
+        customer = KhachHang.objects.create(ho_ten="Khách Mới", so_dien_thoai="0902000001")
+
+        # Empty page renders forms with cart_id="" and can start the first sale.
+        empty_page = self.client.get(self.url)
+        self.assertContains(empty_page, '<input type="hidden" name="cart_id" value="">')
+        self.assertRedirects(self.add(1, book=self.book, cart_id=""), self.url)
+        cart1 = Cart.objects.get()
+
+        # Normal subsequent adds with current cart_id work seamlessly.
+        self.assertRedirects(self.add(2, book=self.book, cart_id=str(cart1.pk)), self.url)
+        self.assertEqual(cart1.lines.get().quantity, 3)
+
+        # Another tab that was rendered before cart1 opened submits with cart_id="".
+        for payload in (
+            {"action": "add", "book": self.book2.pk, "quantity": "1"},
+            {"action": "choose_customer", "customer": customer.pk},
+            {
+                "action": "create_customer",
+                "ho_ten": "Khách Tab Trống",
+                "so_dien_thoai": "0909777666",
+                "email": "",
+            },
+        ):
+            with self.subTest(action=payload["action"]):
+                res = self.post_pos(payload, cart_id="")
+                self.assertEqual(res.status_code, 200)
+                self.assertContains(res, "Một giỏ hàng khác đã được mở")
+                self.assertContains(res, f"Giỏ #{cart1.pk}")
+
+        # Cart 1 was not silently modified and no customer was created.
+        cart1.refresh_from_db()
+        self.assertIsNone(cart1.customer_id)
+        self.assertEqual(
+            list(cart1.lines.values_list("book_id", "quantity")),
+            [(self.book.pk, 3)],
+        )
+        self.assertFalse(KhachHang.objects.filter(so_dien_thoai="0909777666").exists())
+
     def test_store_not_configured_refuses_actions_and_links_admin_sales(self):
         StoreConfig.objects.filter(pk=1).update(revision=0)
 
-        # Sales-only sees warning, NOT settings link.
         sales_res = self.client.get(self.url)
         self.assertEqual(sales_res.status_code, 200)
         self.assertContains(sales_res, "Cửa hàng chưa được cấu hình")
         self.assertNotContains(sales_res, reverse("store_settings"))
 
-        # First cart actions are refused cleanly without creating cart or customer.
         for payload in (
             {"action": "add", "book": self.book.pk, "quantity": "1"},
             {"action": "checkout"},
@@ -409,13 +523,12 @@ class POSCartOperationTests(POSBaseTestCase):
             },
         ):
             with self.subTest(payload=payload):
-                res = self.client.post(self.url, payload)
+                res = self.post_pos(payload)
                 self.assertEqual(res.status_code, 200)
                 self.assertContains(res, "Cửa hàng chưa được cấu hình")
         self.assertFalse(Cart.objects.exists())
         self.assertFalse(KhachHang.objects.filter(so_dien_thoai="0909999999").exists())
 
-        # Admin+Sales sees link to store settings page.
         lead = Client()
         lead.force_login(self.admin_sales)
         lead_res = lead.get(self.url)
@@ -423,7 +536,6 @@ class POSCartOperationTests(POSBaseTestCase):
         self.assertContains(lead_res, "Cửa hàng chưa được cấu hình")
         self.assertContains(lead_res, reverse("store_settings"))
 
-        # Even if StoreConfig row is missing completely, never 500.
         StoreConfig.objects.all().delete()
         self.assertEqual(self.client.get(self.url).status_code, 200)
         self.assertContains(self.add(1), "Cửa hàng chưa được cấu hình")
@@ -445,17 +557,14 @@ class POSCartOperationTests(POSBaseTestCase):
             trang_thai=TrangThaiKhachHang.NGUNG_HOAT_DONG,
         )
 
-        # Book search without Vietnamese accents.
         res = self.client.get(self.url, {"book_q": "dac nhan"})
         self.assertContains(res, "Đắc Nhân Tâm")
         self.assertNotContains(res, "Lập Trình Python")
         self.assertNotContains(res, "Đắc Nhân Tâm Ngừng Bán")
 
-        # Book search by ISBN and code.
         self.assertContains(self.client.get(self.url, {"book_q": "9786041000002"}), "Lập Trình Python")
         self.assertContains(self.client.get(self.url, {"book_q": "s2"}), "Lập Trình Python")
 
-        # Customer search without Vietnamese accents and by spaced phone.
         res = self.client.get(self.url, {"customer_q": "dao thi bich"})
         self.assertContains(res, "Đào Thị Bích Ngọc")
         self.assertNotContains(res, "Đào Văn Ngừng")
@@ -468,7 +577,6 @@ class POSCartOperationTests(POSBaseTestCase):
         cart = Cart.objects.get()
         line = cart.lines.get()
 
-        # Huge cart IDs -> 404.
         huge_id = 999999999999999999999999999
         self.assertEqual(
             self.client.get(reverse("sales:invoice_preview", args=[huge_id])).status_code,
@@ -481,7 +589,6 @@ class POSCartOperationTests(POSBaseTestCase):
             404,
         )
 
-        # Bad page params on POS and cart_list -> 200.
         for bad_page in ("abc", "-1", "0", "99999999999999999999", "9" * 5000):
             with self.subTest(page=bad_page[:20]):
                 self.assertEqual(self.client.get(self.url, {"page": bad_page}).status_code, 200)
@@ -490,22 +597,23 @@ class POSCartOperationTests(POSBaseTestCase):
                     200,
                 )
 
-        # Bad POST payloads on POS -> 200 with message, never 500.
         bad_posts = [
             {},
-            {"action": "unknown"},
-            {"action": "add", "book": self.book.pk, "quantity": "abc"},
-            {"action": "add", "book": self.book.pk, "quantity": "-5"},
-            {"action": "add", "book": self.book.pk, "quantity": "9" * 5000},
-            {"action": "add", "book": "KHONG_TON_TAI", "quantity": "1"},
-            {"action": "add", "book": "S1\x00bad", "quantity": "1"},
-            {"action": "quantity", "line": "abc", "quantity": "1"},
-            {"action": "quantity", "line": "9" * 40, "quantity": "1"},
-            {"action": "quantity", "line": "999999", "quantity": "1"},
-            {"action": "quantity", "line": str(line.pk), "quantity": "0"},
-            {"action": "remove", "line": "not-an-id", "confirmed": "1"},
-            {"action": "choose_customer", "customer": "KH_BAD\x00"},
-            {"action": "choose_customer", "customer": "KH_NOPE"},
+            {"action": "unknown", "cart_id": str(cart.pk)},
+            {"action": "add", "book": self.book.pk, "quantity": "1", "cart_id": "abc"},
+            {"action": "add", "book": self.book.pk, "quantity": "1", "cart_id": "9" * 40},
+            {"action": "add", "book": self.book.pk, "quantity": "abc", "cart_id": str(cart.pk)},
+            {"action": "add", "book": self.book.pk, "quantity": "-5", "cart_id": str(cart.pk)},
+            {"action": "add", "book": self.book.pk, "quantity": "9" * 5000, "cart_id": str(cart.pk)},
+            {"action": "add", "book": "KHONG_TON_TAI", "quantity": "1", "cart_id": str(cart.pk)},
+            {"action": "add", "book": "S1\x00bad", "quantity": "1", "cart_id": str(cart.pk)},
+            {"action": "quantity", "line": "abc", "quantity": "1", "cart_id": str(cart.pk)},
+            {"action": "quantity", "line": "9" * 40, "quantity": "1", "cart_id": str(cart.pk)},
+            {"action": "quantity", "line": "999999", "quantity": "1", "cart_id": str(cart.pk)},
+            {"action": "quantity", "line": str(line.pk), "quantity": "0", "cart_id": str(cart.pk)},
+            {"action": "remove", "line": "not-an-id", "confirmed": "1", "cart_id": str(cart.pk)},
+            {"action": "choose_customer", "customer": "KH_BAD\x00", "cart_id": str(cart.pk)},
+            {"action": "choose_customer", "customer": "KH_NOPE", "cart_id": str(cart.pk)},
         ]
         for payload in bad_posts:
             with self.subTest(payload=str(payload)[:80]):
@@ -513,8 +621,7 @@ class POSCartOperationTests(POSBaseTestCase):
                 self.assertEqual(res.status_code, 200)
                 self.assertTrue(res.context["errors"])
 
-        # Quantity input keeps submitted value on error.
-        res = self.client.post(self.url, {"action": "quantity", "line": line.pk, "quantity": "99"})
+        res = self.post_pos({"action": "quantity", "line": line.pk, "quantity": "99"})
         self.assertEqual(res.status_code, 200)
         self.assertContains(res, 'value="99"')
 
@@ -524,20 +631,17 @@ class POSCartOperationTests(POSBaseTestCase):
             isbn="9786041000088",
             ten_sach="Sách Siêu Đắt",
             nam_xuat_ban=2026,
-            gia_ban_hien_hanh=600_000_000_000_000,  # 600 trillion (fits in 15 digits alone)
+            gia_ban_hien_hanh=600_000_000_000_000,
             nha_xuat_ban=self.publisher,
         )
         TonKho.objects.filter(sach=expensive).update(so_luong_ton=10)
 
-        # Adding 2 copies = 1.2 quadrillion (> 999_999_999_999_999 payment form max) -> refused.
         res = self.add(2, book=expensive)
         self.assertEqual(res.status_code, 200)
         self.assertContains(res, "vượt mức tối đa")
         self.assertFalse(Cart.objects.exists())
 
-        # Adding 1 copy succeeds (600 trillion <= 999_999_999_999_999).
         self.assertRedirects(self.add(1, book=expensive), self.url)
-        # Adding 1 more exceeds total -> refused, quantity stays 1.
         res2 = self.add(1, book=expensive)
         self.assertEqual(res2.status_code, 200)
         self.assertContains(res2, "vượt mức tối đa")
@@ -545,7 +649,6 @@ class POSCartOperationTests(POSBaseTestCase):
         line = cart.lines.get()
         self.assertEqual(line.quantity, 1)
 
-        # If book price increases above MAX_CART_TOTAL and cashier chooses new price at preview -> refused.
         Sach.objects.filter(pk=expensive.pk).update(gia_ban_hien_hanh=1_500_000_000_000_000)
         preview_url = reverse("sales:invoice_preview", args=[cart.pk])
         preview_res = self.client.get(preview_url)
@@ -567,15 +670,14 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         customer = KhachHang.objects.create(ho_ten="Nguyễn Văn An", so_dien_thoai="0901112233")
         self.assertRedirects(self.add(2), self.url)
         self.assertRedirects(
-            self.client.post(self.url, {"action": "choose_customer", "customer": customer.pk}),
+            self.post_pos({"action": "choose_customer", "customer": customer.pk}),
             self.url,
         )
         cart = Cart.objects.get()
-        # Change store config AFTER cart creation -> invoice must keep cart's snapshot!
         _configure_store(name="Nhà sách Mới", amount_per_point=5000, revision=2)
 
         preview_url = reverse("sales:invoice_preview", args=[cart.pk])
-        self.assertRedirects(self.client.post(self.url, {"action": "checkout"}), preview_url)
+        self.assertRedirects(self.post_pos({"action": "checkout"}), preview_url)
 
         preview_res = self.client.get(preview_url)
         self.assertContains(preview_res, "80.000 ₫")
@@ -588,8 +690,8 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         payment_url = reverse("sales:invoice_payment", args=[hoa_don.pk])
         self.assertRedirects(create_res, payment_url)
 
-        # Verify invoice & cart DB state before payment.
-        self.assertEqual(hoa_don.ma_gio_hang, str(cart.pk))
+        self.assertEqual(hoa_don.ma_gio_hang, cart.invoice_source_id)
+        self.assertEqual(hoa_don.ma_gio_hang, f"POS-CART-{cart.pk}")
         self.assertEqual(hoa_don.tong_thanh_toan, 80000)
         self.assertEqual(hoa_don.tham_so_diem_da_chot, 10000)
         self.assertEqual(hoa_don.khach_hang_id, customer.pk)
@@ -599,16 +701,14 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         )
         self.assertEqual(hoa_don.chi_tiet.get().don_gia_da_ghi_nhan, 40000)
         self.assertEqual(hoa_don.chi_tiet.get().so_luong, 2)
-        self.assertEqual(TonKho.objects.get(sach=self.book).so_luong_ton, 10)  # Not reduced yet.
+        self.assertEqual(TonKho.objects.get(sach=self.book).so_luong_ton, 10)
         cart.refresh_from_db()
         self.assertIsNotNone(cart.converted_at)
 
-        # Print view shows snapshot lines.
         print_res = self.client.get(reverse("sales:invoice_print", args=[hoa_don.pk]))
         for text in ("Nhà sách A", "12 Đường Sách", "0123456789", "Cảm ơn quý khách."):
             self.assertContains(print_res, text)
 
-        # Record cash payment -> stock -2, customer +8 points.
         pay_res = self.client.post(
             payment_url,
             {"phuong_thuc": "TIEN_MAT", "so_tien_khach_tra": "100000"},
@@ -636,7 +736,6 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         get_res = self.client.get(preview_url)
         self.assertContains(get_res, "Giá đã thay đổi")
 
-        # Recalculate preview with new price on book 1, old price on book 2 -> 90.000 + 60.000 = 150.000 ₫.
         recalc_res = self.client.post(
             preview_url,
             {f"price_{line1.pk}": "45000", f"price_{line2.pk}": "old"},
@@ -646,7 +745,6 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         self.assertEqual(HoaDon.objects.count(), 0)
         self.assertEqual(cart.lines.get(pk=line1.pk).unit_price, 40000)
 
-        # Create invoice keeping those exact selections.
         _, payload = self.preview_post_payload(recalc_res, action="create_invoice")
         create_res = self.client.post(preview_url, payload)
         hoa_don = HoaDon.objects.get()
@@ -655,13 +753,164 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         prices = dict(hoa_don.chi_tiet.values_list("sach_id", "don_gia_da_ghi_nhan"))
         self.assertEqual(prices, {self.book.pk: 45000, self.book2.pk: 60000})
 
+    def test_direct_create_invoice_with_changed_price_reconfirms_before_creating(self):
+        """Regression test (finding 1): selecting a different price and clicking Lập hóa đơn
+        directly must refresh the preview with the new total first, creating nothing until confirmed."""
+        self.add(2, book=self.book)
+        cart = Cart.objects.get()
+        line = cart.lines.get()
+        preview_url = reverse("sales:invoice_preview", args=[cart.pk])
+
+        # Book price increases from 40.000 to 50.000; initial preview displays 80.000 ₫.
+        Sach.objects.filter(pk=self.book.pk).update(gia_ban_hien_hanh=50000)
+        initial_res = self.client.get(preview_url)
+        self.assertContains(initial_res, "80.000 ₫")
+
+        # Cashier picks 50.000 and presses "Lập hóa đơn" directly (no JS, never saw 100.000 ₫).
+        _, first_payload = self.preview_post_payload(
+            initial_res,
+            action="create_invoice",
+            price_overrides={line.pk: "50000"},
+        )
+        reconfirm_res = self.client.post(preview_url, first_payload)
+        self.assertEqual(reconfirm_res.status_code, 200)
+        self.assertContains(reconfirm_res, "Tổng tiền đã được cập nhật")
+        self.assertContains(reconfirm_res, "100.000 ₫")
+        self.assertEqual(reconfirm_res.context["rows"][0]["selected_choice"], "new")
+        self.assertEqual(reconfirm_res.context["total"], 100000)
+        self.assertEqual(HoaDon.objects.count(), 0)
+        self.assertIsNone(Cart.objects.get(pk=cart.pk).converted_at)
+
+        # Pressing "Lập hóa đơn" again after seeing 100.000 ₫ creates the invoice for 100.000 ₫.
+        _, second_payload = self.preview_post_payload(reconfirm_res, action="create_invoice")
+        created_res = self.client.post(preview_url, second_payload)
+        hoa_don = HoaDon.objects.get()
+        self.assertRedirects(created_res, reverse("sales:invoice_payment", args=[hoa_don.pk]))
+        self.assertEqual(hoa_don.tong_thanh_toan, 100000)
+        self.assertEqual(hoa_don.chi_tiet.get().don_gia_da_ghi_nhan, 50000)
+        self.assertIsNotNone(Cart.objects.get(pk=cart.pk).converted_at)
+
+    def test_switching_back_to_old_price_from_recalculated_preview_also_reconfirms(self):
+        """Regression test (finding 1): changing selection in either direction requires seeing total."""
+        self.add(2, book=self.book)
+        cart = Cart.objects.get()
+        line = cart.lines.get()
+        preview_url = reverse("sales:invoice_preview", args=[cart.pk])
+
+        Sach.objects.filter(pk=self.book.pk).update(gia_ban_hien_hanh=50000)
+        recalc_res = self.client.post(preview_url, {f"price_{line.pk}": "50000"})
+        self.assertContains(recalc_res, "100.000 ₫")
+
+        # Switch back to "old" (80.000 ₫) and press "Lập hóa đơn" directly.
+        _, back_payload = self.preview_post_payload(
+            recalc_res,
+            action="create_invoice",
+            price_overrides={line.pk: "old"},
+        )
+        reconfirm_res = self.client.post(preview_url, back_payload)
+        self.assertEqual(reconfirm_res.status_code, 200)
+        self.assertContains(reconfirm_res, "80.000 ₫")
+        self.assertEqual(reconfirm_res.context["rows"][0]["selected_choice"], "old")
+        self.assertEqual(HoaDon.objects.count(), 0)
+        self.assertIsNone(Cart.objects.get(pk=cart.pk).converted_at)
+
+        # Submitting again creates invoice for 80.000 ₫.
+        _, confirm_payload = self.preview_post_payload(reconfirm_res, action="create_invoice")
+        self.client.post(preview_url, confirm_payload)
+        hoa_don = HoaDon.objects.get()
+        self.assertEqual(hoa_don.tong_thanh_toan, 80000)
+        self.assertEqual(hoa_don.chi_tiet.get().don_gia_da_ghi_nhan, 40000)
+
+    def test_preview_shows_current_book_title_and_detects_rename_as_stale(self):
+        """Regression test (finding 4): preview displays current catalogue title and treats rename as stale."""
+        self.add(1, book=self.book)
+        cart = Cart.objects.get()
+        preview_url = reverse("sales:invoice_preview", args=[cart.pk])
+
+        # Book renamed after being added to cart -> preview must show the current catalogue title.
+        Sach.objects.filter(pk=self.book.pk).update(ten_sach="Đắc Nhân Tâm (Ấn bản 2026)")
+        preview_res = self.client.get(preview_url)
+        self.assertEqual(preview_res.status_code, 200)
+        self.assertContains(preview_res, "Đắc Nhân Tâm (Ấn bản 2026)")
+
+        # Book renamed AGAIN after preview was displayed -> stale preview, no invoice created.
+        _, stale_payload = self.preview_post_payload(preview_res, action="create_invoice")
+        Sach.objects.filter(pk=self.book.pk).update(ten_sach="Đắc Nhân Tâm (Bản đặc biệt)")
+
+        stale_res = self.client.post(preview_url, stale_payload)
+        self.assertEqual(stale_res.status_code, 200)
+        self.assertContains(stale_res, "đã thay đổi")
+        self.assertContains(stale_res, "Đắc Nhân Tâm (Bản đặc biệt)")
+        self.assertEqual(HoaDon.objects.count(), 0)
+        self.assertIsNone(Cart.objects.get(pk=cart.pk).converted_at)
+
+        # Submitting the refreshed preview creates invoice with the exact displayed title.
+        _, fresh_payload = self.preview_post_payload(stale_res, action="create_invoice")
+        created_res = self.client.post(preview_url, fresh_payload)
+        hoa_don = HoaDon.objects.get()
+        self.assertRedirects(created_res, reverse("sales:invoice_payment", args=[hoa_don.pk]))
+        self.assertEqual(
+            ChiTietHoaDon.objects.get(hoa_don=hoa_don).ten_sach_da_ghi_nhan,
+            "Đắc Nhân Tâm (Bản đặc biệt)",
+        )
+
+    def test_source_id_does_not_collide_with_numeric_id_and_conflict_keeps_cart(self):
+        """Regression test (finding 3): numeric source ids never collide, and an unrelated
+        source-id collision reports an error and keeps the cart open instead of closing it."""
+        self.add(2, book=self.book)
+        cart1 = Cart.objects.get()
+
+        # Unrelated invoice by another cashier already holds plain numeric ma_gio_hang = str(cart1.pk).
+        unrelated_numeric = services.lap_hoa_don(
+            nguoi_lap=self.other,
+            ma_gio_hang=str(cart1.pk),
+            dong_hang=[services.DongHoaDon(self.book2.pk, 1, 60000)],
+        )
+
+        # Cart 1 checks out cleanly with its own prefixed source id.
+        preview1_url = reverse("sales:invoice_preview", args=[cart1.pk])
+        preview1_res = self.client.get(preview1_url)
+        _, payload1 = self.preview_post_payload(preview1_res, action="create_invoice")
+        res1 = self.client.post(preview1_url, payload1)
+        own_invoice = HoaDon.objects.get(ma_gio_hang=cart1.invoice_source_id)
+        self.assertNotEqual(own_invoice.pk, unrelated_numeric.pk)
+        self.assertEqual(own_invoice.nguoi_lap_id, self.cashier.pk)
+        self.assertEqual(own_invoice.tong_thanh_toan, 80000)
+        self.assertRedirects(res1, reverse("sales:invoice_payment", args=[own_invoice.pk]))
+        self.assertIsNotNone(Cart.objects.get(pk=cart1.pk).converted_at)
+
+        # Genuine resubmit still leads to cart 1's own invoice.
+        self.assertRedirects(
+            self.client.post(preview1_url, payload1),
+            reverse("sales:invoice_payment", args=[own_invoice.pk]),
+        )
+        self.assertEqual(HoaDon.objects.count(), 2)
+
+        # Even if an unrelated invoice already occupies POS-CART-<cart2.pk>, cart2 stays open!
+        self.add(1, book=self.book2)
+        cart2 = Cart.objects.filter(converted_at__isnull=True).get()
+        unrelated_prefixed = services.lap_hoa_don(
+            nguoi_lap=self.other,
+            ma_gio_hang=cart2.invoice_source_id,
+            dong_hang=[services.DongHoaDon(self.book.pk, 1, 40000)],
+        )
+
+        preview2_url = reverse("sales:invoice_preview", args=[cart2.pk])
+        preview2_res = self.client.get(preview2_url)
+        _, payload2 = self.preview_post_payload(preview2_res, action="create_invoice")
+        conflict_res = self.client.post(preview2_url, payload2)
+        self.assertEqual(conflict_res.status_code, 200)
+        self.assertContains(conflict_res, "Không thể lập hóa đơn")
+        self.assertNotContains(conflict_res, unrelated_prefixed.ma_hoa_don)
+        self.assertIsNone(Cart.objects.get(pk=cart2.pk).converted_at)
+        self.assertEqual(HoaDon.objects.count(), 3)
+
     def test_stale_price_or_tampered_price_blocks_invoice_and_refreshes_preview(self):
         self.add(2)
         cart = Cart.objects.get()
         line = cart.lines.get()
         preview_url = reverse("sales:invoice_preview", args=[cart.pk])
 
-        # Case 1: Price had NOT changed at preview time, then changes before submit.
         preview_res = self.client.get(preview_url)
         _, payload = self.preview_post_payload(preview_res, action="create_invoice")
         Sach.objects.filter(pk=self.book.pk).update(gia_ban_hien_hanh=50000)
@@ -673,9 +922,12 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         self.assertEqual(HoaDon.objects.count(), 0)
         self.assertIsNone(Cart.objects.get(pk=cart.pk).converted_at)
 
-        # Case 2: Price changed AGAIN (50000 -> 55000) after refreshed preview, even if cashier chose old or 50000.
-        _, payload_old = self.preview_post_payload(stale_res, action="create_invoice", price_overrides={line.pk: "old"})
-        _, payload_mid = self.preview_post_payload(stale_res, action="create_invoice", price_overrides={line.pk: "50000"})
+        _, payload_old = self.preview_post_payload(
+            stale_res, action="create_invoice", price_overrides={line.pk: "old"}
+        )
+        _, payload_mid = self.preview_post_payload(
+            stale_res, action="create_invoice", price_overrides={line.pk: "50000"}
+        )
         Sach.objects.filter(pk=self.book.pk).update(gia_ban_hien_hanh=55000)
 
         for label, bad_payload in (("old_after_second_change", payload_old), ("stale_new_price", payload_mid)):
@@ -686,9 +938,10 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
                 self.assertContains(res, "55.000 ₫")
                 self.assertEqual(HoaDon.objects.count(), 0)
 
-        # Case 3: Tampered price (neither cart price 40000 nor current 55000).
         fresh_res = self.client.get(preview_url)
-        _, tampered = self.preview_post_payload(fresh_res, action="create_invoice", price_overrides={line.pk: "1000"})
+        _, tampered = self.preview_post_payload(
+            fresh_res, action="create_invoice", price_overrides={line.pk: "1000"}
+        )
         tampered_res = self.client.post(preview_url, tampered)
         self.assertEqual(tampered_res.status_code, 200)
         self.assertContains(tampered_res, "không còn hợp lệ")
@@ -707,50 +960,45 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         admin_client = Client()
         admin_client.force_login(self.admin)
 
-        # 1. Admin changes quantity after preview opened.
         preview_res = self.client.get(preview_url)
         _, payload = self.preview_post_payload(preview_res, action="create_invoice")
         admin_client.post(manage_url, {"action": "quantity", "line": line1.pk, "quantity": 4})
 
         res = self.client.post(preview_url, payload)
         self.assertEqual(res.status_code, 200)
-        self.assertContains(res, "Giỏ hàng đã thay đổi")
-        self.assertContains(res, "220.000 ₫")  # 4*40000 + 1*60000
+        self.assertContains(res, "đã thay đổi")
+        self.assertContains(res, "220.000 ₫")
         self.assertEqual(HoaDon.objects.count(), 0)
 
-        # 2. Admin removes a line after preview opened.
         preview_res2 = self.client.get(preview_url)
         _, payload2 = self.preview_post_payload(preview_res2, action="create_invoice")
         admin_client.post(manage_url, {"action": "remove", "line": line2.pk, "confirmed": "1"})
 
         res2 = self.client.post(preview_url, payload2)
         self.assertEqual(res2.status_code, 200)
-        self.assertContains(res2, "Giỏ hàng đã thay đổi")
+        self.assertContains(res2, "đã thay đổi")
         self.assertContains(res2, "160.000 ₫")
         self.assertNotContains(res2, self.book2.ten_sach)
         self.assertEqual(HoaDon.objects.count(), 0)
 
-        # 3. Customer changed after preview opened.
         preview_res3 = self.client.get(preview_url)
         _, payload3 = self.preview_post_payload(preview_res3, action="create_invoice")
-        self.client.post(self.url, {"action": "choose_customer", "customer": customer.pk})
+        self.post_pos({"action": "choose_customer", "customer": customer.pk})
 
         res3 = self.client.post(preview_url, payload3)
         self.assertEqual(res3.status_code, 200)
-        self.assertContains(res3, "Giỏ hàng đã thay đổi")
+        self.assertContains(res3, "đã thay đổi")
         self.assertContains(res3, customer.ho_ten)
         self.assertEqual(HoaDon.objects.count(), 0)
 
-        # 4. Missing cart_state token is refused.
         preview_res4 = self.client.get(preview_url)
         _, payload4 = self.preview_post_payload(preview_res4, action="create_invoice")
         payload4.pop("cart_state")
         res4 = self.client.post(preview_url, payload4)
         self.assertEqual(res4.status_code, 200)
-        self.assertContains(res4, "Giỏ hàng đã thay đổi")
+        self.assertContains(res4, "đã thay đổi")
         self.assertEqual(HoaDon.objects.count(), 0)
 
-        # 5. Admin clears cart completely -> redirects to POS with empty-cart message.
         preview_res5 = self.client.get(preview_url)
         _, payload5 = self.preview_post_payload(preview_res5, action="create_invoice")
         admin_client.post(manage_url, {"action": "clear", "confirmed": "1"})
@@ -783,7 +1031,6 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         preview_res = self.client.get(preview_url)
         _, payload = self.preview_post_payload(preview_res, action="create_invoice")
 
-        # Failure when saving converted_at rolls back invoice creation too.
         with mock.patch.object(Cart, "save", side_effect=DatabaseError("db fail")):
             with self.assertLogs("apps.sales.pos_views", level="ERROR"):
                 err_res = self.client.post(preview_url, payload)
@@ -792,22 +1039,18 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         self.assertEqual(HoaDon.objects.count(), 0)
         self.assertIsNone(Cart.objects.get(pk=cart.pk).converted_at)
 
-        # Normal submit creates invoice and marks cart converted.
         res1 = self.client.post(preview_url, payload)
         hoa_don = HoaDon.objects.get()
         payment_url = reverse("sales:invoice_payment", args=[hoa_don.pk])
         self.assertRedirects(res1, payment_url)
 
-        # Double-click / resubmit leads to existing invoice, never creates a second one.
         res2 = self.client.post(preview_url, payload)
         self.assertRedirects(res2, payment_url)
         self.assertEqual(HoaDon.objects.count(), 1)
 
-        # GET preview on converted cart also leads to existing invoice.
         res3 = self.client.get(preview_url)
         self.assertRedirects(res3, payment_url)
 
-        # After invoice is paid, resubmitting preview redirects to invoice_detail.
         services.ghi_nhan_thanh_toan(
             ma_hoa_don=hoa_don.pk,
             nguoi_thuc_hien=self.cashier,
@@ -819,7 +1062,6 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
             reverse("sales:invoice_detail", args=[hoa_don.pk]),
         )
 
-        # Converted cart cannot be edited by Admin or seen in open cart list.
         admin_client = Client()
         admin_client.force_login(self.admin)
         self.assertEqual(admin_client.get(manage_url).status_code, 404)
@@ -829,7 +1071,6 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         )
         self.assertNotContains(admin_client.get(reverse("sales:cart_list")), f"Giỏ #{cart.pk}")
 
-        # Next sale starts with a new empty cart capturing updated store config.
         _configure_store(name="Nhà sách Mới", amount_per_point=20000, revision=2)
         pos_res = self.client.get(self.url)
         self.assertIsNone(pos_res.context["cart"])
@@ -844,13 +1085,12 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
     def test_lap_hoa_don_business_errors_keep_cart(self):
         customer = KhachHang.objects.create(ho_ten="Phạm Văn Dũng", so_dien_thoai="0903334455")
         self.add(2)
-        self.client.post(self.url, {"action": "choose_customer", "customer": customer.pk})
+        self.post_pos({"action": "choose_customer", "customer": customer.pk})
         cart = Cart.objects.get()
         preview_url = reverse("sales:invoice_preview", args=[cart.pk])
         preview_res = self.client.get(preview_url)
         _, payload = self.preview_post_payload(preview_res, action="create_invoice")
 
-        # 1. Out of stock at checkout time.
         TonKho.objects.filter(sach=self.book).update(so_luong_ton=1)
         res_stock = self.client.post(preview_url, payload, follow=True)
         self.assertRedirects(res_stock, self.url)
@@ -859,7 +1099,6 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         self.assertIsNone(Cart.objects.get(pk=cart.pk).converted_at)
         TonKho.objects.filter(sach=self.book).update(so_luong_ton=10)
 
-        # 2. Book discontinued at checkout time.
         Sach.objects.filter(pk=self.book.pk).update(trang_thai_kinh_doanh=TrangThaiKinhDoanh.NGUNG_KINH_DOANH)
         res_stopped = self.client.post(preview_url, payload, follow=True)
         self.assertRedirects(res_stopped, self.url)
@@ -868,7 +1107,6 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         self.assertIsNone(Cart.objects.get(pk=cart.pk).converted_at)
         Sach.objects.filter(pk=self.book.pk).update(trang_thai_kinh_doanh=TrangThaiKinhDoanh.DANG_KINH_DOANH)
 
-        # 3. Customer deactivated at checkout time.
         KhachHang.objects.filter(pk=customer.pk).update(trang_thai=TrangThaiKhachHang.NGUNG_HOAT_DONG)
         res_inactive = self.client.post(preview_url, payload, follow=True)
         self.assertRedirects(res_inactive, self.url)
@@ -877,7 +1115,6 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         self.assertIsNone(Cart.objects.get(pk=cart.pk).converted_at)
         KhachHang.objects.filter(pk=customer.pk).update(trang_thai=TrangThaiKhachHang.DANG_HOAT_DONG)
 
-        # 4. System busy (HeThongDangBanError).
         with mock.patch(
             "apps.sales.services.lap_hoa_don",
             side_effect=services.HeThongDangBanError(),
@@ -891,14 +1128,12 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
 
 class POSSessionCleanupAndUIAndQueryTests(POSBaseTestCase):
     def test_logout_and_expired_session_remove_only_open_carts(self):
-        # 1. Logout removes open cart, keeps converted cart.
         self.add(1)
         converted = Cart.objects.get()
         preview_res = self.client.get(reverse("sales:invoice_preview", args=[converted.pk]))
         _, payload = self.preview_post_payload(preview_res, action="create_invoice")
         self.client.post(reverse("sales:invoice_preview", args=[converted.pk]), payload)
 
-        # Open a new cart in the same session, then log out.
         self.add(1, book=self.book2)
         open_cart = Cart.objects.filter(converted_at__isnull=True).get()
         self.assertRedirects(self.client.post(reverse("logout")), reverse("login"))
@@ -907,7 +1142,6 @@ class POSSessionCleanupAndUIAndQueryTests(POSBaseTestCase):
         converted.refresh_from_db()
         self.assertIsNone(converted.session_id)
 
-        # 2. Expired session cleanup via clearsessions removes open cart, keeps converted cart.
         self.client.force_login(self.cashier)
         self.add(1)
         open2 = Cart.objects.filter(converted_at__isnull=True).get()
@@ -949,6 +1183,33 @@ class POSSessionCleanupAndUIAndQueryTests(POSBaseTestCase):
         self.assertContains(list_res, "list-table--cards")
         self.assertContains(list_res, "80.000 ₫")
 
+    def test_pos_search_forms_avoid_ui_form_flex_conflict(self):
+        """Regression test (finding 5): POS search bars must not combine .ui-form and .pos-search."""
+        pos_res = self.client.get(self.url)
+        html = pos_res.content.decode("utf-8")
+        self.assertIsNone(
+            re.search(r'class="[^"]*\bui-form\b[^"]*\bpos-search\b[^"]*"', html)
+        )
+        self.assertIsNone(
+            re.search(r'class="[^"]*\bpos-search\b[^"]*\bui-form\b[^"]*"', html)
+        )
+        self.assertContains(pos_res, 'class="pos-search-form"', count=2)
+        self.assertContains(pos_res, 'class="pos-search"', count=2)
+
+        pos_css = (settings.BASE_DIR / "static" / "css" / "pos.css").read_text(encoding="utf-8")
+        search_rule = re.search(r"\.pos-search\s*\{([^}]*)\}", pos_css)
+        self.assertIsNotNone(search_rule)
+        self.assertIn("flex-direction: row", search_rule.group(1))
+        self.assertIn("align-items: flex-end", search_rule.group(1))
+        mobile_block = pos_css.split("@media (max-width: 639.98px)", 1)[1]
+        self.assertIn("flex-direction: column", mobile_block)
+        self.assertIn("flex: 0 0 auto", mobile_block)
+
+        settings_css = (settings.BASE_DIR / "static" / "css" / "store-settings.css").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotRegex(settings_css, r"\.store-settings\s*,")
+
     def test_no_n_plus_one_queries_on_pos_cart_list_and_preview(self):
         extra_books = []
         for idx in range(1, 9):
@@ -963,7 +1224,6 @@ class POSSessionCleanupAndUIAndQueryTests(POSBaseTestCase):
             TonKho.objects.filter(sach=book).update(so_luong_ton=10)
             extra_books.append(book)
 
-        # Measure POS & preview with 1 line.
         self.add(1, book=extra_books[0])
         cart = Cart.objects.get()
         with self.assertNumQueries(8):
@@ -974,7 +1234,6 @@ class POSSessionCleanupAndUIAndQueryTests(POSBaseTestCase):
                 200,
             )
 
-        # Add 7 more lines -> exact same query counts on POS and preview!
         for book in extra_books[1:]:
             self.add(1, book=book)
         with self.assertNumQueries(8):
@@ -985,7 +1244,6 @@ class POSSessionCleanupAndUIAndQueryTests(POSBaseTestCase):
                 200,
             )
 
-        # Measure cart_list with 1 open cart vs 6 open carts -> exact same query count!
         admin_client = Client()
         admin_client.force_login(self.admin)
         with self.assertNumQueries(5):
@@ -1131,7 +1389,7 @@ class POSConcurrencyTests(SQLiteNhieuLuongMixin, TransactionTestCase):
                     user=u,
                     session_key=s.pk,
                     action="add",
-                    data={"book": self.book.pk, "quantity": "3"},
+                    data={"book": self.book.pk, "quantity": "3", "cart_id": ""},
                 )
                 for user, session in cashiers
             ]
