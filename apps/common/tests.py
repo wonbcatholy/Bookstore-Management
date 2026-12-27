@@ -884,7 +884,7 @@ class UiKitAndComponentTests(TestCase):
                 html = render_to_string("components/status_badge.html", ctx).strip()
                 self.assertEqual(html, expected)
 
-    def test_ui_kit_shows_warning_badge_list_card_pattern_and_readme_docs(self):
+    def test_ui_kit_shows_warning_badge_list_card_pattern_and_frontend_docs(self):
         self.client.force_login(self.user)
         response = self.client.get(reverse("ui_kit"))
         self.assertEqual(response.status_code, 200)
@@ -906,11 +906,11 @@ class UiKitAndComponentTests(TestCase):
         self.assertIn('role="cell"', html)
         self.assertIn('data-label="Giá trị"', html)
 
-        readme = (settings.BASE_DIR / "README.md").read_text(encoding="utf-8")
-        self.assertIn("status_badge.html", readme)
-        self.assertIn(".list-filter-bar", readme)
-        self.assertIn(".list-table--cards", readme)
-        self.assertIn("data-label", readme)
+        guide = (settings.BASE_DIR / "docs" / "frontend.md").read_text(encoding="utf-8")
+        self.assertIn("status_badge.html", guide)
+        self.assertIn(".list-filter-bar", guide)
+        self.assertIn(".list-table--cards", guide)
+        self.assertIn("data-label", guide)
 
     def test_pagination_component_numbered_ellipsis_current_and_single_page(self):
         from django.core.paginator import Paginator
