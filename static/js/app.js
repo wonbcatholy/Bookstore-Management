@@ -495,8 +495,12 @@
     // hidden <input type="date">); the chosen day is written back as dd/mm/yyyy.
     // Typing by hand still works and the server keeps validating the text.
     function dmyToIso(text) {
-        var m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((text || "").trim());
-        return m ? m[3] + "-" + m[2] + "-" + m[1] : "";
+        var trimmed = (text || "").trim();
+        var m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(trimmed);
+        if (m) {
+            return m[3] + "-" + m[2] + "-" + m[1];
+        }
+        return /^(\d{4})-(\d{2})-(\d{2})$/.test(trimmed) ? trimmed : "";
     }
 
     function isoToDmy(iso) {

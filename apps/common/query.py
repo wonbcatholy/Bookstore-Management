@@ -4,6 +4,8 @@ from datetime import date
 import re
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DMY_DATE_RE = re.compile(r"^([0-9]{2})/([0-9]{2})/([0-9]{4})$")
+_ASCII_ISO_DATE_RE = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})$")
 _MAX_PAGE_DIGITS = 9
 
 
@@ -57,3 +59,33 @@ def clean_iso_date(raw_value) -> date | None:
         return date.fromisoformat(value)
     except ValueError:
         return None
+
+
+def clean_date(raw_value) -> date | None:
+    """Parse a strict ``dd/mm/yyyy`` or ``YYYY-MM-DD`` date string, or ``None``."""
+    if not isinstance(raw_value, str):
+        return None
+    value = raw_value.strip()
+    dmy_match = _DMY_DATE_RE.fullmatch(value)
+    if dmy_match:
+        day, month, year = (
+            int(dmy_match.group(1)),
+            int(dmy_match.group(2)),
+            int(dmy_match.group(3)),
+        )
+        try:
+            return date(year, month, day)
+        except ValueError:
+            return None
+    iso_match = _ASCII_ISO_DATE_RE.fullmatch(value)
+    if iso_match:
+        year, month, day = (
+            int(iso_match.group(1)),
+            int(iso_match.group(2)),
+            int(iso_match.group(3)),
+        )
+        try:
+            return date(year, month, day)
+        except ValueError:
+            return None
+    return None

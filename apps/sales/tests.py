@@ -880,10 +880,10 @@ class HoaDonViewTests(SalesTestBase):
 
         self.login(self.admin)
         list_url = reverse("sales:invoice_list")
-        # Non-ISO US-style dates accepted by HoaDonSearchForm (%m/%d/%Y).
+        # dd/mm/yyyy dates accepted by HoaDonSearchForm and preserved across links & CSV.
         res = self.client.get(
             list_url,
-            {"tu_ngay": "12/20/2026", "den_ngay": "12/25/2026"},
+            {"tu_ngay": "20/12/2026", "den_ngay": "25/12/2026"},
         )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.context["page_obj"].paginator.count, 22)
@@ -951,7 +951,7 @@ class HoaDonViewTests(SalesTestBase):
         # 4. Invalid list filter keeps CSV export empty (never widens export).
         inv_res = self.client.get(
             list_url,
-            {"tu_ngay": "12/25/2026", "den_ngay": "12/20/2026", "next": "https://evil.example"},
+            {"tu_ngay": "25/12/2026", "den_ngay": "20/12/2026", "next": "https://evil.example"},
         )
         inv_csv_match = re.search(
             r'<a[^>]*href="([^"]+)"[^>]*>Xuất danh sách \(CSV\)</a>',
@@ -989,6 +989,40 @@ class HoaDonViewTests(SalesTestBase):
                 )
                 self.assertNotIn("chưa được thanh toán", html.lower())
                 self.assertIn("Hóa đơn đã được thanh toán", html)
+
+    def test_invoice_filter_dmy_picker_iso_compat_and_invalid_date_messages(self):
+        from apps.common.forms import INVALID_DATE_FORMAT_MESSAGE
+
+        self.login(self.admin)
+        list_url = reverse("sales:invoice_list")
+
+        res_get = self.client.get(list_url)
+        self.assertEqual(res_get.status_code, 200)
+        self.assertContains(res_get, 'data-date-picker="dmy"', count=2)
+        self.assertContains(res_get, 'placeholder="dd/mm/yyyy"', count=2)
+        self.assertNotContains(res_get, 'type="date"')
+
+        # Valid ISO query string is accepted and rendered back in dd/mm/yyyy.
+        res_iso = self.client.get(
+            list_url, {"tu_ngay": "2026-12-01", "den_ngay": "2026-12-27"}
+        )
+        self.assertEqual(res_iso.status_code, 200)
+        self.assertContains(res_iso, 'value="01/12/2026"')
+        self.assertContains(res_iso, 'value="27/12/2026"')
+
+        # Invalid dates show one Vietnamese dd/mm/yyyy field error and keep typed text.
+        for bad_date in ("31/02/2026", "2026-02-30", "abc"):
+            with self.subTest(bad_date=bad_date):
+                res_bad = self.client.get(list_url, {"tu_ngay": bad_date})
+                self.assertEqual(res_bad.status_code, 200)
+                self.assertEqual(
+                    res_bad.context["search_form"].errors["tu_ngay"],
+                    [INVALID_DATE_FORMAT_MESSAGE],
+                )
+                self.assertEqual(res_bad.context["invoices"], [])
+                self.assertContains(res_bad, 'id="id_tu_ngay_error"')
+                self.assertContains(res_bad, INVALID_DATE_FORMAT_MESSAGE)
+                self.assertContains(res_bad, f'value="{bad_date}"')
 
 
 class SeedInvoicesTests(TestCase):

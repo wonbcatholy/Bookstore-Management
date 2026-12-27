@@ -1,10 +1,9 @@
 from django import forms
 
+from apps.common.forms import DmyDateField, Time24Field
+
 from . import services
 from .models import Employee
-
-DATE = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
-TIME = forms.TimeInput(attrs={"type": "time", "step": "1"}, format="%H:%M:%S")
 
 
 class _SafeModelChoiceField(forms.ModelChoiceField):
@@ -36,7 +35,7 @@ class EmployeeForm(forms.Form):
         max_length=15,
         widget=forms.TextInput(attrs={"placeholder": "Ví dụ: 0901234567"}),
     )
-    hire_date = forms.DateField(label="Ngày vào làm", widget=DATE)
+    hire_date = DmyDateField(label="Ngày vào làm")
     citizen_id = forms.CharField(
         label="CCCD",
         max_length=12,
@@ -57,12 +56,12 @@ class StopForm(forms.Form):
         max_length=255,
         widget=forms.TextInput(attrs={"placeholder": "Nhập lý do ngừng hoạt động"}),
     )
-    stop_date = forms.DateField(label="Ngày nghỉ", widget=DATE)
+    stop_date = DmyDateField(label="Ngày nghỉ")
 
 
 class DateRangeForm(forms.Form):
-    date_from = forms.DateField(label="Từ ngày", widget=DATE, required=False)
-    date_to = forms.DateField(label="Đến ngày", widget=DATE, required=False)
+    date_from = DmyDateField(label="Từ ngày", required=False)
+    date_to = DmyDateField(label="Đến ngày", required=False)
 
     def __init__(self, *args, default_from=None, default_to=None, **kwargs):
         self.default_from = default_from
@@ -106,9 +105,9 @@ class AdjustForm(forms.Form):
         queryset=Employee.objects.all(),
         empty_label="— Chọn nhân viên —",
     )
-    work_date = forms.DateField(label="Ngày", widget=DATE)
-    check_in = forms.TimeField(label="Giờ vào", widget=TIME)
-    check_out = forms.TimeField(label="Giờ ra", widget=TIME)
+    work_date = DmyDateField(label="Ngày")
+    check_in = Time24Field(label="Giờ vào", allow_seconds=True)
+    check_out = Time24Field(label="Giờ ra", allow_seconds=True)
     reason = forms.CharField(
         label="Lý do",
         max_length=255,

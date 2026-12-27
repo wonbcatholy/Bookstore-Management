@@ -11,11 +11,12 @@ from django.views.decorators.http import require_POST
 
 from apps.accounts.permissions import perm_required
 from apps.common.exceptions import BusinessError
+from apps.common.forms import normalize_dmy_filter_display
 from apps.common.models import AuditLog
 from apps.common.query import (
     append_query,
     clean_choice,
-    clean_iso_date,
+    clean_date,
     clean_positive_int,
     clean_positive_page,
     clean_search_text,
@@ -184,8 +185,8 @@ def _extract_attendance_return_context(
     default_to: date,
 ) -> dict:
     employee_id = clean_positive_int(params.get("list_employee"))
-    date_from = clean_iso_date(params.get("list_date_from"))
-    date_to = clean_iso_date(params.get("list_date_to"))
+    date_from = clean_date(params.get("list_date_from"))
+    date_to = clean_date(params.get("list_date_to"))
     if date_from or date_to:
         effective_from = date_from or default_from
         effective_to = date_to or default_to
@@ -396,6 +397,7 @@ def attendance_me(request):
         filter_query = ""
         is_filtered = True
     elif form.is_bound:
+        normalize_dmy_filter_display(form, ("date_from", "date_to"))
         cleaned_from = form.cleaned_data["date_from"]
         cleaned_to = form.cleaned_data["date_to"]
         df = cleaned_from or default_df
@@ -482,6 +484,7 @@ def attendance_manage(request):
         filter_query = ""
         is_filtered = True
     elif form.is_bound:
+        normalize_dmy_filter_display(form, ("date_from", "date_to"))
         cleaned_emp = form.cleaned_data["employee"]
         cleaned_from = form.cleaned_data["date_from"]
         cleaned_to = form.cleaned_data["date_to"]
@@ -548,7 +551,7 @@ def attendance_adjust(request):
     initial = {}
     emp_id_str = clean_positive_int(request.GET.get("employee"))
     emp_id = int(emp_id_str) if emp_id_str else None
-    work_date = clean_iso_date(request.GET.get("work_date"))
+    work_date = clean_date(request.GET.get("work_date"))
     if emp_id is not None:
         initial["employee"] = emp_id
     if work_date is not None:
