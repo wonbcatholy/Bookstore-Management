@@ -1200,3 +1200,117 @@ class QueryHelperTests(TestCase):
         self.assertEqual(clean_positive_page("1"), "")
         self.assertEqual(clean_positive_page("2"), "2")
         self.assertEqual(clean_positive_page("١٢"), "")
+
+    def test_clean_date_accepts_dmy_and_iso_and_rejects_invalid(self):
+        from datetime import date
+        from apps.common.query import clean_date
+
+        self.assertEqual(clean_date("27/12/2026"), date(2026, 12, 27))
+        self.assertEqual(clean_date(" 2026-12-27 "), date(2026, 12, 27))
+        self.assertEqual(clean_date("01/01/0001"), date(1, 1, 1))
+        self.assertEqual(clean_date("31/12/9999"), date(9999, 12, 31))
+        for bad in (None, "", "   ", "31/02/2026", "2026-02-30", "1/12/2026", "abc", "٢٧/١٢/٢٠٢٦"):
+            with self.subTest(bad=bad):
+                self.assertIsNone(clean_date(bad))
+
+
+class SharedDateTimeFieldTests(TestCase):
+    def test_dmy_date_field_renders_dmy_accepts_dmy_and_iso_and_validates(self):
+        from datetime import date
+        from apps.common.forms import DmyDateField
+
+        class SampleDateForm(forms.Form):
+            ngay = DmyDateField(label="Ngày thử nghiệm")
+
+        initial_form = SampleDateForm(initial={"ngay": date(2026, 12, 27)})
+        html = render_to_string("components/form_field.html", {"field": initial_form["ngay"]})
+        self.assertIn('type="text"', html)
+        self.assertNotIn('type="date"', html)
+        self.assertIn('data-date-picker="dmy"', html)
+        self.assertIn('placeholder="dd/mm/yyyy"', html)
+        self.assertNotIn('inputmode="numeric"', html)
+        self.assertNotIn('inputmode="decimal"', html)
+        self.assertIn('value="27/12/2026"', html)
+        self.assertIn('<label class="form-label" for="id_ngay">', html)
+        self.assertIn('<span class="form-required" aria-hidden="true"> *</span>', html)
+
+        # Year < 1000 still formats with 4-digit year.
+        min_form = SampleDateForm(initial={"ngay": date(1, 1, 1)})
+        self.assertIn('value="01/01/0001"', str(min_form["ngay"]))
+
+        for raw, expected in (("27/12/2026", date(2026, 12, 27)), ("2026-12-27", date(2026, 12, 27))):
+            with self.subTest(raw=raw):
+                valid_form = SampleDateForm(data={"ngay": raw})
+                self.assertTrue(valid_form.is_valid())
+                self.assertEqual(valid_form.cleaned_data["ngay"], expected)
+
+        for bad in ("31/02/2026", "2026-02-30", "abc", "12/20/2026", "1/12/2026"):
+            with self.subTest(bad=bad):
+                bad_form = SampleDateForm(data={"ngay": bad})
+                self.assertFalse(bad_form.is_valid())
+                self.assertEqual(
+                    bad_form.errors["ngay"],
+                    ["Định dạng ngày không hợp lệ. Vui lòng nhập theo dd/mm/yyyy."],
+                )
+                err_html = render_to_string("components/form_field.html", {"field": bad_form["ngay"]})
+                self.assertIn(f'value="{bad}"', err_html)
+                self.assertIn('aria-invalid="true"', err_html)
+                self.assertIn('aria-describedby="id_ngay_error"', err_html)
+
+    def test_time24_field_hm_and_hms_rendering_and_validation(self):
+        from datetime import time
+        from apps.common.forms import Time24Field
+
+        class SampleTimeForm(forms.Form):
+            hm = Time24Field(label="Giờ ngắn")
+            hms = Time24Field(label="Giờ chi tiết", allow_seconds=True)
+
+        init_form = SampleTimeForm(initial={"hm": time(17, 0), "hms": time(8, 1, 10)})
+        hm_html = render_to_string("components/form_field.html", {"field": init_form["hm"]})
+        hms_html = render_to_string("components/form_field.html", {"field": init_form["hms"]})
+        self.assertIn('type="text"', hm_html)
+        self.assertNotIn('type="time"', hm_html)
+        self.assertNotIn('inputmode="numeric"', hm_html)
+        self.assertNotIn('inputmode="decimal"', hm_html)
+        self.assertIn('value="17:00"', hm_html)
+        self.assertNotIn("PM", hm_html)
+        self.assertIn('type="text"', hms_html)
+        self.assertNotIn('type="time"', hms_html)
+        self.assertNotIn('inputmode="numeric"', hms_html)
+        self.assertNotIn('inputmode="decimal"', hms_html)
+        self.assertIn('value="08:01:10"', hms_html)
+
+        valid = SampleTimeForm(data={"hm": "17:00", "hms": "17:00"})
+        self.assertTrue(valid.is_valid())
+        self.assertEqual(valid.cleaned_data["hm"], time(17, 0))
+        self.assertEqual(valid.cleaned_data["hms"], time(17, 0, 0))
+
+        valid_sec = SampleTimeForm(data={"hm": "08:00", "hms": "08:01:10"})
+        self.assertTrue(valid_sec.is_valid())
+        self.assertEqual(valid_sec.cleaned_data["hms"], time(8, 1, 10))
+
+        for bad_hm in ("25:00", "24:00", "abc", "05:00 PM", "08:01:10"):
+            with self.subTest(bad_hm=bad_hm):
+                f = SampleTimeForm(data={"hm": bad_hm, "hms": "08:00"})
+                self.assertFalse(f.is_valid())
+                self.assertEqual(
+                    f.errors["hm"],
+                    [
+                        "Định dạng giờ không hợp lệ. "
+                        "Vui lòng nhập theo HH:MM (24 giờ, ví dụ 17:00)."
+                    ],
+                )
+
+        for bad_hms in ("25:00", "08:01:60", "abc", "05:00 PM"):
+            with self.subTest(bad_hms=bad_hms):
+                f = SampleTimeForm(data={"hm": "08:00", "hms": bad_hms})
+                self.assertFalse(f.is_valid())
+                self.assertEqual(
+                    f.errors["hms"],
+                    [
+                        "Định dạng giờ không hợp lệ. "
+                        "Vui lòng nhập theo HH:MM hoặc HH:MM:SS "
+                        "(24 giờ, ví dụ 17:00 hoặc 08:01:10)."
+                    ],
+                )
+

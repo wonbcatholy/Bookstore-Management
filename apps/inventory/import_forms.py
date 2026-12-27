@@ -1,7 +1,6 @@
 """Forms and line formset for CN10 import receipt filtering, drafts, and cancel."""
 
 from datetime import date
-import re
 
 from django import forms
 from django.forms import BaseFormSet, formset_factory
@@ -9,6 +8,10 @@ from django.forms import BaseFormSet, formset_factory
 from apps.books.forms import CategoryMultiSelectWidget
 from apps.books.search import format_vnd
 from apps.books.services import STRICT_INT_PATTERN
+from apps.common.forms import (
+    DATE_DMY_PATTERN,
+    parse_dmy_date as _parse_common_dmy_date,
+)
 from apps.inventory.import_services import (
     BOOK_NOT_FOUND_ERROR_MESSAGE,
     DUPLICATE_BOOK_ERROR_MESSAGE,
@@ -32,7 +35,6 @@ from apps.inventory.supplier_services import (
     normalize_optional_text,
 )
 
-DATE_DMY_PATTERN = re.compile(r"^([0-9]{2})/([0-9]{2})/([0-9]{4})$")
 LINE_FORMSET_PREFIX = "lines"
 LINE_FORMSET_ABSOLUTE_MAX = MAX_IMPORT_LINES + 50
 LINE_FIELD_NAMES: tuple[str, str, str] = ("ma_sach", "so_luong", "don_gia_nhap")
@@ -52,19 +54,12 @@ class _StatusMultipleChoiceField(forms.MultipleChoiceField):
 
 def parse_dmy_date(raw_value: str) -> date | None:
     """Strictly parse a ``dd/mm/yyyy`` date string, raising ``ValidationError`` otherwise."""
-    text = (raw_value or "").strip()
-    if not text:
-        return None
-    match = DATE_DMY_PATTERN.fullmatch(text)
-    if not match:
-        raise forms.ValidationError(INVALID_DATE_FORMAT_MESSAGE, code="invalid_date")
-    day, month, year = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
-    try:
-        return date(year, month, day)
-    except ValueError as exc:
-        raise forms.ValidationError(
-            INVALID_DATE_FORMAT_MESSAGE, code="invalid_date"
-        ) from exc
+    return _parse_common_dmy_date(
+        raw_value,
+        allow_iso=False,
+        error_message=INVALID_DATE_FORMAT_MESSAGE,
+        code="invalid_date",
+    )
 
 
 class ImportReceiptFilterForm(forms.Form):

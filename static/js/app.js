@@ -492,11 +492,45 @@
     });
     // Date picker for dd/mm/yyyy text inputs: <input data-date-picker="dmy">.
     // Clicking or focusing the field opens the browser's native calendar (via a
-    // hidden <input type="date">); the chosen day is written back as dd/mm/yyyy.
-    // Typing by hand still works and the server keeps validating the text.
+    // hidden <input type="date">); choosing a day writes dd/mm/yyyy and
+    // choosing Clear empties the field. Typing by hand still works and the
+    // server keeps validating the text.
+    function isValidYmd(year, month, day) {
+        if (year < 1) {
+            return false;
+        }
+        var d = new Date(0);
+        d.setUTCFullYear(year, month - 1, day);
+        return (
+            d.getUTCFullYear() === year &&
+            d.getUTCMonth() + 1 === month &&
+            d.getUTCDate() === day
+        );
+    }
+
     function dmyToIso(text) {
-        var m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((text || "").trim());
-        return m ? m[3] + "-" + m[2] + "-" + m[1] : "";
+        var trimmed = (text || "").trim();
+        var m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(trimmed);
+        if (m) {
+            return isValidYmd(
+                parseInt(m[3], 10),
+                parseInt(m[2], 10),
+                parseInt(m[1], 10)
+            )
+                ? m[3] + "-" + m[2] + "-" + m[1]
+                : "";
+        }
+        var iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+        if (iso) {
+            return isValidYmd(
+                parseInt(iso[1], 10),
+                parseInt(iso[2], 10),
+                parseInt(iso[3], 10)
+            )
+                ? trimmed
+                : "";
+        }
+        return "";
     }
 
     function isoToDmy(iso) {
@@ -535,6 +569,11 @@
             }
         });
         probe.addEventListener("change", function () {
+            if (probe.value === "") {
+                textInput.value = "";
+                textInput.dispatchEvent(new Event("change", { bubbles: true }));
+                return;
+            }
             var value = isoToDmy(probe.value);
             if (value) {
                 textInput.value = value;
