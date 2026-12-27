@@ -1487,3 +1487,59 @@ class AccountViewsTests(TestCase):
         self.assertFalse(other_admin.is_superuser)
         self.assertEqual(list(other_admin.groups.values_list("name", flat=True)), [SALES])
         self.assertEqual(get_user_roles(other_admin), {SALES})
+
+    def test_user_create_short_password_shows_vietnamese_messages_and_keeps_all_validators(self):
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        url = reverse("accounts:user_create")
+
+        res = self.client.post(
+            url,
+            {
+                "username": "short_pw_user",
+                "email": "shortpw@example.test",
+                "password": "123",
+                "employee": str(self.free_emp.pk),
+                "role": SALES,
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "data-error-summary")
+        self.assertContains(res, 'id="id_password_error"')
+        self.assertContains(
+            res, "Mật khẩu quá ngắn. Mật khẩu phải chứa ít nhất 8 ký tự."
+        )
+        self.assertContains(res, "Mật khẩu này quá phổ biến.")
+        self.assertContains(res, "Mật khẩu này hoàn toàn là số.")
+        self.assertNotContains(res, "This password is too short")
+        self.assertFalse(User.objects.filter(username="short_pw_user").exists())
+
+        # Direct validate_password calls use the same Vietnamese messages for all validators.
+        with self.assertRaises(ValidationError) as ctx_short_only:
+            validate_password("K9m!qR2")
+        self.assertEqual(
+            ctx_short_only.exception.messages,
+            ["Mật khẩu quá ngắn. Mật khẩu phải chứa ít nhất 8 ký tự."],
+        )
+
+        # Exactly 8 strong characters passes.
+        validate_password("K9m!qR2z")
+
+        with self.assertRaises(ValidationError) as ctx_common:
+            validate_password("password")
+        self.assertIn("Mật khẩu này quá phổ biến.", ctx_common.exception.messages)
+
+        with self.assertRaises(ValidationError) as ctx_numeric:
+            validate_password("84729104")
+        self.assertIn("Mật khẩu này hoàn toàn là số.", ctx_numeric.exception.messages)
+
+        with self.assertRaises(ValidationError) as ctx_similar:
+            validate_password("freshuser1", user=User(username="freshuser"))
+        self.assertTrue(
+            any("quá giống" in msg for msg in ctx_similar.exception.messages),
+            ctx_similar.exception.messages,
+        )
+
