@@ -66,7 +66,19 @@ Kết quả: không có lỗi. Nút “×” nằm trong ô chọn tác giả/th
 | GD-06 | Thấp | Đăng nhập bỏ trống dùng thông báo có sẵn của trình duyệt, nên theo ngôn ngữ trình duyệt (“Please fill out this field.”) | Bấm Đăng nhập khi để trống | USA-02 |
 | GD-07 | Thấp | Tên khách 255 ký tự liền không khoảng trắng làm trang chi tiết cuộn ngang | Tạo khách với tên 255 chữ N | COM-02 |
 
-Các vấn đề trên chưa được sửa.
+Các mục 1–5 ghi kết quả của lần kiểm thử đầu, trước khi sửa lỗi.
+
+### Kiểm tra lại sau khi sửa
+
+GD-01, GD-02 và GD-03 đã được sửa ở nhánh `fix/ui-validation` (commit `5d77e4a`). GD-04 đến GD-07 chưa sửa.
+
+| Mã | Kết quả sau khi sửa |
+| --- | --- |
+| GD-01 | Thông báo: “Mật khẩu quá ngắn. Mật khẩu phải chứa ít nhất 8 ký tự.” Mật khẩu giống tên đăng nhập hoặc email cũng bị từ chối |
+| GD-02 | Ô ngày luôn hiện `dd/mm/yyyy`, ô giờ luôn hiện 24 giờ; link cũ dạng `yyyy-mm-dd` vẫn dùng được |
+| GD-03 | Mọi lỗi hiện cùng lúc, ngay tại từng trường |
+
+Chạy lại trên cả 4 trình duyệt: 62/62 kịch bản đạt trên mỗi trình duyệt, bố cục ở hai độ phân giải không có lỗi mới. Bộ test Django của nhánh sửa lỗi: 608/608 đạt. Nút Xóa của lịch chọn ngày mới được kiểm tra bằng sự kiện giả lập, cần bấm thử trên trình duyệt có cửa sổ.
 
 ## 6. Giới hạn và phần chưa thực hiện
 
