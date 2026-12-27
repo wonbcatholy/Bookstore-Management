@@ -1498,7 +1498,14 @@ class StaffViewsTests(TestCase):
 
     def test_staff_date_and_time_inputs_use_locale_independent_dmy_and_24h_formats(self):
         from django.urls import reverse
-        from apps.common.forms import INVALID_DATE_FORMAT_MESSAGE, INVALID_TIME_HMS_MESSAGE
+
+        expected_date_error = (
+            "Định dạng ngày không hợp lệ. Vui lòng nhập theo dd/mm/yyyy."
+        )
+        expected_time_error = (
+            "Định dạng giờ không hợp lệ. Vui lòng nhập theo HH:MM hoặc HH:MM:SS "
+            "(24 giờ, ví dụ 17:00 hoặc 08:01:10)."
+        )
 
         self.client.force_login(self.admin)
 
@@ -1557,7 +1564,7 @@ class StaffViewsTests(TestCase):
                 self.assertEqual(res_bad.status_code, 200)
                 self.assertEqual(
                     res_bad.context["form"].errors["hire_date"],
-                    [INVALID_DATE_FORMAT_MESSAGE],
+                    [expected_date_error],
                 )
                 self.assertContains(res_bad, f'value="{bad_date}"')
 
@@ -1571,7 +1578,7 @@ class StaffViewsTests(TestCase):
                 self.assertEqual(res_bad.status_code, 200)
                 self.assertEqual(
                     res_bad.context["stop_form"].errors["stop_date"],
-                    [INVALID_DATE_FORMAT_MESSAGE],
+                    [expected_date_error],
                 )
                 self.assertContains(res_bad, f'value="{bad_date}"')
 
@@ -1600,7 +1607,7 @@ class StaffViewsTests(TestCase):
                 self.assertEqual(res_bad.status_code, 200)
                 self.assertEqual(
                     res_bad.context["form"].errors["date_from"],
-                    [INVALID_DATE_FORMAT_MESSAGE],
+                    [expected_date_error],
                 )
                 self.assertContains(res_bad, f'value="{bad_date}"')
 
@@ -1654,7 +1661,7 @@ class StaffViewsTests(TestCase):
                 self.assertEqual(res_bad_t.status_code, 200)
                 self.assertEqual(
                     res_bad_t.context["form"].errors["check_in"],
-                    [INVALID_TIME_HMS_MESSAGE],
+                    [expected_time_error],
                 )
                 self.assertContains(res_bad_t, f'value="{bad_time}"')
                 self.assertContains(res_bad_t, 'id="id_check_in_error"')

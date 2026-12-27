@@ -125,7 +125,9 @@ class StoreSettingsTests(TestCase):
         self.assertEqual(active_slugs, ["store-settings"])
 
     def test_attendance_time_inputs_use_24h_text_format_and_vietnamese_errors(self):
-        from apps.common.forms import INVALID_TIME_HM_MESSAGE
+        expected_time_error = (
+            "Định dạng giờ không hợp lệ. Vui lòng nhập theo HH:MM (24 giờ, ví dụ 17:00)."
+        )
 
         res_save = self.client.post(
             self.url,
@@ -155,7 +157,7 @@ class StoreSettingsTests(TestCase):
                 self.assertEqual(res_bad.status_code, 200)
                 self.assertEqual(
                     res_bad.context["form"].errors[field_name],
-                    [INVALID_TIME_HM_MESSAGE],
+                    [expected_time_error],
                 )
                 self.assertContains(res_bad, f'id="id_{field_name}_error"')
                 self.assertContains(res_bad, f'href="#id_{field_name}"')

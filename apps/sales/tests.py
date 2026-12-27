@@ -991,7 +991,9 @@ class HoaDonViewTests(SalesTestBase):
                 self.assertIn("Hóa đơn đã được thanh toán", html)
 
     def test_invoice_filter_dmy_picker_iso_compat_and_invalid_date_messages(self):
-        from apps.common.forms import INVALID_DATE_FORMAT_MESSAGE
+        expected_date_error = (
+            "Định dạng ngày không hợp lệ. Vui lòng nhập theo dd/mm/yyyy."
+        )
 
         self.login(self.admin)
         list_url = reverse("sales:invoice_list")
@@ -1017,11 +1019,11 @@ class HoaDonViewTests(SalesTestBase):
                 self.assertEqual(res_bad.status_code, 200)
                 self.assertEqual(
                     res_bad.context["search_form"].errors["tu_ngay"],
-                    [INVALID_DATE_FORMAT_MESSAGE],
+                    [expected_date_error],
                 )
                 self.assertEqual(res_bad.context["invoices"], [])
                 self.assertContains(res_bad, 'id="id_tu_ngay_error"')
-                self.assertContains(res_bad, INVALID_DATE_FORMAT_MESSAGE)
+                self.assertContains(res_bad, expected_date_error)
                 self.assertContains(res_bad, f'value="{bad_date}"')
 
 

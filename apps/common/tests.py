@@ -1217,7 +1217,7 @@ class QueryHelperTests(TestCase):
 class SharedDateTimeFieldTests(TestCase):
     def test_dmy_date_field_renders_dmy_accepts_dmy_and_iso_and_validates(self):
         from datetime import date
-        from apps.common.forms import DmyDateField, INVALID_DATE_FORMAT_MESSAGE
+        from apps.common.forms import DmyDateField
 
         class SampleDateForm(forms.Form):
             ngay = DmyDateField(label="Ngày thử nghiệm")
@@ -1248,7 +1248,10 @@ class SharedDateTimeFieldTests(TestCase):
             with self.subTest(bad=bad):
                 bad_form = SampleDateForm(data={"ngay": bad})
                 self.assertFalse(bad_form.is_valid())
-                self.assertEqual(bad_form.errors["ngay"], [INVALID_DATE_FORMAT_MESSAGE])
+                self.assertEqual(
+                    bad_form.errors["ngay"],
+                    ["Định dạng ngày không hợp lệ. Vui lòng nhập theo dd/mm/yyyy."],
+                )
                 err_html = render_to_string("components/form_field.html", {"field": bad_form["ngay"]})
                 self.assertIn(f'value="{bad}"', err_html)
                 self.assertIn('aria-invalid="true"', err_html)
@@ -1256,11 +1259,7 @@ class SharedDateTimeFieldTests(TestCase):
 
     def test_time24_field_hm_and_hms_rendering_and_validation(self):
         from datetime import time
-        from apps.common.forms import (
-            INVALID_TIME_HM_MESSAGE,
-            INVALID_TIME_HMS_MESSAGE,
-            Time24Field,
-        )
+        from apps.common.forms import Time24Field
 
         class SampleTimeForm(forms.Form):
             hm = Time24Field(label="Giờ ngắn")
@@ -1294,11 +1293,24 @@ class SharedDateTimeFieldTests(TestCase):
             with self.subTest(bad_hm=bad_hm):
                 f = SampleTimeForm(data={"hm": bad_hm, "hms": "08:00"})
                 self.assertFalse(f.is_valid())
-                self.assertEqual(f.errors["hm"], [INVALID_TIME_HM_MESSAGE])
+                self.assertEqual(
+                    f.errors["hm"],
+                    [
+                        "Định dạng giờ không hợp lệ. "
+                        "Vui lòng nhập theo HH:MM (24 giờ, ví dụ 17:00)."
+                    ],
+                )
 
         for bad_hms in ("25:00", "08:01:60", "abc", "05:00 PM"):
             with self.subTest(bad_hms=bad_hms):
                 f = SampleTimeForm(data={"hm": "08:00", "hms": bad_hms})
                 self.assertFalse(f.is_valid())
-                self.assertEqual(f.errors["hms"], [INVALID_TIME_HMS_MESSAGE])
+                self.assertEqual(
+                    f.errors["hms"],
+                    [
+                        "Định dạng giờ không hợp lệ. "
+                        "Vui lòng nhập theo HH:MM hoặc HH:MM:SS "
+                        "(24 giờ, ví dụ 17:00 hoặc 08:01:10)."
+                    ],
+                )
 
