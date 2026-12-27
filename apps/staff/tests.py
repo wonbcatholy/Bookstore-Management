@@ -310,22 +310,23 @@ class StaffViewsTests(TestCase):
         self.assertNotContains(res_create, "Ngày vào làm *")
         self.assertNotContains(res_create, "Lịch sử điều chỉnh gần đây")
 
-        # Failed submit on create (BusinessError non-field error) keeps date input value
+        # Failed submit on create reports phone error at its field and keeps date input value
         res_create_fail = self.client.post(
             create_url,
             {
                 "full_name": "Nguyễn Thử Nghiệm",
-                "phone": "12345",  # invalid phone triggers BusinessError
+                "phone": "12345",  # invalid phone reported on phone field
                 "hire_date": "2025-04-12",
             },
         )
         self.assertEqual(res_create_fail.status_code, 200)
         self.assertContains(res_create_fail, "data-error-summary")
         self.assertContains(res_create_fail, "data-error-summary-autofocus")
-        self.assertContains(
-            res_create_fail,
-            '<p class="error-summary__text">SĐT phải gồm 10 chữ số và bắt đầu bằng 0.</p>',
-            html=True,
+        self.assertContains(res_create_fail, 'href="#id_phone"')
+        self.assertContains(res_create_fail, 'id="id_phone_error"')
+        self.assertEqual(
+            res_create_fail.context["form"].errors["phone"],
+            ["SĐT phải gồm 10 chữ số và bắt đầu bằng 0."],
         )
         self.assertContains(res_create_fail, "SĐT phải gồm 10 chữ số")
         self.assertContains(res_create_fail, 'value="2025-04-12"')
@@ -349,21 +350,22 @@ class StaffViewsTests(TestCase):
         self.assertContains(res_edit, 'value="05/01/2025"')
         self.assertContains(res_edit, f'href="{reverse("staff:employee_list")}"')
 
-        # Failed POST on edit preserves updated date value and shows error in summary
+        # Failed POST on edit preserves updated date value and reports duplicate phone at its field
         res_edit_fail = self.client.post(
             edit_url,
             {
                 "full_name": "Trần Bán Hàng",
-                "phone": self.admin_emp.phone,  # duplicate phone triggers BusinessError
+                "phone": self.admin_emp.phone,  # duplicate phone reported on phone field
                 "hire_date": "2025-03-19",
             },
         )
         self.assertEqual(res_edit_fail.status_code, 200)
         self.assertContains(res_edit_fail, "data-error-summary")
-        self.assertContains(
-            res_edit_fail,
-            '<p class="error-summary__text">SĐT đã thuộc về nhân viên khác.</p>',
-            html=True,
+        self.assertContains(res_edit_fail, 'href="#id_phone"')
+        self.assertContains(res_edit_fail, 'id="id_phone_error"')
+        self.assertEqual(
+            res_edit_fail.context["form"].errors["phone"],
+            ["SĐT đã thuộc về nhân viên khác."],
         )
         self.assertContains(res_edit_fail, "SĐT đã thuộc về nhân viên khác.")
         self.assertContains(res_edit_fail, 'value="2025-03-19"')
@@ -1656,6 +1658,146 @@ class StaffViewsTests(TestCase):
                 )
                 self.assertContains(res_bad_t, f'value="{bad_time}"')
                 self.assertContains(res_bad_t, 'id="id_check_in_error"')
+
+    def test_employee_create_and_edit_report_all_field_errors_and_duplicates_at_once(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin)
+        self.admin_emp.citizen_id = "079090000111"
+        self.admin_emp.save(update_fields=["citizen_id"])
+        self.sales_emp.citizen_id = "079090000222"
+        self.sales_emp.save(update_fields=["citizen_id"])
+        self.inv_emp.citizen_id = "079090000333"
+        self.inv_emp.save(update_fields=["citizen_id"])
+
+        create_url = reverse("staff:employee_create")
+        edit_url = reverse("staff:employee_edit", kwargs={"pk": self.sales_emp.pk})
+
+        # 1. Invalid phone, citizen_id, email -> all three field errors in one response on create & edit.
+        for label, url in (("create", create_url), ("edit", edit_url)):
+            with self.subTest(form_mode=label, case="three_invalid_fields"):
+                res = self.client.post(
+                    url,
+                    {
+                        "full_name": "Nguyễn Kiểm Tra",
+                        "phone": "12",
+                        "hire_date": "27/12/2026",
+                        "citizen_id": "12",
+                        "email": "abc",
+                        "address": "123 Đường Test",
+                    },
+                )
+                self.assertEqual(res.status_code, 200)
+                form = res.context["form"]
+                self.assertEqual(form.non_field_errors(), [])
+                self.assertEqual(
+                    form.errors["phone"],
+                    ["SĐT phải gồm 10 chữ số và bắt đầu bằng 0."],
+                )
+                self.assertEqual(
+                    form.errors["citizen_id"],
+                    ["CCCD phải gồm 9 hoặc 12 chữ số."],
+                )
+                self.assertEqual(form.errors["email"], ["Email không hợp lệ."])
+                self.assertContains(res, "Còn 3 trường cần sửa")
+                self.assertContains(res, 'href="#id_phone"')
+                self.assertContains(res, 'href="#id_citizen_id"')
+                self.assertContains(res, 'href="#id_email"')
+                self.assertContains(res, 'id="id_phone_error"')
+                self.assertContains(res, 'id="id_citizen_id_error"')
+                self.assertContains(res, 'id="id_email_error"')
+                # Typed values preserved.
+                self.assertContains(res, 'value="12"', count=2)
+                self.assertContains(res, 'value="abc"')
+                self.assertContains(res, 'value="27/12/2026"')
+                self.assertContains(res, 'value="123 Đường Test"')
+
+        # 2. Simultaneous duplicate phone + duplicate citizen_id -> both reported at their own fields.
+        for label, url in (("create", create_url), ("edit", edit_url)):
+            with self.subTest(form_mode=label, case="both_duplicates"):
+                res_dup = self.client.post(
+                    url,
+                    {
+                        "full_name": "Nguyễn Trùng Kép",
+                        "phone": self.admin_emp.phone,
+                        "hire_date": "27/12/2026",
+                        "citizen_id": self.inv_emp.citizen_id,
+                        "email": "valid@nhasach.vn",
+                    },
+                )
+                self.assertEqual(res_dup.status_code, 200)
+                form_dup = res_dup.context["form"]
+                self.assertEqual(form_dup.non_field_errors(), [])
+                self.assertEqual(
+                    form_dup.errors["phone"], ["SĐT đã thuộc về nhân viên khác."]
+                )
+                self.assertEqual(
+                    form_dup.errors["citizen_id"], ["CCCD đã thuộc về nhân viên khác."]
+                )
+                self.assertContains(res_dup, "Còn 2 trường cần sửa")
+                self.assertContains(res_dup, 'href="#id_phone"')
+                self.assertContains(res_dup, 'href="#id_citizen_id"')
+
+        # 3. On edit, keeping the employee's own phone & citizen_id is not a duplicate.
+        res_own = self.client.post(
+            edit_url,
+            {
+                "full_name": "Trần Bán Hàng Cập Nhật",
+                "phone": self.sales_emp.phone,
+                "hire_date": "05/01/2025",
+                "citizen_id": self.sales_emp.citizen_id,
+                "email": "sales.updated@nhasach.vn",
+                "address": "Quận 1",
+            },
+        )
+        self.assertRedirects(
+            res_own, reverse("staff:employee_detail", kwargs={"pk": self.sales_emp.pk})
+        )
+        self.sales_emp.refresh_from_db()
+        self.assertEqual(self.sales_emp.full_name, "Trần Bán Hàng Cập Nhật")
+        self.assertEqual(self.sales_emp.email, "sales.updated@nhasach.vn")
+
+        # 4. Direct service calls still reject invalid and duplicate data with BusinessError.
+        with self.assertRaisesMessage(BusinessError, "Vui lòng nhập đủ"):
+            services.create_employee(
+                self.admin, {"full_name": "", "phone": "0901234567", "hire_date": date(2026, 1, 1)}
+            )
+        with self.assertRaisesMessage(BusinessError, "SĐT phải gồm 10 chữ số"):
+            services.create_employee(
+                self.admin,
+                {
+                    "full_name": "Direct Bad",
+                    "phone": "12",
+                    "citizen_id": "12",
+                    "email": "abc",
+                    "hire_date": date(2026, 1, 1),
+                },
+            )
+        with self.assertRaisesMessage(BusinessError, "Email không hợp lệ."):
+            services.update_employee(
+                self.admin,
+                self.sales_emp,
+                {
+                    "full_name": self.sales_emp.full_name,
+                    "phone": self.sales_emp.phone,
+                    "citizen_id": self.sales_emp.citizen_id,
+                    "email": "abc",
+                    "hire_date": self.sales_emp.hire_date,
+                },
+            )
+        with self.assertRaisesMessage(BusinessError, "CCCD đã thuộc về nhân viên khác."):
+            services.update_employee(
+                self.admin,
+                self.sales_emp,
+                {
+                    "full_name": self.sales_emp.full_name,
+                    "phone": self.sales_emp.phone,
+                    "citizen_id": self.admin_emp.citizen_id,
+                    "email": "",
+                    "hire_date": self.sales_emp.hire_date,
+                },
+            )
+
 
 
 

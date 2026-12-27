@@ -42,7 +42,12 @@ def _format_audit_time(value) -> str:
 
 
 # ============================================================ CN04: HỒ SƠ NHÂN VIÊN
-def _clean_employee(data, instance=None):
+def validate_employee_data(data, instance=None) -> tuple[dict, dict[str, list[str]]]:
+    """Validate and normalize employee payload, returning ``(cleaned, field_errors)``.
+
+    Single source of truth for employee validation rules shared by ``EmployeeForm``
+    and service write helpers (``create_employee`` / ``update_employee``).
+    """
     full_name = (data.get("full_name") or "").strip()
     phone = (data.get("phone") or "").strip()
     citizen_id = (data.get("citizen_id") or "").strip() or None   # rỗng -> None (để UNIQUE không bị trùng "")
@@ -50,25 +55,64 @@ def _clean_employee(data, instance=None):
     address = (data.get("address") or "").strip()
     hire_date = data.get("hire_date")
 
-    if not full_name or not phone or not hire_date:
-        raise BusinessError("Vui lòng nhập đủ Họ tên, SĐT và Ngày vào làm.")
-    if not PHONE_RE.match(phone):
-        raise BusinessError("SĐT phải gồm 10 chữ số và bắt đầu bằng 0.")
-    if citizen_id and not CCCD_RE.match(citizen_id):
-        raise BusinessError("CCCD phải gồm 9 hoặc 12 chữ số.")
+    errors: dict[str, list[str]] = {}
+
+    def _add(field: str, message: str) -> None:
+        errors.setdefault(field, []).append(message)
+
+    if not full_name:
+        _add("full_name", "Vui lòng nhập họ tên.")
+    if not phone:
+        _add("phone", "Vui lòng nhập số điện thoại.")
+    if not hire_date:
+        _add("hire_date", "Vui lòng nhập ngày vào làm.")
+
+    phone_valid = False
+    if phone:
+        if not PHONE_RE.match(phone):
+            _add("phone", "SĐT phải gồm 10 chữ số và bắt đầu bằng 0.")
+        else:
+            phone_valid = True
+
+    citizen_id_valid = False
+    if citizen_id:
+        if not CCCD_RE.match(citizen_id):
+            _add("citizen_id", "CCCD phải gồm 9 hoặc 12 chữ số.")
+        else:
+            citizen_id_valid = True
+
     if email:
         try:
             validate_email(email)
         except ValidationError:
-            raise BusinessError("Email không hợp lệ.")
+            _add("email", "Email không hợp lệ.")
 
-    others = Employee.objects.exclude(pk=instance.pk) if instance else Employee.objects.all()
-    if others.filter(phone=phone).exists():
-        raise BusinessError("SĐT đã thuộc về nhân viên khác.")
-    if citizen_id and others.filter(citizen_id=citizen_id).exists():
-        raise BusinessError("CCCD đã thuộc về nhân viên khác.")
-    return dict(full_name=full_name, phone=phone, citizen_id=citizen_id,
-                email=email, address=address, hire_date=hire_date)
+    if phone_valid or citizen_id_valid:
+        others = Employee.objects.exclude(pk=instance.pk) if instance else Employee.objects.all()
+        if phone_valid and others.filter(phone=phone).exists():
+            _add("phone", "SĐT đã thuộc về nhân viên khác.")
+        if citizen_id_valid and others.filter(citizen_id=citizen_id).exists():
+            _add("citizen_id", "CCCD đã thuộc về nhân viên khác.")
+
+    cleaned = dict(
+        full_name=full_name,
+        phone=phone,
+        citizen_id=citizen_id,
+        email=email,
+        address=address,
+        hire_date=hire_date,
+    )
+    return cleaned, errors
+
+
+def _clean_employee(data, instance=None):
+    cleaned, errors = validate_employee_data(data, instance=instance)
+    if errors:
+        if not cleaned["full_name"] or not cleaned["phone"] or not cleaned["hire_date"]:
+            raise BusinessError("Vui lòng nhập đủ Họ tên, SĐT và Ngày vào làm.")
+        first_messages = next(iter(errors.values()))
+        raise BusinessError(first_messages[0])
+    return cleaned
 
 
 @transaction.atomic

@@ -315,7 +315,7 @@ def employee_edit(request, pk):
         else _employee_list_url(nav_ctx)
     )
     initial = {f: getattr(emp, f) for f in EmployeeForm.base_fields}
-    form = EmployeeForm(request.POST or None, initial=initial)
+    form = EmployeeForm(request.POST or None, initial=initial, instance=emp)
     if request.method == "POST" and form.is_valid():
         try:
             services.update_employee(request.user, emp, form.cleaned_data)

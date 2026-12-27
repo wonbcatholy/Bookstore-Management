@@ -49,6 +49,20 @@ class EmployeeForm(forms.Form):
     )
     address = forms.CharField(label="Địa chỉ", max_length=255, required=False)
 
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        super().__init__(*args, **kwargs)
+
+    def clean(self):
+        cleaned = super().clean()
+        _, field_errors = services.validate_employee_data(cleaned, instance=self.instance)
+        for field_name, field_messages in field_errors.items():
+            if field_name and field_name in self.errors:
+                continue
+            for message in field_messages:
+                self.add_error(field_name, message)
+        return cleaned
+
 
 class StopForm(forms.Form):
     reason = forms.CharField(
