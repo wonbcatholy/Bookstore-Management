@@ -104,7 +104,6 @@ class DmyDateInput(forms.DateInput):
     def __init__(self, attrs=None, format="%d/%m/%Y"):
         default_attrs = {
             "placeholder": "dd/mm/yyyy",
-            "inputmode": "numeric",
             "autocomplete": "off",
             "data-date-picker": "dmy",
         }
@@ -155,7 +154,6 @@ class Time24Input(forms.TimeInput):
         self.include_seconds = include_seconds
         default_attrs = {
             "placeholder": "HH:MM hoặc HH:MM:SS" if include_seconds else "HH:MM",
-            "inputmode": "numeric",
             "autocomplete": "off",
         }
         if attrs:
