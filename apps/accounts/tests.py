@@ -1543,3 +1543,99 @@ class AccountViewsTests(TestCase):
             ctx_similar.exception.messages,
         )
 
+    def test_user_create_rejects_passwords_similar_to_username_or_email(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin_user)
+        url = reverse("accounts:user_create")
+
+        # 1. Password too similar to username -> rejected at password field, nothing created, password not echoed.
+        res_user_sim = self.client.post(
+            url,
+            {
+                "username": "freshuser",
+                "email": "unrelated@nhasach.vn",
+                "password": "freshuser1",
+                "employee": str(self.free_emp.pk),
+                "role": SALES,
+            },
+        )
+        self.assertEqual(res_user_sim.status_code, 200)
+        self.assertContains(res_user_sim, 'id="id_password_error"')
+        self.assertContains(res_user_sim, 'href="#id_password"')
+        self.assertContains(res_user_sim, "Mật khẩu quá giống với Tên đăng nhập.")
+        self.assertContains(res_user_sim, 'value="freshuser"')
+        self.assertContains(res_user_sim, 'value="unrelated@nhasach.vn"')
+        self.assertNotContains(res_user_sim, "freshuser1")
+        self.assertFalse(User.objects.filter(username="freshuser").exists())
+
+        # 2. Password too similar to email -> rejected at password field, nothing created, password not echoed.
+        res_email_sim = self.client.post(
+            url,
+            {
+                "username": "normaluser",
+                "email": "thanhphuong@nhasach.vn",
+                "password": "thanhphuong1",
+                "employee": str(self.free_emp.pk),
+                "role": SALES,
+            },
+        )
+        self.assertEqual(res_email_sim.status_code, 200)
+        self.assertContains(res_email_sim, 'id="id_password_error"')
+        self.assertContains(res_email_sim, 'href="#id_password"')
+        self.assertContains(res_email_sim, "Mật khẩu quá giống với địa chỉ email.")
+        self.assertContains(res_email_sim, 'value="normaluser"')
+        self.assertContains(res_email_sim, 'value="thanhphuong@nhasach.vn"')
+        self.assertNotContains(res_email_sim, "thanhphuong1")
+        self.assertFalse(User.objects.filter(username="normaluser").exists())
+
+        # 3. Password errors still appear when username or email are missing or invalid.
+        res_bad_both = self.client.post(
+            url,
+            {
+                "username": "",
+                "email": "not-an-email",
+                "password": "123",
+                "employee": str(self.free_emp.pk),
+                "role": SALES,
+            },
+        )
+        self.assertEqual(res_bad_both.status_code, 200)
+        self.assertIn("username", res_bad_both.context["form"].errors)
+        self.assertIn("email", res_bad_both.context["form"].errors)
+        self.assertIn("password", res_bad_both.context["form"].errors)
+        self.assertContains(
+            res_bad_both, "Mật khẩu quá ngắn. Mật khẩu phải chứa ít nhất 8 ký tự."
+        )
+
+        res_bad_email_sim_user = self.client.post(
+            url,
+            {
+                "username": "freshuser",
+                "email": "not-an-email",
+                "password": "freshuser1",
+                "employee": str(self.free_emp.pk),
+                "role": SALES,
+            },
+        )
+        self.assertEqual(res_bad_email_sim_user.status_code, 200)
+        self.assertIn("email", res_bad_email_sim_user.context["form"].errors)
+        self.assertContains(
+            res_bad_email_sim_user, "Mật khẩu quá giống với Tên đăng nhập."
+        )
+        self.assertNotContains(res_bad_email_sim_user, "freshuser1")
+
+        # 4. Unrelated strong password is still accepted.
+        res_ok = self.client.post(
+            url,
+            {
+                "username": "freshuser",
+                "email": "thanhphuong@nhasach.vn",
+                "password": self.PASSWORD,
+                "employee": str(self.free_emp.pk),
+                "role": SALES,
+            },
+        )
+        self.assertRedirects(res_ok, reverse("accounts:user_list"))
+        self.assertTrue(User.objects.filter(username="freshuser").exists())
+
