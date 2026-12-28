@@ -45,8 +45,11 @@ class AccountCreateForm(forms.Form):
         if emp.user_id: raise ValidationError('Nhân viên này đã có tài khoản.')
         return emp
     def clean_password(self):
-        value=self.cleaned_data['password']
-        validate_password(value)
+        value = self.cleaned_data['password']
+        username = (self.cleaned_data.get('username') or '').strip()
+        email = (self.cleaned_data.get('email') or '').strip()
+        candidate = User(username=username, email=email) if (username or email) else None
+        validate_password(value, user=candidate)
         return value
 
 class AccountEditForm(forms.Form):

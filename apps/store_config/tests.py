@@ -123,3 +123,43 @@ class StoreSettingsTests(TestCase):
             if item["is_active"]
         ]
         self.assertEqual(active_slugs, ["store-settings"])
+
+    def test_attendance_time_inputs_use_24h_text_format_and_vietnamese_errors(self):
+        expected_time_error = (
+            "Định dạng giờ không hợp lệ. Vui lòng nhập theo HH:MM (24 giờ, ví dụ 17:00)."
+        )
+
+        res_save = self.client.post(
+            self.url,
+            {**self.values, "attendance_start": "08:00", "attendance_end": "17:00"},
+        )
+        self.assertRedirects(res_save, self.url)
+
+        res_get = self.client.get(self.url)
+        self.assertEqual(res_get.status_code, 200)
+        self.assertNotContains(res_get, 'type="time"')
+        self.assertContains(res_get, 'name="attendance_start"')
+        self.assertContains(res_get, 'value="08:00"')
+        self.assertContains(res_get, 'value="17:00"')
+        self.assertNotContains(res_get, "05:00 PM")
+
+        for field_name, bad_val in (
+            ("attendance_start", "25:00"),
+            ("attendance_end", "abc"),
+            ("attendance_end", "05:00 PM"),
+            ("attendance_start", "08:00:59"),
+        ):
+            with self.subTest(field=field_name, bad_val=bad_val):
+                res_bad = self.client.post(
+                    self.url,
+                    {**self.values, "revision": "1", field_name: bad_val},
+                )
+                self.assertEqual(res_bad.status_code, 200)
+                self.assertEqual(
+                    res_bad.context["form"].errors[field_name],
+                    [expected_time_error],
+                )
+                self.assertContains(res_bad, f'id="id_{field_name}_error"')
+                self.assertContains(res_bad, f'href="#id_{field_name}"')
+                self.assertContains(res_bad, f'value="{bad_val}"')
+                self.assertEqual(StoreConfig.objects.get().revision, 1)

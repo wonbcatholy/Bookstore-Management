@@ -24,10 +24,11 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
 from apps.accounts.roles import ADMIN, SALES
+from apps.common.forms import normalize_dmy_filter_display
 from apps.common.query import (
     append_query,
     clean_choice,
-    clean_iso_date,
+    clean_date,
     clean_positive_page,
     clean_search_text,
 )
@@ -87,6 +88,7 @@ def _filter_invoices(request, queryset):
     form = HoaDonSearchForm(request.GET or None)
     is_filtered = False
     if form.is_bound and form.is_valid():
+        normalize_dmy_filter_display(form, ("tu_ngay", "den_ngay"))
         data = form.cleaned_data
         if data["q"]:
             keyword = data["q"]
@@ -153,8 +155,8 @@ def _build_invoice_query(
     """Build a whitelisted, re-encoded query string for invoice list navigation."""
     keyword = clean_search_text(params.get("q"), max_length=100)
     status = clean_choice(params.get("trang_thai"), TrangThaiThanhToan.values)
-    tu_ngay = clean_iso_date(params.get("tu_ngay"))
-    den_ngay = clean_iso_date(params.get("den_ngay"))
+    tu_ngay = clean_date(params.get("tu_ngay"))
+    den_ngay = clean_date(params.get("den_ngay"))
     if tu_ngay and den_ngay and tu_ngay > den_ngay:
         tu_ngay = None
         den_ngay = None

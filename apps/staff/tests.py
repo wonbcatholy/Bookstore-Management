@@ -310,22 +310,23 @@ class StaffViewsTests(TestCase):
         self.assertNotContains(res_create, "Ngày vào làm *")
         self.assertNotContains(res_create, "Lịch sử điều chỉnh gần đây")
 
-        # Failed submit on create (BusinessError non-field error) keeps date input value
+        # Failed submit on create reports phone error at its field and keeps date input value
         res_create_fail = self.client.post(
             create_url,
             {
                 "full_name": "Nguyễn Thử Nghiệm",
-                "phone": "12345",  # invalid phone triggers BusinessError
+                "phone": "12345",  # invalid phone reported on phone field
                 "hire_date": "2025-04-12",
             },
         )
         self.assertEqual(res_create_fail.status_code, 200)
         self.assertContains(res_create_fail, "data-error-summary")
         self.assertContains(res_create_fail, "data-error-summary-autofocus")
-        self.assertContains(
-            res_create_fail,
-            '<p class="error-summary__text">SĐT phải gồm 10 chữ số và bắt đầu bằng 0.</p>',
-            html=True,
+        self.assertContains(res_create_fail, 'href="#id_phone"')
+        self.assertContains(res_create_fail, 'id="id_phone_error"')
+        self.assertEqual(
+            res_create_fail.context["form"].errors["phone"],
+            ["SĐT phải gồm 10 chữ số và bắt đầu bằng 0."],
         )
         self.assertContains(res_create_fail, "SĐT phải gồm 10 chữ số")
         self.assertContains(res_create_fail, 'value="2025-04-12"')
@@ -341,29 +342,30 @@ class StaffViewsTests(TestCase):
         self.assertContains(res_create_empty, 'href="#id_phone"')
         self.assertContains(res_create_empty, 'href="#id_hire_date"')
 
-        # GET edit keeps ISO hire_date value for <input type="date">
+        # GET edit prefills hire_date in dd/mm/yyyy format
         edit_url = reverse("staff:employee_edit", kwargs={"pk": self.sales_emp.pk})
         res_edit = self.client.get(edit_url)
         self.assertEqual(res_edit.status_code, 200)
         self.assertTemplateUsed(res_edit, "hr_form.html")
-        self.assertContains(res_edit, 'value="2025-01-05"')
+        self.assertContains(res_edit, 'value="05/01/2025"')
         self.assertContains(res_edit, f'href="{reverse("staff:employee_list")}"')
 
-        # Failed POST on edit preserves updated date value and shows error in summary
+        # Failed POST on edit preserves updated date value and reports duplicate phone at its field
         res_edit_fail = self.client.post(
             edit_url,
             {
                 "full_name": "Trần Bán Hàng",
-                "phone": self.admin_emp.phone,  # duplicate phone triggers BusinessError
+                "phone": self.admin_emp.phone,  # duplicate phone reported on phone field
                 "hire_date": "2025-03-19",
             },
         )
         self.assertEqual(res_edit_fail.status_code, 200)
         self.assertContains(res_edit_fail, "data-error-summary")
-        self.assertContains(
-            res_edit_fail,
-            '<p class="error-summary__text">SĐT đã thuộc về nhân viên khác.</p>',
-            html=True,
+        self.assertContains(res_edit_fail, 'href="#id_phone"')
+        self.assertContains(res_edit_fail, 'id="id_phone_error"')
+        self.assertEqual(
+            res_edit_fail.context["form"].errors["phone"],
+            ["SĐT đã thuộc về nhân viên khác."],
         )
         self.assertContains(res_edit_fail, "SĐT đã thuộc về nhân viên khác.")
         self.assertContains(res_edit_fail, 'value="2025-03-19"')
@@ -489,14 +491,14 @@ class StaffViewsTests(TestCase):
         self.client.force_login(self.admin)
         adjust_url = reverse("staff:attendance_adjust")
 
-        # GET with ISO prefill query params + empty history state
+        # GET with ISO prefill query params renders dd/mm/yyyy + empty history state
         res_get = self.client.get(
             adjust_url,
             {"employee": str(self.sales_emp.pk), "work_date": "2025-03-05"},
         )
         self.assertEqual(res_get.status_code, 200)
         self.assertTemplateUsed(res_get, "hr_form.html")
-        self.assertContains(res_get, 'value="2025-03-05"')
+        self.assertContains(res_get, 'value="05/03/2025"')
         self.assertContains(res_get, f'value="{self.sales_emp.pk}" selected')
         self.assertContains(res_get, f'href="{reverse("staff:attendance_manage")}"')
         self.assertContains(res_get, "Chưa có lịch sử điều chỉnh chấm công nào.")
@@ -602,7 +604,7 @@ class StaffViewsTests(TestCase):
         self.client.force_login(self.admin)
         adjust_url = reverse("staff:attendance_adjust")
 
-        # 1. Existing record with seconds is prefilled with exact HH:MM:SS and step="1"
+        # 1. Existing record with seconds is prefilled with exact HH:MM:SS in 24-hour text input
         att = Attendance.objects.create(
             employee=self.sales_emp,
             work_date=date(2025, 3, 5),
@@ -622,9 +624,9 @@ class StaffViewsTests(TestCase):
             for inp in form["inputs"]
         }
         self.assertEqual(adjust_inputs["check_in"].get("value"), "08:15:47")
-        self.assertEqual(adjust_inputs["check_in"].get("step"), "1")
+        self.assertEqual(adjust_inputs["check_in"].get("type"), "text")
         self.assertEqual(adjust_inputs["check_out"].get("value"), "17:22:33")
-        self.assertEqual(adjust_inputs["check_out"].get("step"), "1")
+        self.assertEqual(adjust_inputs["check_out"].get("type"), "text")
 
         # Submitting prefilled form changing only check_out preserves exact check_in seconds
         res_save = self.client.post(
@@ -1265,9 +1267,9 @@ class StaffViewsTests(TestCase):
                 "Hiển thị <strong>21–24</strong> trong tổng số <strong>24</strong> bản ghi chấm công.",
             )
 
-            # Non-ISO valid dates survive as ISO in personal attendance pagination links
+            # dd/mm/yyyy dates survive as ISO in personal attendance pagination links
             res_me_non_iso = self.client.get(
-                me_url, {"date_from": "12/01/2026", "date_to": "12/24/2026"}
+                me_url, {"date_from": "01/12/2026", "date_to": "24/12/2026"}
             )
             self.assertEqual(res_me_non_iso.status_code, 200)
             self.assertContains(
@@ -1293,13 +1295,13 @@ class StaffViewsTests(TestCase):
                 "Hiển thị <strong>1–20</strong> trong tổng số <strong>35</strong> bản ghi chấm công.",
             )
 
-            # Non-ISO dates + employee filter + page 2 on attendance_manage
+            # dd/mm/yyyy dates + employee filter + page 2 on attendance_manage
             res_mf2 = self.client.get(
                 manage_url,
                 {
                     "employee": str(self.sales_emp.pk),
-                    "date_from": "12/01/2026",
-                    "date_to": "12/24/2026",
+                    "date_from": "01/12/2026",
+                    "date_to": "24/12/2026",
                     "page": "2",
                 },
             )
@@ -1334,11 +1336,11 @@ class StaffViewsTests(TestCase):
             self.assertNotContains(res_top_adj, f'value="{self.sales_emp.pk}" selected')
             self.assertContains(res_top_adj, f'href="{expected_return.replace("&", "&amp;")}"', count=2)
 
-            # "Điều chỉnh" prefills employee & work_date, and save returns to filtered page 2 with message naming code & dd/mm/yyyy
+            # "Điều chỉnh" prefills employee & work_date (as dd/mm/yyyy), and save returns to filtered page 2 with message naming code & dd/mm/yyyy
             res_row_adj = self.client.get(row_adjust_href)
             self.assertEqual(res_row_adj.status_code, 200)
             self.assertContains(res_row_adj, f'value="{self.sales_emp.pk}" selected')
-            self.assertContains(res_row_adj, 'value="2026-12-01"')
+            self.assertContains(res_row_adj, 'value="01/12/2026"')
             self.assertContains(res_row_adj, f'href="{expected_return.replace("&", "&amp;")}"', count=2)
 
             res_adj_save = self.client.post(
@@ -1493,6 +1495,317 @@ class StaffViewsTests(TestCase):
         self.assertIn("(trống)", adj_log.detail)
         self.assertNotIn("None", adj_log.detail)
         self.assertNotIn("2025-04-09", adj_log.detail)
+
+    def test_staff_date_and_time_inputs_use_locale_independent_dmy_and_24h_formats(self):
+        from django.urls import reverse
+
+        expected_date_error = (
+            "Định dạng ngày không hợp lệ. Vui lòng nhập theo dd/mm/yyyy."
+        )
+        expected_time_error = (
+            "Định dạng giờ không hợp lệ. Vui lòng nhập theo HH:MM hoặc HH:MM:SS "
+            "(24 giờ, ví dụ 17:00 hoặc 08:01:10)."
+        )
+
+        self.client.force_login(self.admin)
+
+        # Every staff date input uses data-date-picker="dmy" text input, never type="date".
+        date_pages = [
+            (reverse("staff:employee_create"), 1),
+            (reverse("staff:employee_edit", kwargs={"pk": self.sales_emp.pk}), 1),
+            (reverse("staff:employee_detail", kwargs={"pk": self.sales_emp.pk}), 1),
+            (reverse("staff:attendance_manage"), 2),
+            (reverse("staff:attendance_adjust"), 1),
+        ]
+        for url, expected_count in date_pages:
+            with self.subTest(page=url):
+                res = self.client.get(url)
+                self.assertEqual(res.status_code, 200)
+                self.assertContains(res, 'data-date-picker="dmy"', count=expected_count)
+                self.assertNotContains(res, 'type="date"')
+                self.assertNotContains(res, 'type="time"')
+
+        self.client.force_login(self.sales_user)
+        res_me = self.client.get(reverse("staff:attendance_me"))
+        self.assertContains(res_me, 'data-date-picker="dmy"', count=2)
+        self.assertNotContains(res_me, 'type="date"')
+
+        # Employee create & edit accept dd/mm/yyyy and ISO, prefill dd/mm/yyyy, reject invalid dates.
+        self.client.force_login(self.admin)
+        create_url = reverse("staff:employee_create")
+        res_created = self.client.post(
+            create_url,
+            {
+                "full_name": "Ngô Ngày Tháng",
+                "phone": "0909000011",
+                "hire_date": "27/12/2026",
+            },
+        )
+        created_emp = Employee.objects.get(phone="0909000011")
+        self.assertRedirects(
+            res_created, reverse("staff:employee_detail", kwargs={"pk": created_emp.pk})
+        )
+        self.assertEqual(created_emp.hire_date, date(2026, 12, 27))
+
+        edit_url = reverse("staff:employee_edit", kwargs={"pk": created_emp.pk})
+        res_edit_get = self.client.get(edit_url)
+        self.assertContains(res_edit_get, 'value="27/12/2026"')
+
+        for bad_date in ("31/02/2026", "2026-02-30", "abc"):
+            with self.subTest(target="employee_create", bad_date=bad_date):
+                res_bad = self.client.post(
+                    create_url,
+                    {
+                        "full_name": "Ngô Lỗi Ngày",
+                        "phone": "0909000012",
+                        "hire_date": bad_date,
+                    },
+                )
+                self.assertEqual(res_bad.status_code, 200)
+                self.assertEqual(
+                    res_bad.context["form"].errors["hire_date"],
+                    [expected_date_error],
+                )
+                self.assertContains(res_bad, f'value="{bad_date}"')
+
+        # Stop form accepts dd/mm/yyyy and rejects invalid dates cleanly.
+        stop_url = reverse("staff:employee_stop", kwargs={"pk": created_emp.pk})
+        for bad_date in ("31/02/2026", "2026-02-30", "abc"):
+            with self.subTest(target="employee_stop", bad_date=bad_date):
+                res_bad = self.client.post(
+                    stop_url, {"reason": "Nghỉ", "stop_date": bad_date}
+                )
+                self.assertEqual(res_bad.status_code, 200)
+                self.assertEqual(
+                    res_bad.context["stop_form"].errors["stop_date"],
+                    [expected_date_error],
+                )
+                self.assertContains(res_bad, f'value="{bad_date}"')
+
+        res_stop_ok = self.client.post(
+            stop_url, {"reason": "Nghỉ theo kế hoạch", "stop_date": "31/12/2026"}
+        )
+        self.assertRedirects(
+            res_stop_ok, reverse("staff:employee_detail", kwargs={"pk": created_emp.pk})
+        )
+        created_emp.refresh_from_db()
+        self.assertEqual(created_emp.stop_date, date(2026, 12, 31))
+
+        # Attendance filters accept dd/mm/yyyy & ISO, display dd/mm/yyyy when loaded from ISO links,
+        # and return one Vietnamese dd/mm/yyyy error for invalid dates.
+        manage_url = reverse("staff:attendance_manage")
+        res_iso_display = self.client.get(
+            manage_url, {"date_from": "2026-12-01", "date_to": "2026-12-27"}
+        )
+        self.assertEqual(res_iso_display.status_code, 200)
+        self.assertContains(res_iso_display, 'value="01/12/2026"')
+        self.assertContains(res_iso_display, 'value="27/12/2026"')
+
+        for bad_date in ("31/02/2026", "2026-02-30", "abc"):
+            with self.subTest(target="attendance_manage", bad_date=bad_date):
+                res_bad = self.client.get(manage_url, {"date_from": bad_date})
+                self.assertEqual(res_bad.status_code, 200)
+                self.assertEqual(
+                    res_bad.context["form"].errors["date_from"],
+                    [expected_date_error],
+                )
+                self.assertContains(res_bad, f'value="{bad_date}"')
+
+        # Attendance adjust: dd/mm/yyyy date + 24-hour times keeping seconds & accepting HH:MM.
+        adjust_url = reverse("staff:attendance_adjust")
+        att = Attendance.objects.create(
+            employee=self.sales_emp,
+            work_date=date(2025, 5, 10),
+            check_in=time(8, 1, 10),
+            check_out=time(17, 0, 0),
+        )
+        res_prefill = self.client.get(
+            adjust_url,
+            {"employee": str(self.sales_emp.pk), "work_date": "10/05/2025"},
+        )
+        self.assertEqual(res_prefill.status_code, 200)
+        self.assertContains(res_prefill, 'value="10/05/2025"')
+        self.assertContains(res_prefill, 'value="08:01:10"')
+        self.assertContains(res_prefill, 'value="17:00:00"')
+        self.assertNotContains(res_prefill, "PM")
+
+        # Unchanged check_in ("08:01:10") + HH:MM check_out ("17:30") saves cleanly.
+        res_save = self.client.post(
+            adjust_url,
+            {
+                "employee": str(self.sales_emp.pk),
+                "work_date": "10/05/2025",
+                "check_in": "08:01:10",
+                "check_out": "17:30",
+                "reason": "Điều chỉnh giờ ra",
+            },
+        )
+        self.assertRedirects(res_save, manage_url)
+        att.refresh_from_db()
+        self.assertEqual(att.check_in, time(8, 1, 10))
+        self.assertEqual(att.check_out, time(17, 30, 0))
+
+        # Invalid times & dates show Vietnamese field errors naming the format and keep typed text.
+        for bad_time in ("25:00", "abc", "05:00 PM"):
+            with self.subTest(target="attendance_adjust_time", bad_time=bad_time):
+                res_bad_t = self.client.post(
+                    adjust_url,
+                    {
+                        "employee": str(self.sales_emp.pk),
+                        "work_date": "10/05/2025",
+                        "check_in": bad_time,
+                        "check_out": "17:00",
+                        "reason": "Thử lỗi giờ",
+                    },
+                )
+                self.assertEqual(res_bad_t.status_code, 200)
+                self.assertEqual(
+                    res_bad_t.context["form"].errors["check_in"],
+                    [expected_time_error],
+                )
+                self.assertContains(res_bad_t, f'value="{bad_time}"')
+                self.assertContains(res_bad_t, 'id="id_check_in_error"')
+
+    def test_employee_create_and_edit_report_all_field_errors_and_duplicates_at_once(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.admin)
+        self.admin_emp.citizen_id = "079090000111"
+        self.admin_emp.save(update_fields=["citizen_id"])
+        self.sales_emp.citizen_id = "079090000222"
+        self.sales_emp.save(update_fields=["citizen_id"])
+        self.inv_emp.citizen_id = "079090000333"
+        self.inv_emp.save(update_fields=["citizen_id"])
+
+        create_url = reverse("staff:employee_create")
+        edit_url = reverse("staff:employee_edit", kwargs={"pk": self.sales_emp.pk})
+
+        # 1. Invalid phone, citizen_id, email -> all three field errors in one response on create & edit.
+        for label, url in (("create", create_url), ("edit", edit_url)):
+            with self.subTest(form_mode=label, case="three_invalid_fields"):
+                res = self.client.post(
+                    url,
+                    {
+                        "full_name": "Nguyễn Kiểm Tra",
+                        "phone": "12",
+                        "hire_date": "27/12/2026",
+                        "citizen_id": "12",
+                        "email": "abc",
+                        "address": "123 Đường Test",
+                    },
+                )
+                self.assertEqual(res.status_code, 200)
+                form = res.context["form"]
+                self.assertEqual(form.non_field_errors(), [])
+                self.assertEqual(
+                    form.errors["phone"],
+                    ["SĐT phải gồm 10 chữ số và bắt đầu bằng 0."],
+                )
+                self.assertEqual(
+                    form.errors["citizen_id"],
+                    ["CCCD phải gồm 9 hoặc 12 chữ số."],
+                )
+                self.assertEqual(form.errors["email"], ["Email không hợp lệ."])
+                self.assertContains(res, "Còn 3 trường cần sửa")
+                self.assertContains(res, 'href="#id_phone"')
+                self.assertContains(res, 'href="#id_citizen_id"')
+                self.assertContains(res, 'href="#id_email"')
+                self.assertContains(res, 'id="id_phone_error"')
+                self.assertContains(res, 'id="id_citizen_id_error"')
+                self.assertContains(res, 'id="id_email_error"')
+                # Typed values preserved.
+                self.assertContains(res, 'value="12"', count=2)
+                self.assertContains(res, 'value="abc"')
+                self.assertContains(res, 'value="27/12/2026"')
+                self.assertContains(res, 'value="123 Đường Test"')
+
+        # 2. Simultaneous duplicate phone + duplicate citizen_id -> both reported at their own fields.
+        for label, url in (("create", create_url), ("edit", edit_url)):
+            with self.subTest(form_mode=label, case="both_duplicates"):
+                res_dup = self.client.post(
+                    url,
+                    {
+                        "full_name": "Nguyễn Trùng Kép",
+                        "phone": self.admin_emp.phone,
+                        "hire_date": "27/12/2026",
+                        "citizen_id": self.inv_emp.citizen_id,
+                        "email": "valid@nhasach.vn",
+                    },
+                )
+                self.assertEqual(res_dup.status_code, 200)
+                form_dup = res_dup.context["form"]
+                self.assertEqual(form_dup.non_field_errors(), [])
+                self.assertEqual(
+                    form_dup.errors["phone"], ["SĐT đã thuộc về nhân viên khác."]
+                )
+                self.assertEqual(
+                    form_dup.errors["citizen_id"], ["CCCD đã thuộc về nhân viên khác."]
+                )
+                self.assertContains(res_dup, "Còn 2 trường cần sửa")
+                self.assertContains(res_dup, 'href="#id_phone"')
+                self.assertContains(res_dup, 'href="#id_citizen_id"')
+
+        # 3. On edit, keeping the employee's own phone & citizen_id is not a duplicate.
+        res_own = self.client.post(
+            edit_url,
+            {
+                "full_name": "Trần Bán Hàng Cập Nhật",
+                "phone": self.sales_emp.phone,
+                "hire_date": "05/01/2025",
+                "citizen_id": self.sales_emp.citizen_id,
+                "email": "sales.updated@nhasach.vn",
+                "address": "Quận 1",
+            },
+        )
+        self.assertRedirects(
+            res_own, reverse("staff:employee_detail", kwargs={"pk": self.sales_emp.pk})
+        )
+        self.sales_emp.refresh_from_db()
+        self.assertEqual(self.sales_emp.full_name, "Trần Bán Hàng Cập Nhật")
+        self.assertEqual(self.sales_emp.email, "sales.updated@nhasach.vn")
+
+        # 4. Direct service calls still reject invalid and duplicate data with BusinessError.
+        with self.assertRaisesMessage(BusinessError, "Vui lòng nhập đủ"):
+            services.create_employee(
+                self.admin, {"full_name": "", "phone": "0901234567", "hire_date": date(2026, 1, 1)}
+            )
+        with self.assertRaisesMessage(BusinessError, "SĐT phải gồm 10 chữ số"):
+            services.create_employee(
+                self.admin,
+                {
+                    "full_name": "Direct Bad",
+                    "phone": "12",
+                    "citizen_id": "12",
+                    "email": "abc",
+                    "hire_date": date(2026, 1, 1),
+                },
+            )
+        with self.assertRaisesMessage(BusinessError, "Email không hợp lệ."):
+            services.update_employee(
+                self.admin,
+                self.sales_emp,
+                {
+                    "full_name": self.sales_emp.full_name,
+                    "phone": self.sales_emp.phone,
+                    "citizen_id": self.sales_emp.citizen_id,
+                    "email": "abc",
+                    "hire_date": self.sales_emp.hire_date,
+                },
+            )
+        with self.assertRaisesMessage(BusinessError, "CCCD đã thuộc về nhân viên khác."):
+            services.update_employee(
+                self.admin,
+                self.sales_emp,
+                {
+                    "full_name": self.sales_emp.full_name,
+                    "phone": self.sales_emp.phone,
+                    "citizen_id": self.admin_emp.citizen_id,
+                    "email": "",
+                    "hire_date": self.sales_emp.hire_date,
+                },
+            )
+
+
 
 
 

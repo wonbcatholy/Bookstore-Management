@@ -2,9 +2,10 @@
 
 from django import forms
 
+from apps.common.forms import DmyDateField
+
 from .models import PhuongThucThanhToan, TrangThaiThanhToan
 
-DATE_INPUT = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
 MAX_CART_QUANTITY = 2147483647
 
 
@@ -39,8 +40,8 @@ class HoaDonSearchForm(forms.Form):
         choices=TRANG_THAI_CHOICES,
         error_messages={"invalid_choice": "Trạng thái lọc không hợp lệ."},
     )
-    tu_ngay = forms.DateField(label="Từ ngày", required=False, widget=DATE_INPUT)
-    den_ngay = forms.DateField(label="Đến ngày", required=False, widget=DATE_INPUT)
+    tu_ngay = DmyDateField(label="Từ ngày", required=False)
+    den_ngay = DmyDateField(label="Đến ngày", required=False)
 
     def clean_q(self):
         return " ".join(self.cleaned_data.get("q", "").split())
