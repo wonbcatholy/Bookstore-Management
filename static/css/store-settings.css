@@ -1,4 +1,8 @@
-.store-settings,
+.store-settings {
+    display: grid;
+    gap: var(--space-4);
+}
+
 .store-settings__grid {
     display: grid;
     gap: var(--space-4);

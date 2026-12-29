@@ -399,7 +399,7 @@ class RoleBasedNavigationTests(TestCase):
                 reverse("module_placeholder", kwargs={"slug": "reports"})
             )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertRedirects(response, reverse("reports:dashboard"), fetch_redirect_response=False)
         group_queries = [q for q in ctx.captured_queries if "auth_group" in q["sql"]]
         self.assertEqual(len(group_queries), 1)
 
@@ -414,11 +414,8 @@ class ModulePlaceholderTests(TestCase):
     def test_allowed_placeholder_returns_200_with_label_and_srs(self):
         self.client.force_login(self.admin_user)
         response = self.client.get(reverse("module_placeholder", kwargs={"slug": "reports"}))
-        self.assertEqual(response.status_code, 200)
-        self.assertTemplateUsed(response, "module_placeholder.html")
-        self.assertContains(response, "Chức năng đang được phát triển")
-        self.assertContains(response, "Thống kê và báo cáo")
-        self.assertContains(response, "CN-18")
+        self.assertRedirects(response, reverse("reports:dashboard"))
+        self.assertRedirects(self.client.get(reverse("module_placeholder", kwargs={"slug": "returns"})), reverse("sales:return_list"))
 
     def test_disallowed_placeholder_returns_403(self):
         cases = [
@@ -446,8 +443,7 @@ class ModulePlaceholderTests(TestCase):
         allowed = self.client.get(
             reverse("module_placeholder", kwargs={"slug": "reports"})
         )
-        self.assertEqual(allowed.status_code, 200)
-        self.assertContains(allowed, "CN-18")
+        self.assertRedirects(allowed, reverse("reports:dashboard"))
 
         disallowed = self.client.get(reverse("sales:invoice_preview", kwargs={"cart_id": 1}))
         self.assertEqual(disallowed.status_code, 403)
@@ -480,6 +476,9 @@ class ModulePlaceholderTests(TestCase):
         self.client.force_login(self.admin_user)
         for item in wired_items:
             with self.subTest(slug=item.slug, url_name=item.url_name):
+                if item.slug in {"reports", "returns"}:
+                    self.assertRedirects(self.client.get(reverse("module_placeholder", kwargs={"slug": item.slug})), item.get_url())
+                    continue
                 self.assertNotIn(item.slug, PLACEHOLDER_ITEMS_BY_SLUG)
                 self.assertIsNone(get_placeholder_item(item.slug))
                 self.assertTrue(item.get_url().startswith("/"))

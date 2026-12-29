@@ -74,6 +74,9 @@ def module_placeholder(request, slug):
     if not item.is_allowed(user_roles):
         raise PermissionDenied("Bạn không có quyền truy cập chức năng này.")
 
+    if item.url_name is not None:
+        return redirect(item.get_url())
+
     context = {
         "section_title": section.title,
         "item": item,
