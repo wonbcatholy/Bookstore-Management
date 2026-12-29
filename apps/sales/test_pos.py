@@ -1226,9 +1226,9 @@ class POSSessionCleanupAndUIAndQueryTests(POSBaseTestCase):
 
         self.add(1, book=extra_books[0])
         cart = Cart.objects.get()
-        with self.assertNumQueries(8):
+        with self.assertNumQueries(8 + 3):
             self.assertEqual(self.client.get(self.url).status_code, 200)
-        with self.assertNumQueries(5):
+        with self.assertNumQueries(5 + 3):
             self.assertEqual(
                 self.client.get(reverse("sales:invoice_preview", args=[cart.pk])).status_code,
                 200,
@@ -1236,9 +1236,9 @@ class POSSessionCleanupAndUIAndQueryTests(POSBaseTestCase):
 
         for book in extra_books[1:]:
             self.add(1, book=book)
-        with self.assertNumQueries(8):
+        with self.assertNumQueries(8 + 3):
             self.assertEqual(self.client.get(self.url).status_code, 200)
-        with self.assertNumQueries(5):
+        with self.assertNumQueries(5 + 3):
             self.assertEqual(
                 self.client.get(reverse("sales:invoice_preview", args=[cart.pk])).status_code,
                 200,
@@ -1246,7 +1246,7 @@ class POSSessionCleanupAndUIAndQueryTests(POSBaseTestCase):
 
         admin_client = Client()
         admin_client.force_login(self.admin)
-        with self.assertNumQueries(5):
+        with self.assertNumQueries(5 + 3):
             self.assertEqual(admin_client.get(reverse("sales:cart_list")).status_code, 200)
 
         for idx in range(5):
@@ -1257,7 +1257,7 @@ class POSSessionCleanupAndUIAndQueryTests(POSBaseTestCase):
             self.add(1, book=extra_books[idx], client=c)
             self.add(2, book=extra_books[idx + 1], client=c)
 
-        with self.assertNumQueries(5):
+        with self.assertNumQueries(5 + 3):
             res = admin_client.get(reverse("sales:cart_list"))
             self.assertEqual(res.status_code, 200)
             self.assertEqual(res.context["carts"].paginator.count, 6)

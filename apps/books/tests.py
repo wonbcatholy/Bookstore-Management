@@ -901,7 +901,7 @@ class BookSearchViewTests(TestCase):
 
     def test_search_avoids_n_plus_one_queries(self):
         self.client.force_login(self.admin_user)
-        with self.assertNumQueries(8):
+        with self.assertNumQueries(8 + 3):  # session UPDATE and two savepoint queries
             # session, user, auth_group, the_loai, count, sach+nxb, tac_gia prefetch, the_loai prefetch
             response = self.client.get(reverse("books:search"))
         self.assertEqual(response.status_code, 200)
@@ -918,7 +918,7 @@ class BookSearchViewTests(TestCase):
             book.tac_gia.add(self.tg_minh, self.tg_lan)
             book.the_loai.add(self.tl_vh, self.tl_kn)
 
-        with self.assertNumQueries(8):
+        with self.assertNumQueries(8 + 3):  # session UPDATE and two savepoint queries
             response = self.client.get(reverse("books:search"))
         self.assertEqual(response.status_code, 200)
 
@@ -1552,7 +1552,7 @@ class BookSearchViewTests(TestCase):
 
     def test_title_sort_avoids_n_plus_one_queries(self):
         self.client.force_login(self.admin_user)
-        with self.assertNumQueries(7):
+        with self.assertNumQueries(7 + 3):  # session UPDATE and two savepoint queries
             res = self.client.get(reverse("books:search"), {"sap_xep": "ten_asc"})
         self.assertEqual(res.status_code, 200)
 
@@ -1940,7 +1940,7 @@ class BookSearchViewTests(TestCase):
                 self.assertEqual(res.status_code, 200)
                 self.assertEqual(self._result_codes(res), expected_codes)
 
-        with self.assertNumQueries(7):
+        with self.assertNumQueries(7 + 3):  # session UPDATE and two savepoint queries
             self.client.get(
                 reverse("books:search"),
                 {
@@ -5469,7 +5469,7 @@ class BookStockIntegrationTests(TestCase):
         ):
             with self.subTest(user=user.username, url_name=url_name):
                 self.client.force_login(user)
-                with self.assertNumQueries(8):
+                with self.assertNumQueries(8 + 3):  # session UPDATE and two savepoint queries
                     res = self.client.get(reverse(url_name))
                 self.assertEqual(res.status_code, 200)
                 rows = res.context["book_rows"]

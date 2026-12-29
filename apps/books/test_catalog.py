@@ -1562,7 +1562,8 @@ class CatalogCodeReuseStalenessAndHistoryTests(TestCase):
 
     def test_detail_page_hides_previous_history_under_identical_timestamp_and_orm_delete(self):
         frozen = datetime(2026, 12, 11, 10, 0, 0, tzinfo=dt_timezone.utc)
-        with patch("apps.books.catalog_services.timezone.now", return_value=frozen):
+        with patch("apps.books.catalog_services.timezone") as catalog_clock:
+            catalog_clock.now.return_value = frozen
             code = self._create_via_view("the-loai", "Cùng thời điểm cũ")
             self._discontinue_via_view("the-loai", code, "Lý do cùng timestamp cũ")
             self._delete_via_view("the-loai", code)

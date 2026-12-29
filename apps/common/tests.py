@@ -382,7 +382,7 @@ class RoleBasedNavigationTests(TestCase):
         # 1. django_session lookup (SessionMiddleware)
         # 2. auth_user lookup (AuthenticationMiddleware)
         # 3. auth_group lookup (get_request_user_roles, reused by view & context processor)
-        with self.assertNumQueries(3) as ctx:
+        with self.assertNumQueries(3 + 3) as ctx:  # session UPDATE and two savepoint queries
             response = self.client.get(reverse("dashboard"))
 
         self.assertEqual(response.status_code, 200)
@@ -394,7 +394,7 @@ class RoleBasedNavigationTests(TestCase):
         self.client.force_login(user)
 
         # Same 3 queries: session, user, and one cached group-membership query.
-        with self.assertNumQueries(3) as ctx:
+        with self.assertNumQueries(3 + 3) as ctx:  # session UPDATE and two savepoint queries
             response = self.client.get(
                 reverse("module_placeholder", kwargs={"slug": "reports"})
             )

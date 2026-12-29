@@ -737,7 +737,7 @@ class ImportListAndFilterTests(ImportTestBase):
         # Constant query count independent of non-matching receipt volume.
         self.assertEqual(len(queries_large), len(queries_small) // 2)
         # +1 query per page lists the matching books of the displayed receipts.
-        self.assertLessEqual(len(queries_large), 8)
+        self.assertLessEqual(len(queries_large), 8 + 3)
 
 
 class ImportDetailAndNotFoundTests(ImportTestBase):
