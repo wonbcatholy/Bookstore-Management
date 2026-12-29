@@ -1,7 +1,5 @@
 from django import forms
 
-from apps.common.forms import Time24Field
-
 from .models import StoreConfig
 
 
@@ -21,12 +19,10 @@ class StoreConfigForm(forms.ModelForm):
             "name", "address", "phone", "amount_per_point",
             "attendance_start", "attendance_end", "invoice_note",
         )
-        field_classes = {
-            "attendance_start": Time24Field,
-            "attendance_end": Time24Field,
-        }
         widgets = {
             "phone": forms.TextInput(attrs={"inputmode": "tel"}),
+            "attendance_start": forms.TimeInput(format="%H:%M", attrs={"type": "time"}),
+            "attendance_end": forms.TimeInput(format="%H:%M", attrs={"type": "time"}),
             "invoice_note": forms.Textarea(attrs={"rows": 3}),
         }
 
@@ -34,7 +30,9 @@ class StoreConfigForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.initial["revision"] = self.instance.revision
         for name in ("attendance_start", "attendance_end"):
-            self.fields[name].required = True
+            field = self.fields[name]
+            field.required = True
+            field.input_formats = ["%H:%M"]
 
     def clean_amount_per_point(self):
         amount = int(self.cleaned_data["amount_per_point"])

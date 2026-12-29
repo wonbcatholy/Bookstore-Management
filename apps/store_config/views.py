@@ -4,14 +4,13 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_http_methods
 
 from apps.accounts.roles import ADMIN
 from apps.common.context_processors import get_request_user_roles
-from apps.common.db import giao_dich_ghi
 
 from .forms import StoreConfigForm
 from .models import StoreConfig, StoreConfigChange
@@ -55,7 +54,7 @@ def store_settings(request):
                 }
                 try:
                     if changes:
-                        with giao_dich_ghi(StoreConfig):
+                        with transaction.atomic():
                             updated = StoreConfig.objects.filter(pk=1, revision=revision).update(
                                 **values, revision=revision + 1,
                             )
