@@ -86,6 +86,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Hủy và hoàn trả",
                 srs="CN-17",
                 roles=frozenset({ADMIN}),
+                url_name="sales:return_list",
             ),
         ),
     ),

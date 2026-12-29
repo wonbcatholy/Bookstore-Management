@@ -1,0 +1,7 @@
+{% extends 'base.html' %}{% load sales_tags %}
+{% block page_title %}Hủy và hoàn trả{% endblock %}
+{% block content %}
+<section class="card"><h2>Tra cứu hóa đơn</h2><form method="get"><input name="q" value="{{ q }}" placeholder="Mã hóa đơn"><button type="submit">Tìm kiếm</button></form>
+<table class="data-table"><thead><tr><th>Hóa đơn</th><th>Trạng thái</th><th>Tổng tiền</th><th>Thao tác</th></tr></thead><tbody>{% for hd in invoices %}<tr><td><a href="{% url 'sales:invoice_detail' hd.pk %}">{{ hd.pk }}</a></td><td>{{ hd.get_trang_thai_chung_tu_display }} / {{ hd.get_trang_thai_thanh_toan_display }}</td><td>{{ hd.tong_thanh_toan|vnd }}</td><td>{% if hd.cho_thanh_toan or hd.da_thanh_toan %}<a href="{% url 'sales:return_create' hd.pk %}">Tạo yêu cầu</a>{% endif %}</td></tr>{% empty %}<tr><td colspan="4">Không tìm thấy hóa đơn.</td></tr>{% endfor %}</tbody></table></section>
+<section class="card"><h2>Lịch sử yêu cầu</h2><table class="data-table"><thead><tr><th>Mã</th><th>Hóa đơn</th><th>Loại</th><th>Trạng thái</th></tr></thead><tbody>{% for yc in requests %}<tr><td><a href="{% url 'sales:return_detail' yc.pk %}">{{ yc.pk }}</a></td><td>{{ yc.hoa_don_id }}</td><td>{{ yc.get_loai_display }}</td><td>{{ yc.get_trang_thai_display }}</td></tr>{% empty %}<tr><td colspan="4">Chưa có yêu cầu.</td></tr>{% endfor %}</tbody></table></section>
+{% endblock %}

@@ -2,11 +2,15 @@
 
 from django.urls import path
 
-from . import pos_views, views
+from . import pos_views, views, return_views
 
 app_name = "sales"
 
 urlpatterns = [
+    path("returns/", return_views.return_list, name="return_list"),
+    path("returns/new/<str:ma_hoa_don>/", return_views.return_form, name="return_create"),
+    path("returns/<int:pk>/edit/", return_views.return_form, name="return_edit"),
+    path("returns/<int:pk>/", return_views.return_detail, name="return_detail"),
     path("pos/manage/", pos_views.cart_list, name="cart_list"),
     path("pos/", pos_views.pos, name="pos"),
     path("pos/<int:cart_id>/", pos_views.pos, name="manage_cart"),

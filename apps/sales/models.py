@@ -309,3 +309,43 @@ def remove_open_carts(sender, instance, using, **kwargs):
     Cart.objects.using(using).filter(
         session_id=instance.pk, converted_at__isnull=True
     ).delete()
+
+
+class YeuCauHuyHoanTra(models.Model):
+    class Loai(models.TextChoices):
+        HUY = 'HUY', 'Hủy hóa đơn'
+        HOAN_TRA = 'HOAN_TRA', 'Hoàn trả'
+
+    class TrangThai(models.TextChoices):
+        CHO = 'CHO', 'Chờ xử lý'
+        HOAN_TAT = 'HOAN_TAT', 'Đã hoàn tất'
+        TU_CHOI = 'TU_CHOI', 'Đã từ chối'
+
+    hoa_don = models.ForeignKey(HoaDon, on_delete=models.PROTECT, related_name='yeu_cau_huy_hoan_tra')
+    loai = models.CharField(max_length=16, choices=Loai.choices)
+    trang_thai = models.CharField(max_length=16, choices=TrangThai.choices, default=TrangThai.CHO)
+    ly_do = models.TextField()
+    ly_do_tu_choi = models.TextField(blank=True)
+    nguoi_tao = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='yeu_cau_da_tao')
+    nguoi_xu_ly = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='yeu_cau_da_xu_ly')
+    ngay_tao = models.DateTimeField(auto_now_add=True)
+    ngay_xu_ly = models.DateTimeField(null=True, blank=True)
+    tien_hoan = models.PositiveBigIntegerField(default=0)
+    diem_tru = models.PositiveIntegerField(default=0)
+    da_nhan_sach = models.BooleanField(default=False)
+    da_hoan_tien = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = 'yeu_cau_huy_hoan_tra'
+        ordering = ('-ngay_tao',)
+
+
+class ChiTietHoanTra(models.Model):
+    yeu_cau = models.ForeignKey(YeuCauHuyHoanTra, on_delete=models.PROTECT, related_name='chi_tiet')
+    chi_tiet_hoa_don = models.ForeignKey(ChiTietHoaDon, on_delete=models.PROTECT, related_name='chi_tiet_hoan_tra')
+    so_luong = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    tien_hoan = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        db_table = 'chi_tiet_hoan_tra'
+        constraints = [models.UniqueConstraint(fields=['yeu_cau', 'chi_tiet_hoa_don'], name='unique_dong_hoan_tra'), models.CheckConstraint(condition=models.Q(so_luong__gt=0), name='check_hoan_tra_so_luong')]
