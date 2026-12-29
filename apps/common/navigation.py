@@ -218,6 +218,7 @@ MENU_SECTIONS: tuple[MenuSection, ...] = (
                 label="Thống kê và báo cáo",
                 srs="CN-18",
                 roles=frozenset({ADMIN}),
+                url_name="reports:dashboard",
             ),
             MenuItem(
                 slug="store-settings",
