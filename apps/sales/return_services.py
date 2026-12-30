@@ -2,6 +2,7 @@
 from datetime import timedelta
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Sum
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from apps.accounts.roles import ADMIN, get_user_roles
 from apps.common.db import giao_dich_ghi
@@ -18,7 +19,7 @@ def kiem_tra_admin(user):
 
 
 def so_luong_da_tra(dong):
-    return dong.chi_tiet_hoan_tra.filter(yeu_cau__trang_thai=YC.TrangThai.HOAN_TAT).aggregate(n=Sum('so_luong'))['n'] or 0
+    return dong.chi_tiet_hoan_tra.filter(yeu_cau__trang_thai=YC.TrangThai.HOAN_TAT).aggregate(n=Sum(Coalesce('so_luong_thuc_nhan','so_luong')))['n'] or 0
 
 
 def kiem_tra(hoa_don, loai, so_luong):
@@ -68,7 +69,7 @@ def luu_yeu_cau(*, user, hoa_don_id, loai, ly_do, so_luong, yeu_cau_id=None):
 
 
 @giao_dich_ghi(HoaDon)
-def xu_ly(*, user, yeu_cau_id, duyet, ly_do_tu_choi='', da_nhan_sach=False, da_hoan_tien=False, tien_xac_nhan=None):
+def xu_ly(*, user, yeu_cau_id, duyet, ly_do_tu_choi='', da_nhan_sach=False, da_hoan_tien=False, tien_xac_nhan=None, so_luong_thuc_nhan=None, ma_doi_chieu=""):
     kiem_tra_admin(user)
     hd_id = YC.objects.values_list('hoa_don_id', flat=True).get(pk=yeu_cau_id)
     hd = HoaDon.objects.select_for_update().get(pk=hd_id)
@@ -81,7 +82,17 @@ def xu_ly(*, user, yeu_cau_id, duyet, ly_do_tu_choi='', da_nhan_sach=False, da_h
         yc.ly_do_tu_choi = ly_do_tu_choi.strip()
         yc.trang_thai = YC.TrangThai.TU_CHOI
     else:
-        rows = kiem_tra(hd, yc.loai, dict(yc.chi_tiet.values_list('chi_tiet_hoa_don_id','so_luong')))
+        requested = dict(yc.chi_tiet.values_list('chi_tiet_hoa_don_id','so_luong'))
+        if yc.loai == YC.Loai.HOAN_TRA:
+            if so_luong_thuc_nhan is None or set(so_luong_thuc_nhan) != set(requested) or any(type(n) is not int or n < 0 or n > requested[k] for k,n in so_luong_thuc_nhan.items()):
+                raise ValidationError('Số lượng thực nhận không hợp lệ.')
+            ma_doi_chieu = ma_doi_chieu.strip()
+            if not ma_doi_chieu or len(ma_doi_chieu) > 255 or YC.objects.filter(ma_doi_chieu=ma_doi_chieu).exists():
+                raise ValidationError('Mã đối chiếu hoàn tiền bắt buộc và duy nhất.')
+            rows = kiem_tra(hd, yc.loai, {k:n for k,n in so_luong_thuc_nhan.items() if n})
+            yc.ma_doi_chieu = ma_doi_chieu
+        else:
+            rows = kiem_tra(hd, yc.loai, requested)
         if yc.loai == YC.Loai.HUY:
             hd.trang_thai_chung_tu = TrangThaiChungTu.DA_HUY
             hd.save(update_fields=['trang_thai_chung_tu'])
@@ -93,8 +104,9 @@ def xu_ly(*, user, yeu_cau_id, duyet, ly_do_tu_choi='', da_nhan_sach=False, da_h
             if not da_nhan_sach or not da_hoan_tien or tien_xac_nhan != tien:
                 raise ValidationError(f'Cần xác nhận sách đủ điều kiện và đã hoàn đúng {tien} VNĐ.')
             cong_ton_kho({d.sach_id:n for d,n,_ in rows})
+            yc.chi_tiet.update(so_luong_thuc_nhan=0, tien_hoan=0)
             for d,n,t in rows:
-                yc.chi_tiet.filter(chi_tiet_hoa_don=d).update(tien_hoan=t)
+                yc.chi_tiet.filter(chi_tiet_hoa_don=d).update(tien_hoan=t, so_luong_thuc_nhan=n)
             goc = LichSuDiem.objects.filter(ma_khoa_chong_trung=f'CONG:HD:{hd.pk}').first()
             if goc and hd.tong_thanh_toan:
                 diem = goc.so_diem_thay_doi*(truoc+tien)//hd.tong_thanh_toan - goc.so_diem_thay_doi*truoc//hd.tong_thanh_toan

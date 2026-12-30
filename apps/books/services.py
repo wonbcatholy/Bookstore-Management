@@ -241,6 +241,14 @@ def is_valid_isbn(value: str) -> bool:
     return is_valid_isbn10(normalized) or is_valid_isbn13(normalized)
 
 
+def canonical_isbn(value: str) -> str:
+    normalized = normalize_isbn(value)
+    if is_valid_isbn10(normalized):
+        prefix = "978" + normalized[:9]
+        return prefix + str((-sum(int(c) * (1 if i % 2 == 0 else 3) for i, c in enumerate(prefix))) % 10)
+    return normalized
+
+
 def is_isbn_duplicate(
     normalized_isbn: str,
     *,
@@ -251,7 +259,12 @@ def is_isbn_duplicate(
         normalized_isbn=Upper(
             Replace(Replace("isbn", Value("-"), Value("")), Value(" "), Value(""))
         )
-    ).filter(normalized_isbn=normalized_isbn)
+    )
+    canonical = canonical_isbn(normalized_isbn)
+    legacy = canonical[3:12] if canonical.startswith("978") and len(canonical) == 13 else ""
+    if legacy:
+        legacy += "0123456789X"[(-sum((10-i)*int(c) for i,c in enumerate(legacy))) % 11]
+    queryset = queryset.filter(normalized_isbn__in=[canonical, legacy] if legacy else [canonical])
     if exclude_ma_sach is not None:
         queryset = queryset.exclude(pk=exclude_ma_sach)
     return queryset.exists()
@@ -362,7 +375,7 @@ def create_book(
     categories: Collection[TheLoai],
 ) -> Sach:
     """Create a new active book and its author/category links atomically."""
-    normalized_isbn = normalize_isbn(isbn)
+    normalized_isbn = canonical_isbn(isbn)
     _ensure_catalog_links_allowed(
         nha_xuat_ban=nha_xuat_ban,
         authors=authors,
@@ -571,7 +584,7 @@ def update_book(
                     "the_loai_id", flat=True
                 )
             )
-            normalized_isbn = normalize_isbn(isbn)
+            normalized_isbn = canonical_isbn(isbn)
             _ensure_catalog_links_allowed(
                 nha_xuat_ban=nha_xuat_ban,
                 authors=authors,

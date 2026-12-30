@@ -1703,7 +1703,7 @@ class StaffViewsTests(TestCase):
                 )
                 self.assertEqual(
                     form.errors["citizen_id"],
-                    ["CCCD phải gồm 9 hoặc 12 chữ số."],
+                    ["CCCD phải gồm 12 chữ số."],
                 )
                 self.assertEqual(form.errors["email"], ["Email không hợp lệ."])
                 self.assertContains(res, "Còn 3 trường cần sửa")

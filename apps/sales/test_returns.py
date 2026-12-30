@@ -32,7 +32,7 @@ class ReturnTests(_DuLieuThanhToan, TestCase):
 
     def test_return(self):
         yc=self.create(True)
-        svc.xu_ly(user=self.admin, yeu_cau_id=yc.pk, duyet=True, da_nhan_sach=True, da_hoan_tien=True,tien_xac_nhan=100000)
+        svc.xu_ly(user=self.admin, yeu_cau_id=yc.pk, duyet=True, da_nhan_sach=True, da_hoan_tien=True,tien_xac_nhan=100000, so_luong_thuc_nhan={self.hd.chi_tiet.first().pk:1}, ma_doi_chieu="REF-1")
         yc.refresh_from_db()
         self.assertEqual(yc.diem_tru,10)
         self.assertEqual(self.trang_thai()['ton']['S01'],99)
@@ -43,7 +43,7 @@ class ReturnTests(_DuLieuThanhToan, TestCase):
         before=self.trang_thai()
         with patch('apps.sales.return_services.record_audit_log',side_effect=DatabaseError('test')):
             with self.assertRaises(DatabaseError):
-                svc.xu_ly(user=self.admin,yeu_cau_id=yc.pk,duyet=True,da_nhan_sach=True,da_hoan_tien=True,tien_xac_nhan=100000)
+                svc.xu_ly(user=self.admin,yeu_cau_id=yc.pk,duyet=True,da_nhan_sach=True,da_hoan_tien=True,tien_xac_nhan=100000, so_luong_thuc_nhan={self.hd.chi_tiet.first().pk:1}, ma_doi_chieu="REF-1")
         self.assertEqual(before,self.trang_thai())
         yc.refresh_from_db()
         self.assertEqual(yc.trang_thai,YC.TrangThai.CHO)
@@ -61,3 +61,16 @@ class ReturnTests(_DuLieuThanhToan, TestCase):
         svc.xu_ly(user=self.admin,yeu_cau_id=yc.pk,duyet=False,ly_do_tu_choi='Không hợp lệ')
         yc.refresh_from_db()
         self.assertEqual(yc.trang_thai,YC.TrangThai.TU_CHOI)
+
+    def test_admin_draft_confirm_and_delete(self):
+        self.client.force_login(self.admin)
+        self.hd.trang_thai_chung_tu = TrangThaiChungTu.NHAP
+        self.hd.save(update_fields=['trang_thai_chung_tu'])
+        url=reverse('sales:invoice_draft_action',args=[self.hd.pk])
+        self.assertEqual(self.client.post(url,{'action':'confirm'}).status_code,302)
+        self.hd.refresh_from_db()
+        self.assertEqual(self.hd.trang_thai_chung_tu,TrangThaiChungTu.DA_XAC_NHAN)
+        self.hd.trang_thai_chung_tu=TrangThaiChungTu.NHAP
+        self.hd.save(update_fields=['trang_thai_chung_tu'])
+        self.assertEqual(self.client.post(url,{'action':'delete'}).status_code,302)
+        self.assertFalse(type(self.hd).objects.filter(pk=self.hd.pk).exists())

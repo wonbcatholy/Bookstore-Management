@@ -40,7 +40,7 @@ class EmployeeForm(forms.Form):
         label="CCCD",
         max_length=12,
         required=False,
-        widget=forms.TextInput(attrs={"placeholder": "9 hoặc 12 chữ số"}),
+        widget=forms.TextInput(attrs={"placeholder": "12 chữ số"}),
     )
     email = forms.CharField(
         label="Email",

@@ -3186,7 +3186,7 @@ class BookManagementServiceTests(TestCase):
     def test_create_book_retries_on_primary_key_collision(self):
         existing = Sach.objects.create(
             ma_sach="S000001",
-            isbn="9780306406157",
+            isbn="9780131103627",
             ten_sach="Sách đã tồn tại",
             nam_xuat_ban=2023,
             gia_ban_hien_hanh=90000,
@@ -3207,7 +3207,7 @@ class BookManagementServiceTests(TestCase):
                 categories=[self.category],
             )
         self.assertEqual(created.ma_sach, "S000002")
-        self.assertEqual(created.isbn, "0306406152")
+        self.assertEqual(created.isbn, "9780306406157")
         existing.refresh_from_db()
         self.assertEqual(existing.ten_sach, "Sách đã tồn tại")
         self.assertEqual(list(created.tac_gia.all()), [self.author])
@@ -3747,7 +3747,9 @@ class BookManagementViewTests(TestCase):
             reverse("books:create"),
             self._valid_payload(ten_sach="Sách ISBN-10", isbn="0-306-40615-2"),
         )
-        created_10 = Sach.objects.get(isbn="0306406152")
+        self.assertContains(inv_res, "ISBN đã tồn tại")
+        inv_res = self.client.post(reverse("books:create"), self._valid_payload(ten_sach="Sách ISBN-10", isbn="0-8044-2957-X"))
+        created_10 = Sach.objects.get(isbn="9780804429573")
         self.assertEqual(created_10.ma_sach, "S000002")
         self.assertRedirects(
             inv_res,
@@ -5254,7 +5256,7 @@ class BookManagementViewTests(TestCase):
         self.assertEqual(edit_res.status_code, 302)
         self.book_active.refresh_from_db()
         self.assertEqual(self.book_active.ten_sach, "Tên cập nhật hợp lệ sau đó")
-        self.assertEqual(self.book_active.isbn, "0306406152")
+        self.assertEqual(self.book_active.isbn, "9780306406157")
         self.assertEqual(self.book_active.gia_ban_hien_hanh, 140000)
 
         disc_res = self.client.post(

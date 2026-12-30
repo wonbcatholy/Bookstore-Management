@@ -28,12 +28,14 @@
     {% for error in errors %}<p class="alert alert--error" role="alert">{{ error }}</p>{% endfor %}
 </section>
 
+{% if not invalid_period %}
 <section class="report-kpis" aria-label="Chỉ số báo cáo">
     <article class="card"><p class="report-kpis__label">Doanh thu thuần</p><p class="report-kpis__value">{{ net_revenue|vnd }}</p><p class="report-kpis__note">Đã thu {{ gross_revenue|vnd }} − hoàn {{ refunded_amount|vnd }}</p></article>
     <article class="card"><p class="report-kpis__label">Sách bán thuần</p><p class="report-kpis__value">{{ net_quantity }}</p><p class="report-kpis__note">Đã bán {{ gross_quantity }} − hoàn {{ returned_quantity }}</p></article>
     <article class="card"><p class="report-kpis__label">Tổng tồn kho hiện tại</p><p class="report-kpis__value">{{ total_stock }}</p><p class="report-kpis__note">{{ stock_count }} đầu sách</p></article>
 </section>
 
+<section class="card"><h2>Số lượng bán theo từng sách</h2><table class="data-table"><thead><tr><th>Mã sách</th><th>Tên sách</th><th>Đã bán</th><th>Đã hoàn</th><th>Bán thuần</th></tr></thead><tbody>{% for row in sales_rows %}<tr><td>{{ row.book.pk }}</td><td>{{ row.book.ten_sach }}</td><td>{{ row.sold }}</td><td>{{ row.returned }}</td><td>{{ row.net }}</td></tr>{% empty %}<tr><td colspan="5">Không có giao dịch.</td></tr>{% endfor %}</tbody></table></section>
 <section class="card list-results-card" aria-label="Tồn kho hiện tại">
     <h2 class="section-title">Tồn kho hiện tại</h2>
     <p class="list-results-card__summary">Tồn kho là số liệu hiện tại, không thay đổi theo bộ lọc thời gian.</p>
@@ -51,4 +53,5 @@
     </div>
     {% include "components/pagination.html" with page_obj=page_obj label="Phân trang tồn kho" only %}
 </section>
+{% endif %}
 {% endblock %}

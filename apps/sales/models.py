@@ -334,6 +334,7 @@ class YeuCauHuyHoanTra(models.Model):
     diem_tru = models.PositiveIntegerField(default=0)
     da_nhan_sach = models.BooleanField(default=False)
     da_hoan_tien = models.BooleanField(default=False)
+    ma_doi_chieu = models.CharField(max_length=255, unique=True, null=True, blank=True)
 
     class Meta:
         db_table = 'yeu_cau_huy_hoan_tra'
@@ -345,6 +346,7 @@ class ChiTietHoanTra(models.Model):
     chi_tiet_hoa_don = models.ForeignKey(ChiTietHoaDon, on_delete=models.PROTECT, related_name='chi_tiet_hoan_tra')
     so_luong = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     tien_hoan = models.PositiveBigIntegerField(default=0)
+    so_luong_thuc_nhan = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
         db_table = 'chi_tiet_hoan_tra'

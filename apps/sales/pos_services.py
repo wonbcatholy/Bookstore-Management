@@ -419,6 +419,10 @@ def thuc_hien_thao_tac_gio(
 
     Trả về ``(status, cart, errors)`` với ``status`` ∈ ``{"redirect", "checkout", "form_invalid"}``.
     """
+    from apps.accounts.roles import SALES, get_user_roles
+    from django.core.exceptions import PermissionDenied
+    if SALES not in get_user_roles(user):
+        raise PermissionDenied("Admin thuần không được thao tác giỏ hàng.")
     managing = managing_cart_id is not None
 
     def _op():

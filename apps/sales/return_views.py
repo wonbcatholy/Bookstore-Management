@@ -52,7 +52,7 @@ def return_detail(request, pk):
             action = request.POST.get('action')
             if action not in ('approve','reject'):
                 raise ValidationError('Thao tác không hợp lệ.')
-            svc.xu_ly(user=request.user, yeu_cau_id=pk, duyet=action=='approve', ly_do_tu_choi=request.POST.get('ly_do_tu_choi',''), da_nhan_sach=request.POST.get('da_nhan_sach')=='on', da_hoan_tien=request.POST.get('da_hoan_tien')=='on', tien_xac_nhan=int(request.POST.get('tien_xac_nhan') or 0))
+            svc.xu_ly(user=request.user, yeu_cau_id=pk, duyet=action=='approve', ly_do_tu_choi=request.POST.get('ly_do_tu_choi',''), da_nhan_sach=request.POST.get('da_nhan_sach')=='on', da_hoan_tien=request.POST.get('da_hoan_tien')=='on', tien_xac_nhan=int(request.POST.get('tien_xac_nhan') or 0), so_luong_thuc_nhan={d.chi_tiet_hoa_don_id:int(request.POST.get(f'received_{d.pk}', '0')) for d in yc.chi_tiet.all()}, ma_doi_chieu=request.POST.get('ma_doi_chieu',''))
             return redirect('sales:return_detail', pk=pk)
         except (ValidationError, ValueError, DiemError, TonKhoError, DatabaseError) as exc:
             error = str(exc) if not isinstance(exc, DatabaseError) else 'Không thể hoàn tất. Kiểm tra trạng thái trước khi thử lại.'

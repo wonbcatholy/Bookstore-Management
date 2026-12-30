@@ -7,7 +7,7 @@
 {% block page_subtitle %}
     <p class="page-head__subtitle">
         {% if managing %}
-            Quản trị viên hỗ trợ điều chỉnh số lượng, xóa sách hoặc làm rỗng giỏ hàng đang mở (CN-15).
+            Quản trị viên xem giỏ hàng đang mở; Admin thuần không được thao tác giỏ hàng (CN-15).
         {% else %}
             Chọn sách, gán khách hàng và chuyển sang xem trước để lập hóa đơn (CN-15).
         {% endif %}
@@ -284,7 +284,7 @@
                                     {% endif %}
                                 </td>
                                 <td role="cell" data-label="Số lượng">
-                                    <form method="post" class="pos-inline pos-qty-form" novalidate>
+                                    {% if read_only %}{{ row.line.quantity }}{% else %}<form method="post" class="pos-inline pos-qty-form" novalidate>
                                         {% csrf_token %}
                                         <input type="hidden" name="cart_id" value="{{ cart.pk }}">
                                         <input type="hidden" name="line" value="{{ row.line.pk }}">
@@ -296,12 +296,12 @@
                                             min="1"
                                         >
                                         {% include "components/button.html" with label="Cập nhật" type="submit" name="action" value="quantity" variant="secondary" size="sm" only %}
-                                    </form>
+                                    </form>{% endif %}
                                 </td>
                                 <td role="cell" class="list-table__num list-table__nowrap" data-label="Đơn giá">{{ row.line.unit_price|vnd }}</td>
                                 <td role="cell" class="list-table__num list-table__nowrap" data-label="Thành tiền">{{ row.line.subtotal|vnd }}</td>
                                 <td role="cell" class="list-table__actions">
-                                    <details class="inline-disclosure">
+                                    {% if not read_only %}<details class="inline-disclosure">
                                         <summary class="btn btn--danger-outline btn--sm inline-disclosure__summary">Xóa</summary>
                                         <form method="post" class="inline-disclosure__panel">
                                             {% csrf_token %}
@@ -311,7 +311,7 @@
                                             <span class="pos-meta">Xóa dòng sách này khỏi giỏ?</span>
                                             {% include "components/button.html" with label="Xác nhận xóa" type="submit" name="action" value="remove" variant="danger" size="sm" aria_label="Xác nhận xóa "|add:row.line.book_title only %}
                                         </form>
-                                    </details>
+                                    </details>{% endif %}
                                 </td>
                             </tr>
                         {% endfor %}
@@ -320,7 +320,7 @@
             </div>
 
             <div class="pos-actions">
-                <details class="inline-disclosure pos-clear-disclosure">
+                {% if not read_only %}<details class="inline-disclosure pos-clear-disclosure">
                     <summary class="btn btn--danger-outline inline-disclosure__summary">Làm rỗng giỏ</summary>
                     <form method="post" class="inline-disclosure__panel">
                         {% csrf_token %}
@@ -329,7 +329,7 @@
                         <span class="pos-meta">Xóa toàn bộ sách trong giỏ hàng này?</span>
                         {% include "components/button.html" with label="Xác nhận làm rỗng" type="submit" name="action" value="clear" variant="danger" size="sm" only %}
                     </form>
-                </details>
+                </details>{% endif %}
 
                 <div class="pos-actions__checkout">
                     <p class="pos-total">

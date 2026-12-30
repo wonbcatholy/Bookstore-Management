@@ -15,6 +15,7 @@ urlpatterns = [
     path("pos/", pos_views.pos, name="pos"),
     path("pos/<int:cart_id>/", pos_views.pos, name="manage_cart"),
     path("pos/<int:cart_id>/invoice-preview/", pos_views.invoice_preview, name="invoice_preview"),
+    path("invoices/<str:ma_hoa_don>/draft/", views.invoice_draft_action, name="invoice_draft_action"),
     path("invoices/", views.invoice_list, name="invoice_list"),
     path("invoices/<str:ma_hoa_don>/", views.invoice_detail, name="invoice_detail"),
     path("invoices/<str:ma_hoa_don>/print/", views.invoice_print, name="invoice_print"),

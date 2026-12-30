@@ -13,7 +13,7 @@ from apps.common.exceptions import BusinessError
 from .models import Attendance, AttendanceHistory, Employee
 
 PHONE_RE = re.compile(r"^0\d{9}$")        # SĐT Việt Nam 10 số
-CCCD_RE = re.compile(r"^(\d{9}|\d{12})$")  # CMND 9 số hoặc CCCD 12 số
+CCCD_RE = re.compile(r"^[0-9]{12}$")  # CCCD 12 số
 
 _EMPLOYEE_AUDIT_FIELD_LABELS: dict[str, str] = {
     "full_name": "Họ tên",
@@ -77,7 +77,7 @@ def validate_employee_data(data, instance=None) -> tuple[dict, dict[str, list[st
     citizen_id_valid = False
     if citizen_id:
         if not CCCD_RE.match(citizen_id):
-            _add("citizen_id", "CCCD phải gồm 9 hoặc 12 chữ số.")
+            _add("citizen_id", "CCCD phải gồm 12 chữ số.")
         else:
             citizen_id_valid = True
 

@@ -285,6 +285,7 @@ def invoice_detail(request, ma_hoa_don):
         "thanh_toan": getattr(hoa_don, "thanh_toan", None),
         "diem": hoa_don.lich_su_diem.first(),
         "can_pay": can_pay,
+        "can_manage_draft": ADMIN in _roles(request) and hoa_don.trang_thai_chung_tu == "NHAP",
         "nguoi_lap": _ten_nguoi(hoa_don.nguoi_lap),
         "list_url": _invoice_list_url(return_query),
         "print_url": _invoice_action_url("sales:invoice_print", hoa_don.ma_hoa_don, return_query),
@@ -400,3 +401,35 @@ def invoice_payment(request, ma_hoa_don):
         "back_url": detail_url,
     })
 
+
+@login_required
+@require_http_methods(['POST'])
+def invoice_draft_action(request, ma_hoa_don):
+    from django.core.exceptions import ValidationError
+    from apps.common.db import giao_dich_ghi
+    from apps.common.models import record_audit_log
+    from .models import TrangThaiChungTu
+    if ADMIN not in _roles(request):
+        raise PermissionDenied('Chỉ Admin được xử lý hóa đơn nháp.')
+    action = request.POST.get('action')
+    try:
+        with giao_dich_ghi(HoaDon):
+            hd = get_object_or_404(HoaDon.objects.select_for_update(), pk=ma_hoa_don)
+            if hd.trang_thai_chung_tu != TrangThaiChungTu.NHAP or hd.da_thanh_toan or hasattr(hd, 'thanh_toan') or hd.lich_su_diem.exists() or hd.yeu_cau_huy_hoan_tra.exists():
+                raise ValidationError('Hóa đơn không đủ điều kiện xử lý nháp.')
+            if action == 'confirm':
+                if not hd.chi_tiet.exists():
+                    raise ValidationError('Hóa đơn chưa có sách.')
+                hd.trang_thai_chung_tu = TrangThaiChungTu.DA_XAC_NHAN
+                hd.save(update_fields=['trang_thai_chung_tu'])
+            elif action == 'delete':
+                hd.delete()
+            else:
+                raise ValidationError('Thao tác không hợp lệ.')
+            record_audit_log(loai_doi_tuong='HoaDon', ma_doi_tuong=ma_hoa_don, hanh_dong='CN14_DRAFT_'+action.upper(), tai_khoan=request.user)
+    except (ValidationError, DatabaseError) as exc:
+        messages.error(request, str(exc) if isinstance(exc, ValidationError) else 'Không thể xử lý hóa đơn nháp.')
+        return redirect('sales:invoice_detail', ma_hoa_don=ma_hoa_don)
+    if action == 'delete':
+        return redirect('sales:invoice_list')
+    return redirect('sales:invoice_detail', ma_hoa_don=ma_hoa_don)

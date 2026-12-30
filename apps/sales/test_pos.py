@@ -210,21 +210,9 @@ class POSNavigationAndAccessTests(POSBaseTestCase):
                     403,
                 )
 
-        self.assertContains(
-            admin_client.post(manage_url, {"action": "remove", "line": line.pk}),
-            "Vui lòng xác nhận",
-        )
-        self.assertRedirects(
-            admin_client.post(manage_url, {"action": "quantity", "line": line.pk, "quantity": 3}),
-            manage_url,
-        )
-        self.assertEqual(CartLine.objects.get(pk=line.pk).quantity, 3)
-
-        self.assertRedirects(
-            admin_client.post(manage_url, {"action": "clear", "confirmed": "1"}),
-            manage_url,
-        )
-        self.assertFalse(cart.lines.exists())
+        for action in ('remove','quantity','clear'):
+            self.assertEqual(admin_client.post(manage_url, {'action':action,'line':line.pk,'quantity':3,'confirmed':'1'}).status_code,403)
+        self.assertEqual(CartLine.objects.get(pk=line.pk).quantity,2)
 
     def test_other_cashier_cannot_access_cart(self):
         self.add(1)
@@ -962,7 +950,7 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
 
         preview_res = self.client.get(preview_url)
         _, payload = self.preview_post_payload(preview_res, action="create_invoice")
-        admin_client.post(manage_url, {"action": "quantity", "line": line1.pk, "quantity": 4})
+        self.post_pos({"action": "quantity", "line": line1.pk, "quantity": 4})
 
         res = self.client.post(preview_url, payload)
         self.assertEqual(res.status_code, 200)
@@ -972,7 +960,7 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
 
         preview_res2 = self.client.get(preview_url)
         _, payload2 = self.preview_post_payload(preview_res2, action="create_invoice")
-        admin_client.post(manage_url, {"action": "remove", "line": line2.pk, "confirmed": "1"})
+        self.post_pos({"action": "remove", "line": line2.pk, "confirmed": "1"})
 
         res2 = self.client.post(preview_url, payload2)
         self.assertEqual(res2.status_code, 200)
@@ -1001,7 +989,7 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
 
         preview_res5 = self.client.get(preview_url)
         _, payload5 = self.preview_post_payload(preview_res5, action="create_invoice")
-        admin_client.post(manage_url, {"action": "clear", "confirmed": "1"})
+        self.post_pos({"action": "clear", "confirmed": "1"})
         res5 = self.client.post(preview_url, payload5, follow=True)
         self.assertRedirects(res5, self.url)
         self.assertContains(res5, "Cần thêm ít nhất một sách")
@@ -1067,7 +1055,7 @@ class POSCheckoutAndPaymentTests(POSBaseTestCase):
         self.assertEqual(admin_client.get(manage_url).status_code, 404)
         self.assertEqual(
             admin_client.post(manage_url, {"action": "clear", "confirmed": "1"}).status_code,
-            404,
+            403,
         )
         self.assertNotContains(admin_client.get(reverse("sales:cart_list")), f"Giỏ #{cart.pk}")
 

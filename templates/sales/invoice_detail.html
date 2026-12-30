@@ -21,6 +21,8 @@
 {% endblock %}
 
 {% block content %}
+{% if can_manage_draft %}<form method="post" action="{% url 'sales:invoice_draft_action' hoa_don.pk %}">{% csrf_token %}<button name="action" value="confirm">Xác nhận hóa đơn nháp</button><button name="action" value="delete">Xóa hóa đơn nháp</button></form>{% endif %}
+
     <section class="card" aria-labelledby="invoice-info-title">
         <h2 id="invoice-info-title" class="section-title">Thông tin chung</h2>
         <dl class="customer-detail">

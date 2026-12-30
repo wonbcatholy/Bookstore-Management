@@ -96,6 +96,8 @@ def pos(request, cart_id=None):
     show_customer_form = False
 
     if request.method == "POST":
+        if SALES not in roles:
+            raise PermissionDenied("Admin thuần không được thao tác giỏ hàng.")
         if managing and action not in EDIT_ACTIONS:
             raise PermissionDenied("Quản trị viên chỉ được cập nhật số lượng, xóa sách hoặc làm rỗng giỏ.")
         if action == "add":
@@ -204,6 +206,7 @@ def pos(request, cart_id=None):
             "lines": lines,
             "line_rows": line_rows,
             "managing": managing,
+            "read_only": SALES not in roles,
             "store_configured": store_configured,
             "errors": errors,
             "problems": problems,
