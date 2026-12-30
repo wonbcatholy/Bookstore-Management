@@ -185,4 +185,6 @@ DB_ENGINE=django.db.backends.sqlite3
 DB_NAME=db.sqlite3
 ```
 
+Để đưa website lên Internet, xem [hướng dẫn deploy](docs/deploy.md).
+
 Không đưa `.env`, database thật hoặc `.venv` lên Git. Không dùng DEBUG, tài khoản demo hay runserver cho production. Tham khảo [tài liệu Django 5.2](https://docs.djangoproject.com/en/5.2/topics/install/).
