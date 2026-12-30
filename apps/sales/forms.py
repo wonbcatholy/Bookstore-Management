@@ -61,13 +61,13 @@ class ThanhToanForm(forms.Form):
         label="Phương thức thanh toán",
         choices=PhuongThucThanhToan.choices,
         widget=forms.RadioSelect,
-        error_messages={"required": "Vui lòng chọn phương thức thanh toán.", "invalid_choice": "Phương thức không hợp lệ."},
+        error_messages={"required": "Vui lòng chọn phương thức thanh toán.", "invalid_choice": "Vui lòng chọn tiền mặt hoặc chuyển khoản."},
     )
     so_tien_khach_tra = forms.CharField(
-        label="Số tiền khách trả (VNĐ)",
+        label="Số tiền khách đưa (VNĐ)",
         max_length=15,
         widget=forms.TextInput(attrs={"inputmode": "numeric", "autocomplete": "off", "pattern": "[0-9]*"}),
-        error_messages={"required": "Vui lòng nhập số tiền khách trả."},
+        error_messages={"required": "Vui lòng nhập số tiền khách đưa."},
     )
     da_xac_nhan_nhan_tien = forms.BooleanField(
         label="Tôi đã kiểm tra nhận đúng, đủ tiền chuyển khoản",
@@ -77,7 +77,7 @@ class ThanhToanForm(forms.Form):
     def clean_so_tien_khach_tra(self):
         value = self.cleaned_data["so_tien_khach_tra"].strip()
         if not value.isascii() or not value.isdigit():
-            raise forms.ValidationError("Chỉ nhập chữ số 0–9, không nhập dấu phân cách hoặc phần thập phân.")
+            raise forms.ValidationError("Chỉ nhập chữ số, ví dụ 150000.")
         so_tien = int(value)
         if so_tien <= 0:
             raise forms.ValidationError("Số tiền phải lớn hơn 0.")

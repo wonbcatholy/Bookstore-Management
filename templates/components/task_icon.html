@@ -1,0 +1,21 @@
+<svg class="task-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{% if slug == "dashboard" %}<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>
+{% elif slug == "pos" %}<path d="M3 4h2l3 12h11l2-9H6M9 21h.01M18 21h.01"/>
+{% elif slug == "invoices" %}<path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 8h8M8 12h8"/>
+{% elif slug == "returns" %}<path d="M9 5 4 10l5 5M4 10h11a5 5 0 0 1 0 10"/>
+{% elif slug == "customers" %}<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M17 5a4 4 0 0 1 0 7M20 21v-2a4 4 0 0 0-3-4"/>
+{% elif slug == "loyalty" %}<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/>
+{% elif slug == "book-search" %}<path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14M15 15l6 6"/>
+{% elif slug == "books" %}<path d="M4 4h7v16H4zM13 4h7v16h-7zM6 8h3M15 8h3"/>
+{% elif slug == "catalog" %}<path d="M3 7h18M3 12h18M3 17h18"/>
+{% elif slug == "suppliers" %}<path d="M3 5h12v12H3zM15 9h4l3 4v4h-7M7 20h.01M18 20h.01"/>
+{% elif slug == "imports" %}<path d="M4 4h16v16H4zM12 7v10m-4-4 4 4 4-4"/>
+{% elif slug == "stock" %}<path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"/>
+{% elif slug == "my-attendance" %}<path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2"/>
+{% elif slug == "attendance" %}<path d="M4 5h16v16H4zM8 3v4M16 3v4M4 10h16m-12 5 3 3 5-5"/>
+{% elif slug == "employees" %}<path d="M4 5h16v14H4zM8 10h.01M6 15h4M13 10h4M13 14h4"/>
+{% elif slug == "user-accounts" %}<path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/>
+{% elif slug == "roles" %}<path d="M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM8 12l3 3 5-5"/>
+{% elif slug == "reports" %}<path d="M4 3v17h17M8 16v-5M13 16V7M18 16V4"/>
+{% elif slug == "store-settings" %}<path d="M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M10 16v4"/>
+{% else %}<path d="M4 4h16v16H4z"/>{% endif %}</svg>

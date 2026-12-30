@@ -10,7 +10,7 @@
 
 {% block content %}
     <section class="card welcome-banner" aria-label="Thông tin tài khoản">
-        <div class="welcome-banner__content">
+        <div class="welcome-banner__content"><p class="hero-kicker">KHÔNG GIAN QUẢN LÝ</p>
             <h2 class="welcome-banner__greeting">Xin chào, {{ display_name }}</h2>
             <p class="welcome-banner__meta">
                 {% if has_roles %}
@@ -27,6 +27,7 @@
                 {% endfor %}
             </div>
         </div>
+        <div class="hero-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
     </section>
 
     {% if not has_roles %}
@@ -40,7 +41,7 @@
     {% if module_sections %}
         <section class="section-block" aria-labelledby="modules-overview-heading">
             <h2 id="modules-overview-heading" class="section-heading">Phân hệ khả dụng</h2>
-            <div class="card-grid">
+            <div class="module-rows">
                 {% for section in module_sections %}
                     <article class="card module-card">
                         <header class="module-card__header">
@@ -50,10 +51,8 @@
                             {% for item in section.items %}
                                 <li class="module-card__item">
                                     <a href="{{ item.url }}" class="module-card__link">
+                                        {% include "components/task_icon.html" with slug=item.slug only %}
                                         <span>{{ item.label }}</span>
-                                        {% if item.srs %}
-                                            <span class="badge badge--srs">{{ item.srs }}</span>
-                                        {% endif %}
                                     </a>
                                 </li>
                             {% endfor %}

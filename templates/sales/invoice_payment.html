@@ -8,7 +8,7 @@
 {% block page_title %}Ghi nhận thanh toán{% endblock %}
 
 {% block page_subtitle %}
-    <p class="page-head__subtitle">Mỗi hóa đơn chỉ thanh toán một lần, bằng tiền mặt hoặc chuyển khoản (CN-16).</p>
+    <p class="page-head__subtitle">Mỗi hóa đơn chỉ thanh toán một lần, bằng tiền mặt hoặc chuyển khoản.</p>
 {% endblock %}
 
 {% block content %}
@@ -25,11 +25,11 @@
         <h2 id="payment-form-title" class="section-title">Thông tin thanh toán</h2>
         <form method="post" class="ui-form" id="payment-form" novalidate>
             {% csrf_token %}
-            {% include "components/error_summary.html" with form=form only %}
+            {% include "components/error_summary.html" with form=form compact=True only %}
             {% include "components/form_field.html" with field=form.phuong_thuc only %}
             {% include "components/form_field.html" with field=form.so_tien_khach_tra only %}
-            <p class="form-help" id="payment-hint" aria-live="polite">
-                {% if con_thieu %}Còn thiếu: {{ con_thieu|vnd }}.{% endif %}
+            <p class="form-help" id="payment-hint" aria-live="polite"{% if form.so_tien_khach_tra.errors %} hidden{% endif %}>
+                {% if con_thieu %}Cần thu thêm: {{ con_thieu|vnd }}.{% endif %}
             </p>
             <div id="transfer-confirm">
                 {% include "components/form_field.html" with field=form.da_xac_nhan_nhan_tien only %}
@@ -50,6 +50,8 @@
     var due = parseInt(document.getElementById("amount-due").dataset.amount, 10);
     var amount = document.getElementById("{{ form.so_tien_khach_tra.id_for_label }}");
     var hint = document.getElementById("payment-hint");
+    var initialAmount = amount.value;
+    var hasAmountError = {% if form.so_tien_khach_tra.errors %}true{% else %}false{% endif %};
     var transfer = document.getElementById("transfer-confirm");
     var fmt = function (n) { return n.toLocaleString("vi-VN") + " ₫"; };
     var method = function () {
@@ -58,12 +60,13 @@
     };
     function update() {
         transfer.hidden = method() !== "{{ chuyen_khoan }}";
+        hint.hidden = hasAmountError && amount.value === initialAmount;
         var raw = amount.value.trim();
-        if (!/^\d+$/.test(raw)) { hint.textContent = raw ? "Chỉ nhập chữ số 0–9." : ""; return; }
+        if (!/^\d+$/.test(raw)) { hint.textContent = raw ? "Chỉ nhập chữ số, ví dụ 150000." : ""; return; }
         var paid = parseInt(raw, 10);
-        if (paid < due) { hint.textContent = "Còn thiếu: " + fmt(due - paid) + "."; }
+        if (paid < due) { hint.textContent = "Cần thu thêm: " + fmt(due - paid) + "."; }
         else if (method() === "{{ tien_mat }}") { hint.textContent = "Tiền trả lại: " + fmt(paid - due) + "."; }
-        else if (paid > due) { hint.textContent = "Số tiền chuyển khoản vượt giá trị cần thanh toán."; }
+        else if (paid > due) { hint.textContent = "Số tiền chuyển khoản đang nhiều hơn số tiền cần thu."; }
         else { hint.textContent = ""; }
     }
     form.addEventListener("input", update);

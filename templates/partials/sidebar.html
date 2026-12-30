@@ -12,7 +12,7 @@
     <nav class="sidebar-nav" aria-label="Điều hướng chính">
         {% for section in nav_sections %}
             <div class="sidebar-section">
-                <p class="sidebar-section__title">{{ section.title }}</p>
+                <p class="sidebar-section__title" tabindex="0">{{ section.title }} <span aria-hidden="true">⌄</span></p>
                 <ul class="sidebar-list">
                     {% for item in section.items %}
                         <li class="sidebar-list__item">
@@ -21,7 +21,7 @@
                                 class="sidebar-link{% if item.is_active %} sidebar-link--active{% endif %}"
                                 {% if item.is_active %}aria-current="page"{% endif %}
                             >
-                                <span class="sidebar-link__label">{{ item.label }}</span>
+                                {% include "components/task_icon.html" with slug=item.slug only %}<span class="sidebar-link__label">{{ item.label }}</span><span class="nav-arrow" aria-hidden="true">›</span>
                             </a>
                         </li>
                     {% endfor %}

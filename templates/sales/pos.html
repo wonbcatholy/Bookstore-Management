@@ -7,9 +7,9 @@
 {% block page_subtitle %}
     <p class="page-head__subtitle">
         {% if managing %}
-            Quản trị viên xem giỏ hàng đang mở; Admin thuần không được thao tác giỏ hàng (CN-15).
+            Quản trị viên xem giỏ hàng đang mở; Admin thuần không được thao tác giỏ hàng.
         {% else %}
-            Chọn sách, gán khách hàng và chuyển sang xem trước để lập hóa đơn (CN-15).
+            Chọn sách, gán khách hàng và chuyển sang xem trước để lập hóa đơn.
         {% endif %}
     </p>
 {% endblock %}
@@ -48,6 +48,7 @@
         {% include "components/error_summary.html" with extra_errors=errors summary_id="pos-error-summary" only %}
     {% endif %}
 
+    <div class="pos-workbench{% if managing %} pos-workbench--single{% endif %}">
     {% if not managing %}
         <div class="pos-picker">
             <section class="card pos-card" aria-labelledby="books-title">
@@ -349,4 +350,5 @@
             <p class="pos-empty">Giỏ hàng chưa có sách.</p>
         {% endif %}
     </section>
+    </div>
 {% endblock %}

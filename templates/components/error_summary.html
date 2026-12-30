@@ -45,9 +45,9 @@ Parameters:
                             data-error-message="{{ item.message }}"
                         >
                             {% if item.target_id %}
-                                <a class="error-summary__link" href="#{{ item.target_id }}">{{ item.label }}: {{ item.message }}</a>
+                                <a class="error-summary__link" href="#{{ item.target_id }}">{{ item.label }}{% if not compact %}: {{ item.message }}{% endif %}</a>
                             {% else %}
-                                <span>{{ item.label }}: {{ item.message }}</span>
+                                <span>{{ item.label }}{% if not compact %}: {{ item.message }}{% endif %}</span>
                             {% endif %}
                         </li>
                     {% endfor %}

@@ -13,7 +13,7 @@ TIME_HM_PATTERN = re.compile(r"^([0-9]{2}):([0-9]{2})$")
 TIME_HMS_PATTERN = re.compile(r"^([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?$")
 
 INVALID_DATE_FORMAT_MESSAGE = (
-    "Định dạng ngày không hợp lệ. Vui lòng nhập theo dd/mm/yyyy."
+    "Vui lòng nhập ngày theo dạng ngày/tháng/năm, ví dụ 25/12/2026."
 )
 INVALID_TIME_HM_MESSAGE = (
     "Định dạng giờ không hợp lệ. Vui lòng nhập theo HH:MM (24 giờ, ví dụ 17:00)."

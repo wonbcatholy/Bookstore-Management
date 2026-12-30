@@ -7,6 +7,8 @@
     <title>{% block title %}Quản lý Nhà sách{% endblock %}</title>
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
     {% block extra_css %}{% endblock %}
+    <link rel="stylesheet" href="{% static 'css/redesign.css' %}">
+    <link rel="icon" type="image/svg+xml" href="{% static 'brand/favicon.svg' %}">
 </head>
 <body class="app-body-root">
     <a class="skip-link" href="#main-content">Bỏ qua đến nội dung chính</a>
@@ -22,6 +24,7 @@
 
         <div class="app-workspace">
             <main id="main-content" class="app-main" tabindex="-1">
+                <div class="workspace-kicker">HOMEBOOK <span> / </span> KHÔNG GIAN LÀM VIỆC</div>
                 <div class="page-head">
                     <div class="page-head__text">
                         <h1 class="page-head__title">{% block page_title %}{% endblock %}</h1>
@@ -39,9 +42,7 @@
                 </div>
             </main>
 
-            <footer class="app-footer">
-                <p>Hệ thống Quản lý Nhà sách &middot; Học phần Nhập môn Công nghệ phần mềm (SE104)</p>
-            </footer>
+
         </div>
     </div>
 

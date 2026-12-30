@@ -28,7 +28,7 @@
                 </p>
             {% endif %}
 
-            <div class="table-responsive book-table-wrap" tabindex="0">
+            <div class="table-responsive book-table-wrap catalog-display" tabindex="0">
                 <table class="data-table data-table--striped book-table book-table--cards" role="table">
                     <thead role="rowgroup">
                         <tr role="row">
@@ -44,7 +44,7 @@
                         {% for row in book_rows %}
                             <tr role="row">
                                 <td role="cell" class="book-table__book">
-                                    <a href="{{ row.detail_url }}" class="book-table__link book-table__title">{{ row.ten_sach }}</a>
+                                    <span class="catalog-cover" aria-hidden="true">▤</span><a href="{{ row.detail_url }}" class="book-table__link book-table__title">{{ row.ten_sach }}</a>
                                     <span class="book-table__meta"><span class="book-table__code">{{ row.ma_sach }}</span>, {{ row.tac_gia_display }}</span>
                                 </td>
                                 <td role="cell" class="book-table__category">{{ row.the_loai_display }}</td>

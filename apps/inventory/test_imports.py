@@ -1006,7 +1006,7 @@ class ImportCreateAndEditDraftTests(ImportTestBase):
         self.assertEqual(res.status_code, 200)
         html = res.content.decode("utf-8")
 
-        self.assertIn("Còn 4 trường cần sửa", html)
+        self.assertIn("Vui lòng kiểm tra 4 mục bên dưới", html)
         self.assertIn("data-error-summary-autofocus", html)
         self.assertIn('role="group"', html)
         self.assertIn('aria-labelledby="import-error-summary-title"', html)
@@ -1040,7 +1040,7 @@ class ImportCreateAndEditDraftTests(ImportTestBase):
         cancel_res = self.client.post(cancel_url, {"ly_do_huy": ""})
         self.assertEqual(cancel_res.status_code, 200)
         cancel_html = cancel_res.content.decode("utf-8")
-        self.assertIn("Còn 1 trường cần sửa", cancel_html)
+        self.assertIn("Vui lòng kiểm tra 1 mục bên dưới", cancel_html)
         self.assertIn('href="#id_ly_do_huy"', cancel_html)
         self.assertIn('role="group"', cancel_html)
         self.assertIn("data-error-summary-autofocus", cancel_html)

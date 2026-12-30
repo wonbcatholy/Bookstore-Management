@@ -3016,3 +3016,64 @@ a.pagination__item:hover {
         scroll-behavior: auto !important;
     }
 }
+
+/* Sky Blue storefront-inspired theme. Presentation only; existing controls retained. */
+:root {
+    --color-primary: #0369a1;
+    --color-primary-hover: #075985;
+    --color-primary-soft: #e0f2fe;
+    --color-primary-border: #bae6fd;
+    --color-bg: #f4f9fc;
+    --color-surface-muted: #f0f8fd;
+    --color-border: #dce8ef;
+    --color-border-strong: #b7cbd8;
+    --color-border-control: #718b9d;
+    --color-text: #0f172a;
+    --color-sidebar-bg: #ffffff;
+    --color-sidebar-border: #dce8ef;
+    --color-sidebar-text: #334155;
+    --color-sidebar-muted: #526b7e;
+    --color-sidebar-hover: #f0f9ff;
+    --color-sidebar-active-bg: #e0f2fe;
+    --color-sidebar-active-bar: #0284c7;
+    --font-sans: "Inter", "Roboto", "Segoe UI", Arial, sans-serif;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --shadow-sm: 0 2px 8px rgba(15, 66, 100, .045);
+    --shadow-md: 0 8px 24px rgba(15, 66, 100, .09);
+    --header-height: 72px;
+    --sidebar-width: 248px;
+    --content-max-width: 1560px;
+}
+.app-header { border-top: 4px solid #38bdf8; padding-inline: clamp(12px, 2vw, 30px); }
+.app-brand { letter-spacing: -.035em; }
+.app-brand__mark { width: 40px; height: 40px; background: #0369a1; }
+.app-sidebar { padding-top: 24px; }
+.sidebar-link { padding-block: 10px; }
+.sidebar-link:hover, .sidebar-link--active, .sidebar-close-btn:hover, .app-sidebar__mobile-title { color: var(--color-primary); }
+.sidebar-link:focus-visible { outline-color: var(--color-primary); }
+.sidebar-section__title { letter-spacing: .045em; }
+.page-head { align-items: center; padding-bottom: 16px; border-bottom: 1px solid var(--color-border); }
+.page-head__title { color: var(--color-text); letter-spacing: -.035em; }
+.card { box-shadow: var(--shadow-sm); }
+.btn { font-weight: 600; }
+.data-table thead th { background-color: #eaf5fc; color: #17496a; }
+.data-table tbody tr:hover { background-color: #f0f9ff; }
+.welcome-banner { position: relative; isolation: isolate; overflow: hidden; border: 1px solid #bae6fd; border-left: 4px solid #38bdf8; background: linear-gradient(110deg, #fff 5%, #e0f2fe 100%); padding: clamp(22px, 4vw, 44px); }
+.welcome-banner::after { content: ""; position: absolute; z-index: -1; width: 240px; height: 240px; border: 36px solid rgba(56,189,248,.12); border-radius: 50%; right: -55px; top: -75px; pointer-events: none; }
+.welcome-banner__greeting { font-size: clamp(1.4rem, 2.6vw, 2.2rem); letter-spacing: -.035em; overflow-wrap: anywhere; }
+.card-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 18px; }
+.module-card { padding: 0; }
+.module-card__header { padding: 16px; background: #f0f9ff; }
+.module-card__list { padding: 10px; }
+.module-card__link { padding: 10px; }
+.module-card__link > span:first-child { overflow-wrap: anywhere; }
+.module-card__link .badge { flex-shrink: 0; }
+.auth-page, .error-page { background: radial-gradient(ellipse at 15% 15%, #bae6fd, transparent 50%), linear-gradient(145deg, #f0f9ff, #fff 60%, #e0f2fe); }
+.auth-shell { max-width: 460px; }
+.auth-card { border-top: 4px solid #38bdf8; }
+.auth-card__mark { background: #0369a1; }
+@media (min-width: 992px) { .app-main { padding: 30px clamp(24px, 3vw, 48px); } }
+@media (max-width: 639.98px) { .app-header { padding-inline: 12px; } .module-card { padding: 0; } .welcome-banner { padding: 22px; } .user-summary__roles { display: flex; } .app-header__right { flex-wrap: wrap; } }
+@media print { .welcome-banner { background: white; } }

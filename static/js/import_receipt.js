@@ -163,7 +163,7 @@
                 errorSummary.hidden = false;
                 if (errorSummaryTitle) {
                     errorSummaryTitle.textContent =
-                        "Còn " + String(remainingCount) + " trường cần sửa";
+                        "Vui lòng kiểm tra " + String(remainingCount) + " mục bên dưới";
                 }
             } else if (hasGeneral) {
                 errorSummary.hidden = false;

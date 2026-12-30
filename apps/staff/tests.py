@@ -337,7 +337,7 @@ class StaffViewsTests(TestCase):
         )
         self.assertEqual(res_create_empty.status_code, 200)
         self.assertContains(res_create_empty, "data-error-summary")
-        self.assertContains(res_create_empty, "Còn 3 trường cần sửa")
+        self.assertContains(res_create_empty, "Vui lòng kiểm tra 3 mục bên dưới")
         self.assertContains(res_create_empty, 'href="#id_full_name"')
         self.assertContains(res_create_empty, 'href="#id_phone"')
         self.assertContains(res_create_empty, 'href="#id_hire_date"')
@@ -541,7 +541,7 @@ class StaffViewsTests(TestCase):
         )
         self.assertEqual(res_missing_reason.status_code, 200)
         self.assertContains(res_missing_reason, "data-error-summary")
-        self.assertContains(res_missing_reason, "Còn 1 trường cần sửa")
+        self.assertContains(res_missing_reason, "Vui lòng kiểm tra 1 mục bên dưới")
         self.assertContains(res_missing_reason, 'href="#id_reason"')
 
         # History entries including null old times and null edited_by
@@ -1500,7 +1500,7 @@ class StaffViewsTests(TestCase):
         from django.urls import reverse
 
         expected_date_error = (
-            "Định dạng ngày không hợp lệ. Vui lòng nhập theo dd/mm/yyyy."
+            "Vui lòng nhập ngày theo dạng ngày/tháng/năm, ví dụ 25/12/2026."
         )
         expected_time_error = (
             "Định dạng giờ không hợp lệ. Vui lòng nhập theo HH:MM hoặc HH:MM:SS "
@@ -1705,8 +1705,8 @@ class StaffViewsTests(TestCase):
                     form.errors["citizen_id"],
                     ["CCCD phải gồm 12 chữ số."],
                 )
-                self.assertEqual(form.errors["email"], ["Email không hợp lệ."])
-                self.assertContains(res, "Còn 3 trường cần sửa")
+                self.assertEqual(form.errors["email"], ["Vui lòng nhập đúng địa chỉ email, ví dụ ten@example.com."])
+                self.assertContains(res, "Vui lòng kiểm tra 3 mục bên dưới")
                 self.assertContains(res, 'href="#id_phone"')
                 self.assertContains(res, 'href="#id_citizen_id"')
                 self.assertContains(res, 'href="#id_email"')
@@ -1741,7 +1741,7 @@ class StaffViewsTests(TestCase):
                 self.assertEqual(
                     form_dup.errors["citizen_id"], ["CCCD đã thuộc về nhân viên khác."]
                 )
-                self.assertContains(res_dup, "Còn 2 trường cần sửa")
+                self.assertContains(res_dup, "Vui lòng kiểm tra 2 mục bên dưới")
                 self.assertContains(res_dup, 'href="#id_phone"')
                 self.assertContains(res_dup, 'href="#id_citizen_id"')
 
@@ -1780,7 +1780,7 @@ class StaffViewsTests(TestCase):
                     "hire_date": date(2026, 1, 1),
                 },
             )
-        with self.assertRaisesMessage(BusinessError, "Email không hợp lệ."):
+        with self.assertRaisesMessage(BusinessError, "Vui lòng nhập đúng địa chỉ email, ví dụ ten@example.com."):
             services.update_employee(
                 self.admin,
                 self.sales_emp,

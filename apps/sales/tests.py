@@ -372,7 +372,7 @@ class HoaDonViewTests(SalesTestBase):
         url = reverse("sales:invoice_payment", args=[self.hd_own.pk])
         self.assertContains(self.client.get(url), "Xác nhận thanh toán")
         response = self.client.post(url, {"phuong_thuc": "TIEN_MAT", "so_tien_khach_tra": "200000"})
-        self.assertContains(response, "Khách trả thiếu 55.000 ₫")
+        self.assertContains(response, "Khách còn thiếu 55.000 ₫")
         response = self.client.post(url, {"phuong_thuc": "TIEN_MAT", "so_tien_khach_tra": "300.000"})
         self.assertContains(response, "Chỉ nhập chữ số")
         response = self.client.post(url, {"phuong_thuc": "TIEN_MAT", "so_tien_khach_tra": "300000"}, follow=True)
@@ -992,7 +992,7 @@ class HoaDonViewTests(SalesTestBase):
 
     def test_invoice_filter_dmy_picker_iso_compat_and_invalid_date_messages(self):
         expected_date_error = (
-            "Định dạng ngày không hợp lệ. Vui lòng nhập theo dd/mm/yyyy."
+            "Vui lòng nhập ngày theo dạng ngày/tháng/năm, ví dụ 25/12/2026."
         )
 
         self.login(self.admin)

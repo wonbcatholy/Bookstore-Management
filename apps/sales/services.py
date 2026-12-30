@@ -397,21 +397,21 @@ def _kiem_tra_so_tien(hoa_don: HoaDon, phuong_thuc, so_tien_khach_tra, da_xac_nh
             "Vui lòng chọn phương thức thanh toán: tiền mặt hoặc chuyển khoản.", field="phuong_thuc"
         )
     if so_tien_khach_tra in (None, ""):
-        raise SoTienKhongHopLeError("Vui lòng nhập số tiền khách trả.")
+        raise SoTienKhongHopLeError("Vui lòng nhập số tiền khách đưa.")
     if not _la_so_nguyen(so_tien_khach_tra) or so_tien_khach_tra <= 0:
-        raise SoTienKhongHopLeError("Số tiền phải là số nguyên dương (VNĐ), không có dấu phân cách hay phần thập phân.")
+        raise SoTienKhongHopLeError("Vui lòng nhập số tiền lớn hơn 0, không dùng dấu chấm, dấu phẩy hoặc số lẻ.")
 
     phai_tra = hoa_don.tong_thanh_toan
     if so_tien_khach_tra < phai_tra:
         con_thieu = phai_tra - so_tien_khach_tra
         raise SoTienKhongHopLeError(
-            f"Khách trả thiếu {format_vnd(con_thieu)}. Không hỗ trợ ghi nợ hoặc thanh toán một phần.",
+            f"Khách còn thiếu {format_vnd(con_thieu)}. Vui lòng nhập đủ số tiền thanh toán.",
             con_thieu=con_thieu,
         )
     if phuong_thuc == PhuongThucThanhToan.CHUYEN_KHOAN:
         if so_tien_khach_tra > phai_tra:
             raise SoTienKhongHopLeError(
-                "Số tiền chuyển khoản vượt giá trị cần thanh toán. Hãy hoàn lại khoản thừa cho khách "
+                "Số tiền chuyển khoản đang nhiều hơn số tiền cần thu. Hãy hoàn lại khoản thừa cho khách "
                 "và nhập đúng số tiền cần thanh toán."
             )
         if not da_xac_nhan_nhan_tien:

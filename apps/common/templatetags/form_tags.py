@@ -119,7 +119,7 @@ def build_error_summary(form=None, formset=None, extra_errors=None) -> dict | No
         return None
 
     if invalid_field_count > 0:
-        heading = f"Còn {invalid_field_count} trường cần sửa"
+        heading = f"Vui lòng kiểm tra {invalid_field_count} mục bên dưới"
     else:
         heading = "Vui lòng kiểm tra lại thông tin"
 

@@ -66,7 +66,7 @@ SUPPLIER_NOT_FOUND_MESSAGE = "Không tìm thấy nhà cung cấp"
 SUPPLIER_LOAD_ERROR_MESSAGE = "Không thể tải dữ liệu nhà cung cấp. Vui lòng thử lại."
 
 INVALID_PHONE_MESSAGE = "Số điện thoại phải gồm 10 chữ số, bắt đầu bằng 0."
-INVALID_EMAIL_MESSAGE = "Email không hợp lệ."
+INVALID_EMAIL_MESSAGE = "Vui lòng nhập đúng địa chỉ email, ví dụ ten@example.com."
 DUPLICATE_TAX_CODE_MESSAGE = "Mã số thuế đã tồn tại."
 TAX_CODE_LOCKED_MESSAGE = (
     "Không được thay đổi mã số thuế của nhà cung cấp đã phát sinh phiếu nhập."
@@ -79,7 +79,7 @@ REACTIVATE_SUCCESS_MESSAGE = "Hợp tác lại nhà cung cấp thành công"
 ALREADY_DISCONTINUED_MESSAGE = "Nhà cung cấp đã ngừng hợp tác"
 ALREADY_ACTIVE_MESSAGE = "Nhà cung cấp đang hợp tác"
 DELETE_SUCCESS_MESSAGE = "Xóa nhà cung cấp thành công"
-DELETE_BLOCKED_MESSAGE = "Không thể xóa: nhà cung cấp đang được sử dụng."
+DELETE_BLOCKED_MESSAGE = "Nhà cung cấp đang được sử dụng nên chưa thể xóa."
 
 SUPPLIER_STALE_MESSAGE = (
     "Nhà cung cấp đã bị xóa hoặc được thay thế kể từ khi mở biểu mẫu. "

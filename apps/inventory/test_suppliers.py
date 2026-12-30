@@ -1333,7 +1333,7 @@ class SupplierDatabaseErrorTests(SupplierViewTestMixin, TestCase):
         res = self.client.post(disc_url, {"supplier_token": token, "ly_do": ""})
         self.assertEqual(res.status_code, 200)
         html = res.content.decode("utf-8")
-        self.assertIn("Còn 1 trường cần sửa", html)
+        self.assertIn("Vui lòng kiểm tra 1 mục bên dưới", html)
         self.assertIn('href="#id_ly_do"', html)
         self.assertIn('role="group"', html)
         self.assertIn("data-error-summary-autofocus", html)

@@ -975,7 +975,7 @@ class UiKitAndComponentTests(TestCase):
             "components/form.html",
             {"form": form, "method": "post", "csrf_token": "tok"},
         )
-        self.assertIn("Còn 3 trường cần sửa", html)
+        self.assertIn("Vui lòng kiểm tra 3 mục bên dưới", html)
         self.assertIn("Lỗi tổng quát của biểu mẫu.", html)
         self.assertIn('href="#id_title"', html)
         self.assertIn('href="#id_price"', html)
@@ -1038,7 +1038,7 @@ class UiKitAndComponentTests(TestCase):
             "components/form.html",
             {"form": form, "method": "post", "csrf_token": "tok"},
         )
-        self.assertIn("Còn 5 trường cần sửa", html)
+        self.assertIn("Vui lòng kiểm tra 5 mục bên dưới", html)
         # CheckboxSelectMultiple & RadioSelect link to the first option input, not the div wrapper.
         self.assertIn('href="#id_roles_0"', html)
         self.assertNotIn('href="#id_roles"', html)
@@ -1083,7 +1083,7 @@ class UiKitAndComponentTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         html = response.content.decode("utf-8")
-        self.assertIn("Còn 3 trường cần sửa", html)
+        self.assertIn("Vui lòng kiểm tra 3 mục bên dưới", html)
         self.assertIn('href="#id_demo-book_title"', html)
         self.assertIn('href="#id_demo-category"', html)
         self.assertIn('href="#id_demo-price"', html)
@@ -1249,7 +1249,7 @@ class SharedDateTimeFieldTests(TestCase):
                 self.assertFalse(bad_form.is_valid())
                 self.assertEqual(
                     bad_form.errors["ngay"],
-                    ["Định dạng ngày không hợp lệ. Vui lòng nhập theo dd/mm/yyyy."],
+                    ["Vui lòng nhập ngày theo dạng ngày/tháng/năm, ví dụ 25/12/2026."],
                 )
                 err_html = render_to_string("components/form_field.html", {"field": bad_form["ngay"]})
                 self.assertIn(f'value="{bad}"', err_html)

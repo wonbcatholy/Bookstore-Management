@@ -69,17 +69,17 @@ RECEIPT_NOT_FOUND_MESSAGE = "Không tìm thấy phiếu nhập"
 RECEIPT_LOAD_ERROR_MESSAGE = "Không thể tải dữ liệu phiếu nhập. Vui lòng thử lại."
 
 NOT_DRAFT_EDIT_MESSAGE = (
-    "Phiếu nhập không còn ở trạng thái Nháp nên không thể chỉnh sửa."
+    "Chỉ có thể sửa phiếu nhập chưa xác nhận và chưa hủy."
 )
 CONFIRMED_IMMUTABLE_MESSAGE = (
-    "Phiếu nhập đã xác nhận không được sửa hoặc xóa trực tiếp."
+    "Phiếu nhập đã xác nhận nên không thể sửa hoặc xóa trực tiếp."
 )
 ALREADY_CONFIRMED_MESSAGE = "Phiếu nhập đã được xác nhận và cập nhật vào kho."
 CANCELLED_CONFIRM_MESSAGE = "Phiếu nhập đã hủy nên không thể xác nhận nhập kho."
 ALREADY_CANCELLED_MESSAGE = "Phiếu nhập đã được hủy trước đó."
 RECEIPT_STALE_MESSAGE = (
-    "Phiếu nhập đã bị thay đổi kể từ khi mở biểu mẫu. "
-    "Vui lòng mở lại biểu mẫu để kiểm tra dữ liệu mới nhất."
+    "Thông tin phiếu nhập vừa được cập nhật. "
+    "Vui lòng mở lại phiếu nhập để xem thông tin mới nhất."
 )
 
 SUPPLIER_NOT_FOUND_ERROR_MESSAGE = "Nhà cung cấp không tồn tại."
@@ -117,9 +117,9 @@ CONFIRM_FAILED_MESSAGE = (
 )
 
 INVALID_DATE_FORMAT_MESSAGE = (
-    "Định dạng ngày không hợp lệ. Vui lòng nhập theo dd/mm/yyyy."
+    "Vui lòng nhập ngày theo dạng ngày/tháng/năm, ví dụ 25/12/2026."
 )
-INVALID_DATE_RANGE_MESSAGE = "Ngày bắt đầu không được lớn hơn ngày kết thúc."
+INVALID_DATE_RANGE_MESSAGE = "Vui lòng chọn ngày bắt đầu trước hoặc bằng ngày kết thúc."
 
 STATUS_BADGE_CLASSES: dict[str, str] = {
     TrangThaiPhieuNhap.NHAP: "badge--warning",
@@ -711,7 +711,7 @@ def _validate_line_inputs(
             so_luong = item.get("so_luong")
             don_gia_nhap = item.get("don_gia_nhap")
         else:
-            raise ImportLinesValidationError("Dòng chi tiết phiếu nhập không hợp lệ.")
+            raise ImportLinesValidationError("Vui lòng kiểm tra lại thông tin sách trong phiếu nhập.")
 
         if not isinstance(raw_code, str) or not raw_code.strip():
             raise ImportLinesValidationError("Vui lòng chọn sách cho mọi dòng nhập.")
@@ -721,7 +721,7 @@ def _validate_line_inputs(
         seen_books.add(book_code)
 
         if not _is_strict_int(so_luong) or so_luong <= 0:
-            raise ImportLinesValidationError("Số lượng phải là số nguyên lớn hơn 0.")
+            raise ImportLinesValidationError("Vui lòng nhập số lượng từ 1 trở lên, không nhập số lẻ.")
         if so_luong > MAX_QUANTITY:
             raise ImportLinesValidationError("Số lượng vượt quá giới hạn cho phép.")
 

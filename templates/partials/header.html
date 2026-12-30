@@ -1,3 +1,4 @@
+{% load static %}
 <header class="app-header">
     <div class="app-header__left">
         {% if user.is_authenticated %}
@@ -15,14 +16,9 @@
             </button>
         {% endif %}
         <a href="{% url 'dashboard' %}" class="app-brand">
-            <span class="app-brand__mark" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                    <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" stroke="currentColor" stroke-width="1.8"/>
-                    <path d="M9 7.5h6M9 11h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                </svg>
+            <span class="app-brand__mark" aria-hidden="true"><img src="{% static 'brand/homebook.svg' %}" alt="">
             </span>
-            <span class="app-brand__text">Quản lý Nhà sách</span>
+            <span class="app-brand__text">HOMEBOOK</span>
         </a>
     </div>
 

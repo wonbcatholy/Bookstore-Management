@@ -85,7 +85,7 @@ def validate_employee_data(data, instance=None) -> tuple[dict, dict[str, list[st
         try:
             validate_email(email)
         except ValidationError:
-            _add("email", "Email không hợp lệ.")
+            _add("email", "Vui lòng nhập đúng địa chỉ email, ví dụ ten@example.com.")
 
     if phone_valid or citizen_id_valid:
         others = Employee.objects.exclude(pk=instance.pk) if instance else Employee.objects.all()
