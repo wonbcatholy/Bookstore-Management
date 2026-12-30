@@ -10,7 +10,7 @@ env/
 
 # Django / local database
 *.log
-db.sqlite3
+*.sqlite3
 media/
 staticfiles/
 
